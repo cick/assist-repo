@@ -1,0 +1,23 @@
+{
+    Filter = {
+        Bundles = (
+            "com.apple.springboard",
+            "com.apple.Preferences",
+            "com.apple.mobilephone",
+            "com.apple.MobileSMS",
+            "com.apple.mobileslideshow",
+            "com.apple.MobileAddressBook",
+            "com.apple.InCallService",
+            "com.apple.BusinessChatViewService"
+        );
+        Classes = (
+            "UIApplication"
+        );
+        Executables = (
+            "imagent",
+            "WeChat",
+            "CallHistorySyncHelper",
+            "InCallService"
+        );
+    };
+}

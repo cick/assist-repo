@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CallAssist · 天气卡片设计方案 v1</title>
+<style>
+  :root{
+    --bg:#07080A;
+    --ink:#F2F5F9;
+    --dim:rgba(242,245,249,.56);
+    --dim2:rgba(242,245,249,.34);
+    --line:rgba(255,255,255,.10);
+    --blue:#7CC4FF;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    background:
+      radial-gradient(1100px 560px at 8% -8%, rgba(86,116,255,.16), transparent 62%),
+      radial-gradient(900px 520px at 100% 2%, rgba(255,150,80,.10), transparent 58%),
+      #07080A;
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    padding:54px 44px 100px;
+  }
+  .wrap{max-width:1360px;margin:0 auto}
+  .num{font-variant-numeric:tabular-nums}
+
+  /* ── 头部 ── */
+  .kicker{
+    font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;
+    color:rgba(124,196,255,.85);font-weight:600;margin-bottom:18px;
+  }
+  h1{font-size:38px;line-height:1.14;font-weight:600;letter-spacing:-.02em}
+  h1 em{font-style:normal;color:var(--dim2);font-weight:400}
+  .lede{margin-top:14px;font-size:14px;line-height:1.75;color:var(--dim);max-width:660px}
+  .principles{display:flex;gap:44px;margin-top:34px;flex-wrap:wrap}
+  .principles div{max-width:250px}
+  .principles b{display:block;font-size:12px;letter-spacing:.06em;margin-bottom:6px;color:rgba(255,255,255,.86);font-weight:500}
+  .principles span{font-size:12px;line-height:1.65;color:var(--dim2)}
+
+  /* ── 分区 ── */
+  .sec{margin-top:72px;padding-top:26px;border-top:1px solid var(--line)}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:34px;flex-wrap:wrap}
+  .sec-idx{font-size:11px;letter-spacing:.18em;color:var(--dim2);font-weight:600}
+  .sec-head h2{font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .sec-note{font-size:12px;color:var(--dim2);margin-left:auto;letter-spacing:.02em}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(372px,1fr));gap:48px 30px}
+
+  /* ── 手机画布 ── */
+  .phone{
+    width:340px;border-radius:32px;position:relative;overflow:hidden;
+    box-shadow:0 46px 80px -40px rgba(0,0,0,.96), 0 0 0 1px rgba(255,255,255,.075);
+    isolation:isolate;
+  }
+  .phone::after{
+    content:"";position:absolute;inset:0;pointer-events:none;border-radius:32px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.12), inset 0 -1px 0 rgba(255,255,255,.04);
+  }
+  .bar{height:128px}
+  .card-stage{height:262px}
+  .hour-stage{height:262px}
+  .big-stage{height:334px}
+
+  /* 壁纸 */
+  .wp{position:absolute;inset:0;z-index:0}
+  .wp-a{background:
+      radial-gradient(120% 100% at 78% 6%, #40527f 0%, rgba(30,38,56,.9) 42%, transparent 72%),
+      radial-gradient(90% 80% at 8% 92%, #1d2b3f 0%, transparent 62%),
+      linear-gradient(168deg,#141a26 0%,#0a0d13 62%,#07090c 100%);}
+  .wp-b{background:
+      radial-gradient(90% 70% at 18% 4%, #5b3f57 0%, transparent 58%),
+      radial-gradient(100% 80% at 88% 18%, #2a3a63 0%, transparent 60%),
+      linear-gradient(160deg,#171320 0%,#0b0b11 70%,#070709 100%);}
+  .wp-c{background:
+      radial-gradient(100% 70% at 50% 108%, rgba(255,150,86,.55) 0%, rgba(150,70,90,.28) 34%, transparent 66%),
+      linear-gradient(180deg,#0e1526 0%,#1a2138 42%,#3a2c3d 74%,#6b4038 100%);}
+  .wp-d{background:
+      radial-gradient(100% 80% at 22% 0%, #2f6f8f 0%, transparent 56%),
+      radial-gradient(90% 80% at 92% 24%, #24506b 0%, transparent 60%),
+      linear-gradient(170deg,#0c1a24 0%,#0a1219 62%,#06090c 100%);}
+  .wp::before{
+    content:"";position:absolute;inset:0;
+    background:radial-gradient(60% 40% at 50% 100%, rgba(255,255,255,.05), transparent 70%);
+  }
+
+  /* 状态栏 */
+  .sb{position:relative;z-index:3;height:46px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;font-size:13.5px;font-weight:600;letter-spacing:.01em}
+  .sb-r{display:flex;align-items:center;gap:5px;opacity:.95}
+  .sig{display:flex;align-items:flex-end;gap:2px;height:10px}
+  .sig i{width:2.5px;border-radius:1px;background:currentColor;display:block}
+  .sig i:nth-child(1){height:3.5px}.sig i:nth-child(2){height:5.5px}
+  .sig i:nth-child(3){height:7.5px}.sig i:nth-child(4){height:10px}
+  .bat{width:22px;height:10.5px;border:1px solid rgba(255,255,255,.55);border-radius:3px;position:relative}
+  .bat::before{content:"";position:absolute;inset:1.5px;background:currentColor;border-radius:1px;width:66%}
+  .bat::after{content:"";position:absolute;right:-3px;top:3px;width:1.5px;height:4px;background:rgba(255,255,255,.5);border-radius:0 1px 1px 0}
+
+  /* ── 通用图标 ── */
+  .ico{display:block;flex:none}
+  .glow{filter:drop-shadow(0 0 10px rgba(255,196,110,.35))}
+
+  /* ── 单行版式 ── */
+  .wline{position:relative;z-index:3;display:flex;align-items:center;padding:0 24px;white-space:nowrap}
+  .tnum{font-variant-numeric:tabular-nums;letter-spacing:-.015em}
+
+  .s1{margin-top:10px;gap:9px}
+  .s1 .t{font-size:16.5px;font-weight:500}
+  .s1 .d{font-size:12px;color:rgba(255,255,255,.5);letter-spacing:.02em}
+
+  .s2{margin-top:8px}
+  .pill{
+    display:inline-flex;align-items:center;gap:0;
+    padding:6px 13px 6px 12px;border-radius:999px;
+    background:rgba(14,17,23,.44);
+    -webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.13), 0 8px 20px -12px rgba(0,0,0,.8);
+  }
+  .pill .c{font-size:11.5px;color:rgba(255,255,255,.55);margin-right:9px;letter-spacing:.03em}
+  .pill .sep{width:1px;height:11px;background:rgba(255,255,255,.16);margin-right:9px}
+  .pill .t{font-size:14px;font-weight:600}
+  .pill .d{font-size:11.5px;color:rgba(255,255,255,.66);margin-left:6px}
+  .pill .dot{width:5px;height:5px;border-radius:50%;background:#5BE08A;margin-left:9px;box-shadow:0 0 8px rgba(91,224,138,.8)}
+
+  .s3{margin-top:10px;gap:0;overflow:hidden;
+      -webkit-mask-image:linear-gradient(90deg,#000 0%,#000 78%,transparent 100%);
+              mask-image:linear-gradient(90deg,#000 0%,#000 78%,transparent 100%);}
+  .s3 .seg{font-size:11.5px;color:rgba(255,255,255,.42);letter-spacing:.02em}
+  .s3 b{font-size:12.5px;font-weight:600;color:rgba(255,255,255,.94);margin-right:4px}
+  .s3 .sp{color:rgba(255,255,255,.22);margin:0 9px;font-size:11px}
+
+  .s4{margin-top:8px;gap:8px}
+  .s4 .txt{font-size:13px;font-weight:500;letter-spacing:.01em}
+  .s4 .txt u{text-decoration:none;color:#8FD0FF}
+  .s4 .spark{width:52px;height:15px;opacity:.95}
+  .s4 .mm{font-size:10.5px;color:rgba(159,212,255,.85);letter-spacing:.04em}
+
+  /* ── 卡片 ── */
+  .card{
+    position:absolute;z-index:2;left:12px;right:12px;
+    border-radius:24px;overflow:hidden;
+    background:rgba(16,20,27,.52);
+    -webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.10), 0 18px 40px -22px rgba(0,0,0,.9);
+    padding:16px 18px;
+  }
+  .m1{top:50px;bottom:12px}
+  .m2{top:52px;height:184px}
+  .m3{top:48px;height:202px;padding:15px 16px 14px}
+  .m4{top:48px;height:202px;padding:15px 16px 14px}
+
+  .city{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.55);font-weight:600}
+  .tmp{font-size:54px;font-weight:200;line-height:.98;letter-spacing:-.045em;margin-top:6px}
+  .desc{font-size:12.5px;color:rgba(255,255,255,.78);margin-top:4px;letter-spacing:.02em}
+  .hl{font-size:11px;color:rgba(255,255,255,.42);margin-top:3px;letter-spacing:.02em}
+
+  .m1 .row{display:flex;justify-content:space-between;align-items:flex-start}
+  .m1 .foot{
+    position:absolute;left:18px;right:18px;bottom:14px;padding-top:11px;
+    border-top:1px solid rgba(255,255,255,.10);
+    display:flex;gap:0;justify-content:space-between;
+  }
+  .m1 .foot .metric{flex:1}
+  .metric{display:flex;flex-direction:column;gap:3px}
+  .metric .k{font-size:9.5px;letter-spacing:.10em;text-transform:uppercase;color:rgba(255,255,255,.38);font-weight:600}
+  .metric .v{font-size:12.5px;font-weight:500;color:rgba(255,255,255,.9);font-variant-numeric:tabular-nums}
+
+  .m2 .split{display:flex;height:100%}
+  .m2 .l{width:56%;display:flex;flex-direction:column;justify-content:center}
+  .m2 .r{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;
+         border-left:1px solid rgba(255,255,255,.09);margin:2px 0 2px 0;padding-left:14px;gap:0}
+  .m2 .cell{display:flex;flex-direction:column;justify-content:center;gap:2px}
+  .m2 .cell:nth-child(odd){}
+  .m2 .cell .k{font-size:9px;letter-spacing:.09em;text-transform:uppercase;color:rgba(255,255,255,.36);font-weight:600}
+  .m2 .cell .v{font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+  .m2 .tmp{font-size:44px;margin-top:2px}
+
+  .m3 .top{display:flex;align-items:baseline;justify-content:space-between}
+  .m3 .top .l{display:flex;align-items:baseline;gap:7px}
+  .m3 .temp1{font-size:25px;font-weight:300;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .m3 .sub{font-size:11px;color:rgba(255,255,255,.5)}
+  .m3 .hr{height:1px;background:rgba(255,255,255,.09);margin:11px 0 10px}
+  .hours{display:grid;grid-template-columns:repeat(6,1fr);gap:2px}
+  .hour{display:flex;flex-direction:column;align-items:center;gap:5px}
+  .hour .h{font-size:9.5px;color:rgba(255,255,255,.4);letter-spacing:.02em}
+  .hour .t{font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums}
+  .hour .rb{width:3.5px;height:18px;border-radius:2px;background:rgba(255,255,255,.10);position:relative;overflow:hidden}
+  .hour .rb i{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(180deg,#8FD0FF,#3E8BE0);border-radius:2px}
+
+  .m4 .kicker2{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:rgba(159,212,255,.72);font-weight:600}
+  .m4 .head{font-size:14.5px;font-weight:600;margin-top:5px;letter-spacing:.01em}
+  .m4 .head u{text-decoration:none;color:#9FD4FF}
+  .m4 .sub{font-size:10.5px;color:rgba(255,255,255,.42);margin-top:3px}
+  .bars{display:flex;align-items:flex-end;gap:1.5px;height:48px;margin-top:8px}
+  .bars i{flex:1;min-width:1px;border-radius:1px;background:linear-gradient(180deg,rgba(159,212,255,.95),rgba(62,139,224,.30));display:block}
+  .m4 .axis{display:flex;justify-content:space-between;font-size:8.5px;color:rgba(255,255,255,.26);margin-top:7px;letter-spacing:.04em}
+
+  /* ── 大卡 ── */
+  .big{position:absolute;z-index:2;left:12px;right:12px;top:52px;bottom:12px;border-radius:26px;overflow:hidden;
+        box-shadow:inset 0 0 0 1px rgba(255,255,255,.10), 0 20px 50px -24px rgba(0,0,0,.9)}
+  .big .in{position:absolute;inset:0;padding:20px 22px;display:flex;flex-direction:column}
+  .big .top{display:flex;justify-content:space-between;align-items:flex-start}
+  .big .place{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.62);font-weight:600}
+  .big .when{font-size:10px;color:rgba(255,255,255,.34);letter-spacing:.06em}
+  .big .huge{font-size:92px;font-weight:100;line-height:.9;letter-spacing:-.06em;margin-top:auto}
+  .big .huge sup{font-size:38px;font-weight:200;vertical-align:super;letter-spacing:0}
+  .big .d2{font-size:13px;color:rgba(255,255,255,.86);margin-top:4px;letter-spacing:.02em}
+  .big .hilo{font-size:11.5px;color:rgba(255,255,255,.44);margin-top:4px;letter-spacing:.03em}
+  .big .strip{
+    margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,.13);
+    display:flex;justify-content:space-between;
+  }
+  .big .strip .metric .k{color:rgba(255,255,255,.42)}
+  .big .strip .metric .v{font-size:12.5px}
+
+  .bg-cinema{background:
+    radial-gradient(80% 52% at 50% 100%, rgba(255,178,110,.9) 0%, rgba(226,116,84,.55) 26%, transparent 62%),
+    linear-gradient(180deg,#0b1226 0%,#1b2a4a 38%,#4a3a58 66%,#8c5340 88%,#c9793f 100%);}
+  .bg-cinema::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.20),transparent 45%)}
+
+  .bg-aurora{background:
+    radial-gradient(70% 46% at 12% 6%, rgba(120,110,255,.75) 0%, transparent 60%),
+    radial-gradient(60% 42% at 88% 14%, rgba(80,200,220,.55) 0%, transparent 62%),
+    radial-gradient(70% 50% at 60% 96%, rgba(255,120,180,.45) 0%, transparent 60%),
+    linear-gradient(165deg,#0b0d16 0%,#0e1020 60%,#090a10 100%);}
+  .glass{position:absolute;left:0;right:0;top:82px;bottom:0;border-radius:22px;
+    background:rgba(255,255,255,.055);
+    -webkit-backdrop-filter:blur(26px) saturate(180%);backdrop-filter:blur(26px) saturate(180%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.14), inset 0 1px 0 rgba(255,255,255,.18);
+    padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between}
+
+  .bg-editorial{background:linear-gradient(175deg,#0a0a0b 0%,#050506 100%)}
+  .bg-rain{background:
+    radial-gradient(90% 60% at 50% 0%, rgba(70,130,200,.35) 0%, transparent 62%),
+    linear-gradient(180deg,#0a1524 0%,#0b1a2b 48%,#071019 100%);}
+  .bg-rain::after{content:"";position:absolute;inset:0;
+    background-image:repeating-linear-gradient(102deg, rgba(255,255,255,.055) 0 1px, transparent 1px 9px);
+    opacity:.5}
+
+  .edit-top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid rgba(255,255,255,.14);padding-bottom:9px}
+  .edit-num{font-size:88px;font-weight:100;line-height:.92;letter-spacing:-.055em;margin-top:auto}
+  .edit-num span{font-size:31px;font-weight:200;vertical-align:super}
+  .edit-rule{height:1px;background:rgba(255,255,255,.17);margin:13px 0}
+  .edit-row{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.45)}
+
+  /* 元信息 */
+  .meta{display:flex;gap:11px;margin-top:15px;align-items:flex-start;width:340px}
+  .tag{
+    flex:none;min-width:31px;height:21px;border-radius:6px;display:flex;align-items:center;justify-content:center;
+    font-size:10.5px;font-weight:700;letter-spacing:.04em;
+    background:rgba(124,196,255,.12);color:#8FD0FF;border:1px solid rgba(124,196,255,.24);
+  }
+  .tag.warm{background:rgba(255,176,103,.11);color:#FFC07A;border-color:rgba(255,176,103,.24)}
+  .tag.gray{background:rgba(255,255,255,.055);color:rgba(255,255,255,.6);border-color:rgba(255,255,255,.12)}
+  .meta .n{font-size:12.5px;font-weight:600;letter-spacing:.01em;margin-bottom:3px}
+  .meta .d{font-size:11px;line-height:1.6;color:var(--dim2)}
+
+  /* 收尾 */
+  .pickbar{margin-top:64px;border-top:1px solid var(--line);padding-top:30px;display:flex;gap:40px;flex-wrap:wrap}
+  .pickbar .col{max-width:360px}
+  .pickbar h3{font-size:13px;font-weight:600;margin-bottom:10px;letter-spacing:.02em}
+  .pickbar p{font-size:12px;line-height:1.8;color:var(--dim2)}
+  .pickbar code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#9FD4FF;background:rgba(124,196,255,.08);padding:2px 5px;border-radius:4px}
+  @media (max-width:820px){
+    body{padding:34px 20px 70px}
+    h1{font-size:27px}
+    .grid{grid-template-columns:1fr;justify-items:center}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="kicker">CallAssist · Weather System</div>
+  <h1>天气卡片 · 设计方案 v1<br><em>11 款模板，单行 / 多行 / 大卡</em></h1>
+  <p class="lede">
+    全部用 iOS 原生语汇（SF 字体、hairline 分隔、玻璃材质、克制的色彩分层）绘制，
+    不含任何位图素材，可直接用 Core Graphics + UIVisualEffectView 在 tweak 里实现。
+    尺寸、行距、宽度都留了可调参数。
+  </p>
+
+  <div class="principles">
+    <div><b>信息分层</b><span>温度是主角，描述是副标题，指标是脚注。三层之外不再加东西。</span></div>
+    <div><b>材质而非描边</b><span>用模糊玻璃和极细 hairline 建立层次，不用亮色边框。</span></div>
+    <div><b>留白即高级</b><span>宁可少一项数据，也不把行塞满。数字用等宽数字对齐。</span></div>
+  </div>
+
+  <!-- ══════════ 01 单行 ══════════ -->
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-idx">01</span>
+      <h2>单行 · 状态栏级</h2>
+      <span class="sec-note">高度 16–22pt ／ 不遮挡内容 ／ 适合常驻</span>
+    </div>
+
+    <div class="grid">
+
+      <!-- S1 -->
+      <div class="item">
+        <div class="phone bar">
+          <div class="wp wp-a"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="wline s1">
+            <svg class="ico glow" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#FFC46E" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.2 5.2l1.5 1.5M17.3 17.3l1.5 1.5M18.8 5.2l-1.5 1.5M6.7 17.3l-1.5 1.5"/></svg>
+            <span class="t num">24°</span>
+            <span class="d">晴</span>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">S1</span><div><div class="n">微标</div>
+          <div class="d">只有图标、温度、天气三个元素。无底板，靠文字阴影浮在壁纸上。最不打扰，适合全天常驻。</div></div></div>
+      </div>
+
+      <!-- S2 -->
+      <div class="item">
+        <div class="phone bar">
+          <div class="wp wp-b"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="wline s2">
+            <div class="pill">
+              <span class="c">杭州</span><span class="sep"></span>
+              <span class="t num">24°</span><span class="d">晴</span><span class="dot"></span>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">S2</span><div><div class="n">玻璃胶囊</div>
+          <div class="d">一枚毛玻璃胶囊，城市 ／ 温度 ／ 天气 ／ 空气质量点。有底板所以任何壁纸都清晰可读。</div></div></div>
+      </div>
+
+      <!-- S3 -->
+      <div class="item">
+        <div class="phone bar">
+          <div class="wp wp-d"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="wline s3">
+            <span class="seg"><b class="num">24°</b>晴</span><span class="sp">·</span>
+            <span class="seg"><b class="num">26°</b>体感</span><span class="sp">·</span>
+            <span class="seg"><b class="num">62%</b>湿度</span><span class="sp">·</span>
+            <span class="seg"><b class="num">42</b>优</span>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">S3</span><div><div class="n">情报流</div>
+          <div class="d">一行滚动跑马灯，把 5–6 项数据串起来，右端渐隐。数字加粗、标签弱化，扫一眼就能读到重点。</div></div></div>
+      </div>
+
+      <!-- S4 -->
+      <div class="item">
+        <div class="phone bar">
+          <div class="wp wp-c"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="wline s4">
+            <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9FD4FF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2a8.8 8.8 0 0 1 8.8 8.8H3.2A8.8 8.8 0 0 1 12 3.2Z"/><path d="M12 12v6.4a2.2 2.2 0 0 0 4.4 0"/></svg>
+            <span class="txt"><u>12 分钟后</u>转小雨</span>
+            <svg class="spark" viewBox="0 0 52 15" preserveAspectRatio="none">
+              <defs><linearGradient id="sp1" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#9FD4FF" stop-opacity=".25"/><stop offset=".55" stop-color="#9FD4FF"/><stop offset="1" stop-color="#4E9BE8"/>
+              </linearGradient></defs>
+              <path d="M0 13 L8 12 L14 12.6 L20 8.5 L26 7.2 L32 6.4 L38 5.8 L44 5.2 L52 4.6" fill="none" stroke="url(#sp1)" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <span class="mm num">0.8mm/h</span>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">S4</span><div><div class="n">降水雷达 · 单行</div>
+          <div class="d">分钟级降水的单行版：一句话提醒 + 一个 60 分钟趋势 sparkline + 当前强度。下雨时才有意义，晴天自动退回 S1。</div></div></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══════════ 02 多行 ══════════ -->
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-idx">02</span>
+      <h2>多行 · 信息卡</h2>
+      <span class="sec-note">高度 130–190pt ／ 悬浮窗展开态</span>
+    </div>
+
+    <div class="grid">
+
+      <!-- M1 -->
+      <div class="item">
+        <div class="phone card-stage">
+          <div class="wp wp-a"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="card m1">
+            <div class="row">
+              <div>
+                <div class="city">Hangzhou</div>
+                <div class="tmp num">24°</div>
+                <div class="desc">晴 · 空气优</div>
+                <div class="hl num">最高 26°　最低 17°</div>
+              </div>
+              <svg class="ico glow" width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#FFC46E" stroke-width="1.3" stroke-linecap="round"><circle cx="12" cy="12" r="4.4"/><path d="M12 2.2v2.3M12 19.5v2.3M2.2 12h2.3M19.5 12h2.3M5 5l1.6 1.6M17.4 17.4L19 19M19 5l-1.6 1.6M6.6 17.4L5 19"/></svg>
+            </div>
+            <div class="foot">
+              <div class="metric"><span class="k">体感</span><span class="v num">26°</span></div>
+              <div class="metric"><span class="k">湿度</span><span class="v num">62%</span></div>
+              <div class="metric"><span class="k">风</span><span class="v num">东南 2 级</span></div>
+              <div class="metric"><span class="k">空气</span><span class="v num">42 优</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">M1</span><div><div class="n">小组件 · 经典</div>
+          <div class="d">向 Apple 天气小组件致敬：大温度 + 右上角天气符号，底部一条 hairline 分四项指标。信息密度最高的一版。</div></div></div>
+      </div>
+
+      <!-- M2 -->
+      <div class="item">
+        <div class="phone card-stage">
+          <div class="wp wp-b"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="card m2">
+            <div class="split">
+              <div class="l">
+                <div class="city">Hangzhou</div>
+                <div class="tmp num">24°</div>
+                <div class="desc">晴</div>
+              </div>
+              <div class="r">
+                <div class="cell"><span class="k">体感</span><span class="v num">26°</span></div>
+                <div class="cell"><span class="k">空气</span><span class="v num">42 优</span></div>
+                <div class="cell"><span class="k">湿度</span><span class="v num">62%</span></div>
+                <div class="cell"><span class="k">风</span><span class="v num">2 级</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">M2</span><div><div class="n">双栏玻璃</div>
+          <div class="d">左半块只留温度和天气，右半块 2×2 指标、用一条竖 hairline 分隔。结构感强，适合毛玻璃风格。</div></div></div>
+      </div>
+
+      <!-- M3 -->
+      <div class="item">
+        <div class="phone hour-stage">
+          <div class="wp wp-d"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="card m3">
+            <div class="top">
+              <div class="l"><span class="temp1 num">24°</span><span class="sub">晴</span></div>
+              <span class="sub num">今日 26° / 17°</span>
+            </div>
+            <div class="hr"></div>
+            <div class="hours">
+              <div class="hour"><span class="h">现在</span>
+                <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#FFC46E" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3.4v1.8M12 18.8v1.8M3.4 12h1.8M18.8 12h1.8M5.9 5.9l1.3 1.3M16.8 16.8l1.3 1.3M18.1 5.9l-1.3 1.3M7.2 16.8l-1.3 1.3"/></svg>
+                <span class="t num">24°</span><span class="rb"><i style="height:4%"></i></span></div>
+              <div class="hour"><span class="h">11时</span>
+                <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#FFC46E" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3.4v1.8M12 18.8v1.8M3.4 12h1.8M18.8 12h1.8M5.9 5.9l1.3 1.3M16.8 16.8l1.3 1.3M18.1 5.9l-1.3 1.3M7.2 16.8l-1.3 1.3"/></svg>
+                <span class="t num">25°</span><span class="rb"><i style="height:6%"></i></span></div>
+              <div class="hour"><span class="h">12时</span>
+                <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 18h9.8a3.2 3.2 0 0 0 .3-6.4 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 7.5 18Z"/></svg>
+                <span class="t num">26°</span><span class="rb"><i style="height:18%"></i></span></div>
+              <div class="hour"><span class="h">13时</span>
+                <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 17h9.8a3.2 3.2 0 0 0 .3-6.4 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 7.5 17Z"/><path d="M9 20l-.7 1.6M13 20l-.7 1.6M17 20l-.7 1.6"/></svg>
+                <span class="t num">25°</span><span class="rb"><i style="height:46%"></i></span></div>
+              <div class="hour"><span class="h">14时</span>
+                <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 17h9.8a3.2 3.2 0 0 0 .3-6.4 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 7.5 17Z"/><path d="M9 20l-.7 1.6M13 20l-.7 1.6M17 20l-.7 1.6"/></svg>
+                <span class="t num">23°</span><span class="rb"><i style="height:72%"></i></span></div>
+              <div class="hour"><span class="h">15时</span>
+                <svg class="ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 18h9.8a3.2 3.2 0 0 0 .3-6.4 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 7.5 18Z"/></svg>
+                <span class="t num">22°</span><span class="rb"><i style="height:30%"></i></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">M3</span><div><div class="n">逐小时</div>
+          <div class="d">顶部一行大字温度，下面 6 个小时段。每列脚下的细柱是降水概率，有雨才明显。比堆指标更有「预报感」。</div></div></div>
+      </div>
+
+      <!-- M4 -->
+      <div class="item">
+        <div class="phone hour-stage">
+          <div class="wp wp-d"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="card m4">
+            <div class="kicker2">Next 90 minutes</div>
+            <div class="head"><u>12 分钟后</u>开始下小雨</div>
+            <div class="sub">约 35 分钟后转停 · 峰值 1.2 mm/h</div>
+            <div class="bars" id="bars-m4"></div>
+            <div class="axis"><span>现在</span><span>30′</span><span>60′</span><span>90′</span></div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag">M4</span><div><div class="n">分钟级降水 · 卡片</div>
+          <div class="d">三行结构：状态一句话 → 120 分钟柱状图 → 时间轴。柱高按 mm/h 真实值缩放，无雨段留空不画假数据。</div></div></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══════════ 03 大卡 ══════════ -->
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-idx">03</span>
+      <h2>大卡 · 吸附侧边栏</h2>
+      <span class="sec-note">高度 280–330pt ／ 五击吸附时展开</span>
+    </div>
+
+    <div class="grid">
+
+      <!-- L1 -->
+      <div class="item">
+        <div class="phone big-stage">
+          <div class="wp wp-c"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="big bg-cinema">
+            <div class="in">
+              <div class="top">
+                <span class="place">杭州 · 西湖区</span>
+                <span class="when num">9:41 更新</span>
+              </div>
+              <div class="huge num">24<sup>°</sup></div>
+              <div class="d2">晴　体感 26°</div>
+              <div class="hilo num">最高 26°　最低 17°</div>
+              <div class="strip">
+                <div class="metric"><span class="k">Humidity</span><span class="v num">62%</span></div>
+                <div class="metric"><span class="k">Wind</span><span class="v num">东南 2 级</span></div>
+                <div class="metric"><span class="k">AQI</span><span class="v num">42 优</span></div>
+                <div class="metric"><span class="k">Sunset</span><span class="v num">18:12</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag warm">L1</span><div><div class="n">Cinematic 天空</div>
+          <div class="d">整卡渐变天空，温度 92pt 超细字重压在下半部，底部一条 hairline 分四项。最有「Apple 天气」的气场。</div></div></div>
+      </div>
+
+      <!-- L2 -->
+      <div class="item">
+        <div class="phone big-stage">
+          <div class="wp wp-b"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="big bg-aurora">
+            <div class="in" style="padding-bottom:0">
+              <div class="top">
+                <span class="place">Hangzhou</span>
+                <svg class="ico" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 17h9.8a3.2 3.2 0 0 0 .3-6.4 5 5 0 0 0-9.6-1.2A3.8 3.8 0 0 0 7.5 17Z"/></svg>
+              </div>
+            </div>
+            <div class="glass">
+              <div>
+                <div class="tmp num" style="font-size:52px">24°</div>
+                <div class="desc">晴 · 空气优</div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px 0">
+                <div class="metric"><span class="k">Feels like</span><span class="v num">26°</span></div>
+                <div class="metric"><span class="k">Humidity</span><span class="v num">62%</span></div>
+                <div class="metric"><span class="k">Wind</span><span class="v num">东南 2 级</span></div>
+                <div class="metric"><span class="k">AQI</span><span class="v num">42 优</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag warm">L2</span><div><div class="n">Aurora 玻璃</div>
+          <div class="d">极光色背景 + 一块大圆角毛玻璃面板。面板内左温度右指标，边缘的高光让材质有厚度。</div></div></div>
+      </div>
+
+      <!-- L3 -->
+      <div class="item">
+        <div class="phone big-stage">
+          <div class="wp wp-d"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="big bg-editorial">
+            <div class="in">
+              <div class="edit-top">
+                <span class="place" style="color:rgba(255,255,255,.72)">Hangzhou</span>
+                <span class="when num">09:41</span>
+              </div>
+              <div class="edit-num num">24<span>°</span></div>
+              <div class="edit-rule"></div>
+              <div class="edit-row"><span>Clear</span><span class="num">H 26 · L 17</span></div>
+              <div class="edit-rule" style="margin-bottom:0"></div>
+              <div class="edit-row" style="padding-top:10px">
+                <span class="num">62% RH</span><span class="num">AQI 42</span><span class="num">SE 2</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag gray">L3</span><div><div class="n">Editorial 黑白</div>
+          <div class="d">纯黑底、超细大字、全大写小标签和 hairline 分隔。零色彩，靠字重与留白撑气质，适合极简桌面。</div></div></div>
+      </div>
+
+      <!-- L4 -->
+      <div class="item">
+        <div class="phone big-stage">
+          <div class="wp wp-d"></div>
+          <div class="sb">
+            <div class="sb-time num">9:41</div>
+            <div class="sb-r"><div class="sig"><i></i><i></i><i></i><i></i></div>
+              <svg class="ico" width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.8 7a6.2 6.2 0 0 1 8.4 0"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+              <div class="bat"></div></div>
+          </div>
+          <div class="big bg-rain">
+            <div class="in">
+              <div class="top">
+                <span class="place" style="color:rgba(159,212,255,.85)">未来两小时</span>
+                <span class="when num">9:41</span>
+              </div>
+              <div style="margin-top:12px">
+                <div style="font-size:21px;font-weight:600;letter-spacing:-.01em;line-height:1.3">
+                  12 分钟后<br>开始下<span style="color:#9FD4FF">小到中雨</span>
+                </div>
+                <div style="font-size:11px;color:rgba(255,255,255,.46);margin-top:7px">
+                  约 35 分钟后转停 · 峰值 1.2 mm/h · 概率 65%
+                </div>
+              </div>
+              <div class="bars" id="bars-l4" style="height:62px;margin-top:auto"></div>
+              <div class="axis" style="margin-bottom:12px"><span>现在</span><span>30′</span><span>60′</span><span>90′</span><span>120′</span></div>
+              <div class="strip" style="margin-top:0">
+                <div class="metric"><span class="k">累计</span><span class="v num">2.4 mm</span></div>
+                <div class="metric"><span class="k">峰值</span><span class="v num">1.2 mm/h</span></div>
+                <div class="metric"><span class="k">类型</span><span class="v">小雨</span></div>
+                <div class="metric"><span class="k">概率</span><span class="v num">65%</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="meta"><span class="tag warm">L4</span><div><div class="n">降水雷达 · 大卡</div>
+          <div class="d">下雨时的主角视图：大字提醒 + 通栏面积图 + 底部四项统计。晴天不出现，由 L1 顶替。</div></div></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- 收尾 -->
+  <div class="pickbar">
+    <div class="col">
+      <h3>建议的默认组合</h3>
+      <p>
+        单行 <code>S2</code>（玻璃胶囊）、中卡 <code>M1</code>（经典小组件）、大卡 <code>L1</code>（Cinematic）；
+        下雨时单行自动切 <code>S4</code>、大卡切 <code>L4</code>。这样「平时不打扰、展开有质感、下雨有重点」。
+      </p>
+    </div>
+    <div class="col">
+      <h3>都可以调的参数</h3>
+      <p>
+        整体宽度 / 整体高度 / 行距 / 字号 / 圆角 / 玻璃模糊强度 / 是否显示指标脚注；
+        单行版额外支持「左右渐隐」开关。
+      </p>
+    </div>
+    <div class="col">
+      <h3>下一步</h3>
+      <p>
+        回我编号即可（例如「S2 + M1 + L1，降水要 S4 + L4」）。
+        我会把选中模板做成设置页里的「模板库」，可预览、可切换，并把分钟级降水的三档一起接上。
+      </p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // 分钟级降水柱状图：前段无雨 → 起雨 → 峰值 → 转小 → 停
+  function rainBars(el, n, mode){
+    if(!el) return;
+    for(var i=0;i<n;i++){
+      var t = i/(n-1), v;
+      if(mode==='m4'){
+        v = t<0.18 ? 0.02
+          : Math.min(1,(t-0.18)/0.28) * (0.78 + 0.22*Math.sin(i*0.85));
+        if(t>0.78) v *= Math.max(0.06,(1-t)/0.22);
+      }else{
+        v = t<0.12 ? 0.02
+          : Math.min(1,(t-0.12)/0.30) * (0.72 + 0.28*Math.sin(i*0.6));
+        if(t>0.72) v *= Math.max(0.05,(1-t)/0.28);
+      }
+      var b=document.createElement('i');
+      b.style.height = (Math.max(v,0.02)*100).toFixed(1)+'%';
+      b.style.opacity = v<0.06 ? '.18' : '1';
+      el.appendChild(b);
+    }
+  }
+  rainBars(document.getElementById('bars-m4'), 56, 'm4');
+  rainBars(document.getElementById('bars-l4'), 60, 'l4');
+</script>
+</body>
+</html>

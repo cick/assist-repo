@@ -1,0 +1,8 @@
+#!/var/jb/bin/sh
+# 通话录音守护进程：安装后立即拉起来（无需重启）
+LCTL=/var/jb/usr/bin/launchctl
+[ -x "$LCTL" ] || LCTL=/bin/launchctl
+PLIST=/var/jb/Library/LaunchDaemons/com.dev.callassiststatusbar.recdaemon.plist
+"$LCTL" bootout system "$PLIST" >/dev/null 2>&1
+"$LCTL" bootstrap system "$PLIST" >/dev/null 2>&1
+exit 0
