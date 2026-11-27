@@ -942,9 +942,14 @@ static void CACStartRecording(NSDictionary *info, BOOL preroll) {
     cname = [cname stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (cname.length > 40) cname = [cname substringToIndex:40];
 
+    // ★ v0.9.260：微信通话（provider=com.tencent.xin）不走系统通话记录库，
+    //   查一遍纯属白等 —— 接通瞬间每一毫秒都要省，直接跳过。
+    NSString *provider = [info[@"provider"] description];
+    BOOL isWXCall = [provider isEqualToString:@"com.tencent.xin"];
+
     // 指令端在电话 App 进程里经常拿不到 TUCallCenter.currentCall（真机实测 phone 恒空），
     // 这里用通话记录库按时间兜底（ZDATE 与接通时刻通常只差 1s）。
-    if (safePhone.length == 0 || dir.length == 0 || cname.length == 0) {
+    if (!isWXCall && (safePhone.length == 0 || dir.length == 0 || cname.length == 0)) {
         NSDictionary *rec = CACLookupCallRecord([NSDate date]);
         if (rec) {
             if (safePhone.length == 0 && [rec[@"address"] length]) safePhone = rec[@"address"];

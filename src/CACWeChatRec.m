@@ -39,6 +39,14 @@ static NSString      *gWXBestName = nil;
 static NSInteger      gWXBestScore = -999;
 static NSInteger      gWXGeneration = 0;
 
+// ★ v0.9.260：响铃心跳。以前 state 只在响铃开始时写一次，用户拒接后 SpringBoard
+//   完全无从得知，只能一直震。现在响铃期间每 1.5s 刷一次 ts，SB 超过 8s 没收到
+//   心跳就判定「已挂断」并停止震动/收卡。
+static BOOL           gWXRingingPhase = NO;
+static NSTimeInterval gWXRingBeat     = 0;
+static BOOL           gWXSeenVoIPWin  = NO;   // 这通响铃见过 VoIP 窗口（界面已起来）
+static int            gWXWinMisses    = 0;    // 连续几次没看到窗口
+
 // 前向声明（PushKit 钩子在名字抓取实现之前）
 static void CACWXScanRingUI(NSInteger gen, NSTimeInterval pushTs);
 static void CACWXSaveName(NSString *name);
@@ -566,6 +574,19 @@ static void CACWXGrabAndSaveName(NSInteger gen) {
 }
 
 /// 会话是否处于「微信通话」形态
+/// 响铃/通话界面在不在（只看顶层窗口类名，别去扫整棵树 —— 每 0.5s 一次扛不住）。
+static BOOL CACWXHasVoIPWindow(void) {
+    @try {
+        NSArray *wins = [[UIApplication sharedApplication] valueForKey:@"windows"] ?: @[];
+        for (UIWindow *w in wins) {
+            if ([NSStringFromClass([w class]) rangeOfString:@"VoIP"
+                                                    options:NSCaseInsensitiveSearch].location != NSNotFound)
+                return YES;
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
 static BOOL CACWXIsVoIPSession(AVAudioSession *s) {
     NSString *cat = s.category ?: @"";
     NSString *mode = s.mode ?: @"";
@@ -591,7 +612,9 @@ static void CACWXOnAudioChange(NSNotification *n) {
             }
 
             // 响铃：微信已切到 PlayAndRecord 但还没进入通话模式
-            BOOL ringing = [cat isEqualToString:AVAudioSessionCategoryPlayAndRecord] && !gWXInCall;
+            BOOL nowVoIP = CACWXIsVoIPSession(s);
+            BOOL ringing = [cat isEqualToString:AVAudioSessionCategoryPlayAndRecord] &&
+                           !gWXInCall && !nowVoIP;
             if (ringing) {
                 static NSTimeInterval lastRing = 0;
                 NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
@@ -600,9 +623,45 @@ static void CACWXOnAudioChange(NSNotification *n) {
                     CACWXPostRing();
                     CACWXLog(@"响铃 cat=%@ mode=%@ active=%d -> wxring", cat, mode, (int)active);
                 }
-            }
 
-            BOOL nowVoIP = CACWXIsVoIPSession(s);
+                if (!gWXRingingPhase) {
+                    gWXRingingPhase = YES;
+                    gWXRingBeat = now;
+                    gWXSeenVoIPWin = NO;
+                    gWXWinMisses = 0;
+                    NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                    CACWXWriteState(@"ring", nm, gWXPushKind ?: @"voice", YES);
+                    CACWXLog(@"响铃开始（心跳启动）kind=%@", gWXPushKind ?: @"voice");
+                } else if (now - gWXRingBeat >= 1.5) {
+                    // 心跳：只刷 ts，让 SpringBoard 知道这通还在响
+                    gWXRingBeat = now;
+                    NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                    NSString *kd = gWXPushKind.length ? gWXPushKind : (gWXKind ?: @"voice");
+                    CACWXWriteState(@"ring", nm, kd, YES);
+                }
+
+                // 「界面还在不在」是拒接/挂断最直接的证据：
+                // 响铃时微信必定有自己的 VoIP 窗口，被拒接后这个窗口就被收掉了。
+                if (CACWXHasVoIPWindow()) {
+                    gWXSeenVoIPWin = YES;
+                    gWXWinMisses = 0;
+                } else if (gWXSeenVoIPWin) {
+                    gWXWinMisses++;
+                    if (gWXWinMisses >= 3) {   // 连续 ~1.5s 没窗口 -> 判定结束
+                        gWXRingingPhase = NO;
+                        gWXWinMisses = 0;
+                        NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                        CACWXWriteState(@"idle", nm, gWXKind ?: @"voice", YES);
+                        CACWXLog(@"来电界面已消失 -> idle（拒接/挂断）");
+                    }
+                }
+            } else if (gWXRingingPhase && !nowVoIP) {
+                // 响铃状态掉了但没接通 = 拒接 / 超时 / 对方取消
+                gWXRingingPhase = NO;
+                NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                CACWXWriteState(@"idle", nm, gWXKind ?: (gWXPushKind ?: @"voice"), YES);
+                CACWXLog(@"响铃结束但未接通 -> idle cat=%@ mode=%@", cat, mode);
+            }
             if (nowVoIP && !gWXInCall) {
                 gWXInCall = YES;
                 gWXGeneration++;
@@ -622,26 +681,28 @@ static void CACWXOnAudioChange(NSNotification *n) {
                     NSString *p = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac-wxname.txt"];
                     [[NSFileManager defaultManager] removeItemAtPath:p error:NULL];
                 } @catch (NSException *e) {}
-                // 接通瞬间界面已经就绪，先同步抓一次，名字赶在通知之前写进 state
-                CACWXDumpTreeOnce();
-                CACWXGrabAndSaveName(gen);
-                NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                gWXRingingPhase = NO;
+                // ★ v0.9.260：接通这一帧必须立刻开始录音。
+                //   以前这里是「抓界面名字 → 等 0.25s 让守护进程镜像 state → 再发 start」，
+                //   再叠加 0.5s 的音频轮询，用户接听后头一两句经常丢。
+                //   名字用推送里的 lckinviter 就够（录音文件命名也用得到），
+                //   界面抓取挪到 start 之后再做。
+                NSString *nm = gWXPushName;
                 if (!nm.length) nm = @"微信通话";
                 CACWXWriteState(@"talking", nm, kind, incoming);
-                // 给守护进程 0.25s 把 state 镜像出去，SpringBoard 收到 start 时就能读到名字/方向
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                    if (gen != gWXGeneration) return;
-                    CACWXPost(YES);
-                    CACWXLog(@"★ START 发出 wxrec.start（cat=%@ mode=%@ incoming=%d kind=%@ name=%@）",
-                             cat, mode, (int)incoming, kind, nm);
-                });
+                CACWXPost(YES);
+                CACWXLog(@"★ START 发出 wxrec.start（cat=%@ mode=%@ incoming=%d kind=%@ name=%@）",
+                         cat, mode, (int)incoming, kind, nm);
+                // 名字随后补抓，命中后写进 txt 给 daemon 改文件名
+                CACWXDumpTreeOnce();
+                CACWXGrabAndSaveName(gen);
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{ CACWXGrabAndSaveName(gen); });
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{ CACWXGrabAndSaveName(gen); });
             } else if (!nowVoIP && gWXInCall) {
                 gWXInCall = NO;
+                gWXRingingPhase = NO;
                 gWXGeneration++;
                 NSInteger gen = gWXGeneration;
                 BOOL incoming = gWXIncoming;
@@ -669,6 +730,59 @@ static void CACWXOnAudioChange(NSNotification *n) {
         } @catch (NSException *e) {
             CACWXLog(@"exception=%@", e.reason ?: @"?");
         }
+    }
+}
+
+#pragma mark - AVAudioSession 即时判定（v0.9.260）
+
+/// 轮询最快也要 0.25s。接听瞬间微信必定会 setActive:YES 并切换 category/mode，
+/// 把这两个方法钩住，就能在「接听那一帧」立刻判定，而不是等下一次轮询。
+static void CACWXTriggerPoll(void) {
+    static BOOL inFlight = NO;
+    if (inFlight) return;
+    inFlight = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            @try { CACWXOnAudioChange(nil); } @catch (NSException *e) {}
+            inFlight = NO;
+        }
+    });
+}
+
+static BOOL (*gWXOrigSetActive)(id, SEL, BOOL, NSError **) = NULL;
+static BOOL CACWXSetActiveHook(id self, SEL _cmd, BOOL active, NSError **outError) {
+    BOOL r = gWXOrigSetActive ? gWXOrigSetActive(self, _cmd, active, outError) : NO;
+    if (active) CACWXTriggerPoll();
+    return r;
+}
+
+static BOOL (*gWXOrigSetCat)(id, SEL, NSString *, NSString *, NSUInteger, NSError **) = NULL;
+static BOOL CACWXSetCatHook(id self, SEL _cmd, NSString *cat, NSString *mode,
+                            NSUInteger opts, NSError **outError) {
+    BOOL r = gWXOrigSetCat ? gWXOrigSetCat(self, _cmd, cat, mode, opts, outError) : NO;
+    CACWXTriggerPoll();
+    return r;
+}
+
+static void CACWXInstallAudioHooks(void) {
+    @try {
+        Class c = NSClassFromString(@"AVAudioSession");
+        if (!c) { CACWXLog(@"没有 AVAudioSession 类"); return; }
+        Method m1 = class_getInstanceMethod(c, @selector(setActive:error:));
+        if (m1) {
+            gWXOrigSetActive = (BOOL (*)(id, SEL, BOOL, NSError **))method_getImplementation(m1);
+            method_setImplementation(m1, (IMP)CACWXSetActiveHook);
+        }
+        SEL s2 = @selector(setCategory:mode:options:error:);
+        Method m2 = class_getInstanceMethod(c, s2);
+        if (m2) {
+            gWXOrigSetCat = (BOOL (*)(id, SEL, NSString *, NSString *, NSUInteger, NSError **))
+                            method_getImplementation(m2);
+            method_setImplementation(m2, (IMP)CACWXSetCatHook);
+        }
+        CACWXLog(@"AVAudioSession 钩子 setActive=%d setCategory=%d", m1 != NULL, m2 != NULL);
+    } @catch (NSException *e) {
+        CACWXLog(@"装 AVAudioSession 钩子异常 %@", e.reason ?: @"?");
     }
 }
 
@@ -706,7 +820,9 @@ static void CACWXStartPolling(void) {
         CACWXOnAudioChange(nil);
         // ★ 轮询：微信切换 category/mode 没有公开通知，只能定时读
         static NSTimer *timer = nil;
-        timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES
+        // ★ v0.9.260：0.5s → 0.25s。接通的判定完全靠这个轮询（兜底），
+        //   间隔越短，录音开始得越早；setActive/setCategory 钩子负责更快的即时判定。
+        timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES
                                                 block:^(NSTimer *t) { (void)t; CACWXOnAudioChange(nil); }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     } @catch (NSException *e) {
@@ -722,6 +838,8 @@ void CACWeChatRecInstall(void) {
 
     // ★ v0.9.253：PushKit 必须同步装（微信启动早期就 setDelegate）
     CACWXInstallPushHook();
+    // ★ v0.9.260：接听瞬间即时判定，不再只靠轮询
+    CACWXInstallAudioHooks();
     CACWXLog(@"install process=%@", pn);
 
     // ★ v0.9.251：微信进程被 VoIP push 冷启动时，不能在头几秒就开始 0.5s 轮询

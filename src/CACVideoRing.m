@@ -587,6 +587,8 @@ static BOOL           gShownIsTest = NO;
 static BOOL           gShownWeChat = NO;
 static NSTimeInterval gWXShownTs   = 0;
 static BOOL           gWXRinging   = NO;   // 微信来电响铃中（语音也震，不画卡）
+static BOOL           gWXRingClosed = NO;  // 本次响铃已收掉（超时/挂断），心跳再弹也不理
+static NSTimeInterval gWXRingStart  = 0;   // 本次响铃第一帧 ts，用来识别「新的一通」
 static NSTimer       *gTick       = nil;
 static NSTimer       *gRingTimer  = nil;   // ★ v0.9.241 持续震动（待接听期间）
 static BOOL           gInstalled  = NO;
@@ -809,9 +811,16 @@ static void VRStopRingLoop(void) {
 
 static void VRHide(NSString *why) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        // ★ v0.9.260：收卡就代表这通来电结束了（挂断/拒接/转交原生界面），
+        //   震动必须跟着停。以前只有「卡确实在显示」的分支才停震动，
+        //   而微信语音来电根本不出卡 → 挂断后走的是上面这个提前返回分支，
+        //   震动永远停不下来（真机「挂断了还在一直震」就是这么来的）。
+        VRStopRingLoop();
+        VRStopWeChatRingtone();
+        gWXRinging = NO;
         if (!gVC || (!gVC.view.superview && !gVRWin)) {
             gShownUUID = nil; gShownIsTest = NO; gHostWindow = nil;
-            gShownWeChat = NO; VRStopWeChatRingtone();
+            gShownWeChat = NO;
             return;
         }
         VRLog(@"收起来电卡（%@）", why ?: @"?");
@@ -1070,33 +1079,69 @@ static void VRHandleWXState(void) {
         if (![d isKindOfClass:[NSDictionary class]]) return;
         double ts = [d[@"ts"] doubleValue];
         double now = [[NSDate date] timeIntervalSince1970];
-        if (ts <= 0 || now - ts > 120) return;
+        if (ts <= 0) return;
+        // ★ v0.9.260：微信进程在响铃期间每 1.5s 刷新一次 ts（心跳）。
+        //   超过 8 秒没有心跳 = 拒接 / 挂断 / 微信被系统挂起或杀掉，
+        //   以前这里直接 return（旧阈值还是 120s），于是震动一直停不下来。
+        if (now - ts > 8.0) {
+            if (gWXRinging || gShownWeChat) {
+                gWXRinging = NO;
+                gWXRingClosed = YES;
+                VRStopRingLoop();
+                VRStopWeChatRingtone();
+                if (gShownWeChat) VRHide(@"微信状态超时未更新");
+                VRLog(@"微信状态 %.0fs 未更新（已挂断/微信被挂起），停止震动并收卡", now - ts);
+            }
+            return;
+        }
 
         NSString *phase = [d[@"phase"] isKindOfClass:[NSString class]] ? d[@"phase"] : @"idle";
         BOOL incoming = [d[@"incoming"] boolValue];
         NSString *nm = [d[@"name"] isKindOfClass:[NSString class]] ? d[@"name"] : nil;
         NSString *kd = [d[@"kind"] isKindOfClass:[NSString class]] ? d[@"kind"] : nil;
-        VRLog(@"微信状态 phase=%@ name=%@ kind=%@ incoming=%d ts=%.0f",
-              phase, nm ?: @"-", kd ?: @"-", (int)incoming, ts);
+        // 响铃期间微信每 1.5s 刷一次心跳，这里只在内容真变了才写日志，免得刷屏
+        static NSString *lastKey = nil;
+        NSString *key = [NSString stringWithFormat:@"%@|%@|%@|%d", phase, nm ?: @"-", kd ?: @"-", (int)incoming];
+        if (![key isEqualToString:lastKey]) {
+            lastKey = key;
+            VRLog(@"微信状态 phase=%@ name=%@ kind=%@ incoming=%d ts=%.0f",
+                  phase, nm ?: @"-", kd ?: @"-", (int)incoming, ts);
+        }
 
         BOOL video = [kd isEqualToString:@"video"];
 
         if ([phase isEqualToString:@"ring"] && incoming) {
+            // 一次响铃只认一帧：超时/挂断收掉后，心跳继续刷 ts 也不能把它弹回来
+            if (gWXRingStart <= 0.0 || ts - gWXRingStart > 120.0) {
+                gWXRingStart = ts;
+                gWXRingClosed = NO;
+            }
+            if (gWXRingClosed) return;
+
+            // 语音和视频都在这里统一起震（语音不画卡，但要震）
+            if (!gWXRinging) {
+                gWXRinging = YES;
+                VRStartRingLoop();
+                VRLog(@"微信来电开始持续震动 kind=%@", kd ?: @"?");
+                // ★ 硬上限：微信响铃最多约 60s。状态万一彻底丢失（进程被杀、
+                //   通知被丢），也不能让人一直震下去。
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (!gWXRinging) return;
+                    gWXRinging = NO;
+                    gWXRingClosed = YES;
+                    VRStopRingLoop();
+                    VRStopWeChatRingtone();
+                    if (gShownWeChat) VRHide(@"微信来电超时");
+                    VRLog(@"微信响铃超过 60s，强制停止震动/铃声");
+                });
+            }
+
             // 需求：微信「语音」来电的原生界面（锁屏/解锁）本来就是好的，不要覆盖；
             //       只有「视频」原生界面是黑屏，才用自绘卡。
             if (!video) {
                 if (gShownWeChat) VRHide(@"来电不是视频，交回系统界面");
-                if (!gWXRinging) {
-                    gWXRinging = YES;
-                    VRStartRingLoop();
-                    VRLog(@"微信来电开始持续震动 kind=%@（不画卡）", kd ?: @"?");
-                }
                 return;
-            }
-            if (!gWXRinging) {
-                gWXRinging = YES;
-                VRStartRingLoop();
-                VRLog(@"微信视频来电开始持续震动");
             }
             if (gShownWeChat && CACVideoRingIsShowing()) {
                 // ★ 微信的昵称/语音视频是响铃 1~2s 后才从界面采样出来的，
@@ -1119,6 +1164,8 @@ static void VRHandleWXState(void) {
             gWXShownTs = ts;
             CACVideoRingShowWeChat(nm, kd);
         } else {
+            gWXRingStart = 0;
+            gWXRingClosed = NO;
             if (gWXRinging) {
                 gWXRinging = NO;
                 VRStopRingLoop();
