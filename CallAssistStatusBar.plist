@@ -8,8 +8,7 @@
             "com.apple.mobileslideshow",
             "com.apple.MobileAddressBook",
             "com.apple.InCallService",
-            "com.apple.BusinessChatViewService",
-            "com.tencent.xin"
+            "com.apple.BusinessChatViewService"
         );
         Executables = (
             "imagent",
