@@ -327,8 +327,11 @@ static const void *kRBBarKey        = &kRBBarKey;
 static const void *kRBOrigAccKey    = &kRBOrigAccKey;
 static const void *kRBItemClassKey  = &kRBItemClassKey;
 
-static CGFloat const kRBBarWidth  = 172.0;
-static CGFloat const kRBBarHeight = 34.0;
+/// ★ v0.9.259：原来 172x34，播放键只有 26pt —— 真机上老是点不中。
+///   加宽到 190x40、按钮放大到 36pt，并把触摸区域再扩到 48pt（视觉不变）。
+///   宽度没有加到 210：详情行的右侧还有原生时间，再宽会把时间挤掉。
+static CGFloat const kRBBarWidth  = 190.0;
+static CGFloat const kRBBarHeight = 40.0;
 
 static __weak id gRBPlayingBar = nil;   // 同时只播一条
 
@@ -371,10 +374,10 @@ static UIImage *RBThumbImage(void) {
     self.backgroundColor = [UIColor clearColor];
 
     _timeLab = [[UILabel alloc] initWithFrame:CGRectZero];
-    _timeLab.font = [UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightRegular];
+    _timeLab.font = [UIFont monospacedDigitSystemFontOfSize:9.5 weight:UIFontWeightRegular];
     _timeLab.textColor = [UIColor secondaryLabelColor];
     _timeLab.textAlignment = NSTextAlignmentRight;
-    _timeLab.text = @"0:00";
+    _timeLab.text = @"0:00/0:00";
     [self addSubview:_timeLab];
 
     _slider = [[UISlider alloc] initWithFrame:CGRectZero];
@@ -388,11 +391,14 @@ static UIImage *RBThumbImage(void) {
                        UIControlEventTouchCancel];
     [self addSubview:_slider];
 
+    // ★ v0.9.259：和「录音文件」页保持同一套播放键（play.circle / pause.circle.fill），
+    //   不再用 26pt 的描边小三角 —— 那个在真机上几乎点不中。
     _playBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _playBtn.layer.borderWidth = 1.1;
-    _playBtn.layer.borderColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.55].CGColor;
+    _playBtn.backgroundColor = [UIColor clearColor];
     _playBtn.tintColor = [UIColor systemBlueColor];
-    UIImage *icon = [UIImage systemImageNamed:@"play.fill"];
+    UIImageSymbolConfiguration *iconCfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:29 weight:UIImageSymbolWeightRegular];
+    UIImage *icon = [UIImage systemImageNamed:@"play.circle" withConfiguration:iconCfg];
     if (icon) [_playBtn setImage:icon forState:UIControlStateNormal];
     else [_playBtn setTitle:@"▶" forState:UIControlStateNormal];
     [_playBtn addTarget:self action:@selector(togglePlay) forControlEvents:UIControlEventTouchUpInside];
@@ -405,13 +411,24 @@ static UIImage *RBThumbImage(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = CGRectGetWidth(self.bounds), h = CGRectGetHeight(self.bounds);
-    CGFloat btn = 26.0, timeW = 30.0, gap = 5.0;
+    CGFloat btn = 36.0, timeW = 52.0, gap = 6.0;
 
     _playBtn.frame = CGRectMake(w - btn, (h - btn) / 2.0, btn, btn);
     _playBtn.layer.cornerRadius = btn / 2.0;
 
     _timeLab.frame = CGRectMake(w - btn - gap - timeW, 0, timeW, h);
     _slider.frame = CGRectMake(0, 0, MAX(24, w - btn - gap - timeW - gap), h);
+
+    // ★ 不要再设 preferredSymbolConfiguration：图标尺寸已经在
+    //   init / setPlayingIcon: 里用 29pt 的 configuration 定死了，
+    //   这里再覆盖一次会把 play.circle 缩回 16pt，等于白改。
+}
+
+/// 视觉 36pt，触摸再往外放 6pt —— 手指偏一点也算点中。
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if ([super pointInside:point withEvent:event]) return YES;
+    CGRect hit = CGRectInset(self.playBtn.frame, -6, -6);
+    return CGRectContainsPoint(hit, point);
 }
 
 - (void)preparePlayer {
@@ -464,8 +481,10 @@ static UIImage *RBThumbImage(void) {
 }
 
 - (void)setPlayingIcon:(BOOL)playing {
-    NSString *name = playing ? @"pause.fill" : @"play.fill";
-    UIImage *img = [UIImage systemImageNamed:name];
+    NSString *name = playing ? @"pause.circle.fill" : @"play.circle";
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:29 weight:UIImageSymbolWeightRegular];
+    UIImage *img = [UIImage systemImageNamed:name withConfiguration:cfg];
     if (img) [self.playBtn setImage:img forState:UIControlStateNormal];
     else [self.playBtn setTitle:(playing ? @"❚❚" : @"▶") forState:UIControlStateNormal];
 }
@@ -483,7 +502,9 @@ static UIImage *RBThumbImage(void) {
 
 - (void)refreshTime {
     double cur = self.player ? self.player.currentTime : 0;
-    self.timeLab.text = [NSString stringWithFormat:@"%d:%02d", (int)cur / 60, (int)cur % 60];
+    double dur = self.player ? self.player.duration : 0;
+    self.timeLab.text = [NSString stringWithFormat:@"%d:%02d/%d:%02d",
+                         (int)cur / 60, (int)cur % 60, (int)dur / 60, (int)dur % 60];
 }
 
 - (void)sliderTouchDown { self.scrubbing = YES; }
@@ -685,8 +706,11 @@ static void RBConfigureCell(UITableViewCell *cell) {
 
     CACRecCellBar *nb = [[CACRecCellBar alloc] initWithPath:path];
     CGFloat cellW = CGRectGetWidth(cell.bounds), cellH = CGRectGetHeight(cell.bounds);
-    nb.frame = CGRectMake(cellW - kRBBarWidth - 4, (cellH - kRBBarHeight) / 2.0,
-                          kRBBarWidth, kRBBarHeight);
+    // ★ v0.9.259：高度直接吃满 cell（上下各留 1pt），
+    //   否则 40pt 的条在 44pt 的 cell 里只有中间一条能点，手指稍偏就落空。
+    CGFloat barH = MAX(kRBBarHeight, cellH - 2.0);
+    nb.frame = CGRectMake(cellW - kRBBarWidth - 4, (cellH - barH) / 2.0,
+                          kRBBarWidth, barH);
     cell.accessoryView = nb;
     objc_setAssociatedObject(cell, kRBBarKey, nb, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
@@ -900,6 +924,19 @@ static UIImage *RBMiniThumb(void) {
     return img;
 }
 
+static UIImage *RBPlayGlyph(BOOL playing);   // 手绘兜底，实现在下面
+
+/// 和「录音文件」页完全一致的播放键图标（play.circle / pause.circle.fill）。
+/// 系统符号不存在时才退回手绘三角。
+static UIImage *RBPlaySymbol(BOOL playing) {
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:24
+                                                        weight:UIImageSymbolWeightRegular];
+    UIImage *img = [UIImage systemImageNamed:(playing ? @"pause.circle.fill" : @"play.circle")
+                           withConfiguration:cfg];
+    return img ?: RBPlayGlyph(playing);
+}
+
 /// 参考图那种「蓝色细边圆角矩形 + 实心三角」
 static UIImage *RBPlayGlyph(BOOL playing) {
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(12, 12)];
@@ -978,8 +1015,12 @@ static UIImage *RBPlayGlyph(BOOL playing) {
                        UIControlEventTouchCancel];
     [self addSubview:_slider];
 
-    _playBtn = [self rbOutlineButtonWithWidth:26 height:22];
-    [_playBtn setImage:RBPlayGlyph(NO) forState:UIControlStateNormal];
+    // ★ v0.9.259：通话详情这条原来是个 26x22 的描边小方键，真机上几乎点不中。
+    //   直接换成「录音文件」页那套 play.circle 图标键，尺寸也放大。
+    _playBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    _playBtn.backgroundColor = [UIColor clearColor];
+    _playBtn.tintColor = [UIColor systemBlueColor];
+    [_playBtn setImage:RBPlaySymbol(NO) forState:UIControlStateNormal];
     [_playBtn addTarget:self action:@selector(togglePlay) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_playBtn];
 
@@ -1015,7 +1056,7 @@ static UIImage *RBPlayGlyph(BOOL playing) {
     _pill.frame = CGRectMake(playerX - 6.0, (h - 26.0) / 2.0,
                              w - (playerX - 6.0) - 2.0, 26.0);
     _shareBtn.frame = CGRectMake(playerX, (h - 20.0) / 2.0, shareW, 20.0);
-    _playBtn.frame = CGRectMake(w - playW - 6.0, (h - 22.0) / 2.0, playW, 22.0);
+    _playBtn.frame = CGRectMake(w - playW - 4.0, (h - playW) / 2.0, playW, playW);
 
     // 时间按实际文字宽度排，放不下才截断（绝不挤到 0 宽）
     CGFloat tx = CGRectGetMaxX(_shareBtn.frame) + 5.0;
@@ -1042,7 +1083,10 @@ static UIImage *RBPlayGlyph(BOOL playing) {
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     for (UIView *v in self.subviews) {
         if (v.hidden || !v.userInteractionEnabled) continue;
-        if (CGRectContainsPoint(v.frame, point)) return YES;
+        // 播放键再往外放 5pt —— 手指偏一点也算点中（视觉不变）
+        CGRect f = v.frame;
+        if (v == self.playBtn) f = CGRectInset(f, -5, -5);
+        if (CGRectContainsPoint(f, point)) return YES;
     }
     return NO;
 }
@@ -1090,7 +1134,7 @@ static UIImage *RBPlayGlyph(BOOL playing) {
 }
 
 - (void)setPlayingIcon:(BOOL)playing {
-    [self.playBtn setImage:RBPlayGlyph(playing) forState:UIControlStateNormal];
+    [self.playBtn setImage:RBPlaySymbol(playing) forState:UIControlStateNormal];
 }
 
 - (void)startTick {
@@ -1839,6 +1883,28 @@ static void RBConfigureItemView(UIView *itemView) {
     RBLog(@"✅ 行内播放条 %@ 行宽=%.0f", path.lastPathComponent, CGRectGetWidth(itemView.bounds));
 }
 
+/// ★ v0.9.259：`PHRecentCallDetailsItemView` 实测只有 14pt 高，而播放条 26pt 垂在它下面。
+///   超出父视图 bounds 的那 16pt，UIKit 的命中测试根本不会进来 —— 用户看到条在那儿，
+///   手指按上去却没反应，这才是「播放键老是点不到」的真正原因（不只是按钮小）。
+///   这里在 item 上补一层兜底：super 没命中时，把落在播放条可见区域内的点转给播放条。
+static UIView *(*gRBOrigItemHit)(id, SEL, CGPoint, UIEvent *) = NULL;
+
+static UIView *RBItemHitTest(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
+    if (gRBOrigItemHit) {
+        UIView *v = gRBOrigItemHit(self, _cmd, point, event);
+        if (v) return v;
+    }
+    CACRecMiniBar *bar = objc_getAssociatedObject(self, kRBMiniKey);
+    if (bar && bar.superview == self && !bar.hidden) {
+        CGPoint p = [bar convertPoint:point fromView:self];
+        if ([bar pointInside:p withEvent:event]) {
+            UIView *hit = [bar hitTest:p withEvent:event];
+            if (hit) return hit;
+        }
+    }
+    return nil;
+}
+
 static void RBItemLayout(id self, SEL _cmd) {
     if (gRBOrigItemLayout) gRBOrigItemLayout(self, _cmd);
     static BOOL dumpedItem = NO;
@@ -1922,6 +1988,8 @@ void CACRecPlaybackInstall(void) {
         Class itemCls = NSClassFromString(@"PHRecentCallDetailsItemView");
         BOOL c3 = itemCls ? RBHook(itemCls, @selector(layoutSubviews), (IMP)RBItemLayout,
                                    (void **)&gRBOrigItemLayout) : NO;
+        if (itemCls) RBHook(itemCls, @selector(hitTest:withEvent:), (IMP)RBItemHitTest,
+                            (void **)&gRBOrigItemHit);
         Class detailsCls = NSClassFromString(@"PHRecentCallDetailsView");
         BOOL c4 = detailsCls ? RBHook(detailsCls, @selector(layoutSubviews), (IMP)RBDetailsLayout,
                                       (void **)&gRBOrigDetailsLayout) : NO;
