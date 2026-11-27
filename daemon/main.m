@@ -1290,6 +1290,74 @@ static void CACFileCmdCallback(CFNotificationCenterRef center, void *observer, C
     dispatch_async(dispatch_get_main_queue(), ^{ CACPumpFileCmd(); });
 }
 
+#pragma mark - 微信通话状态桥（微信沙盒 → SpringBoard）
+
+static NSString *const kNotifyWXState   = @"com.dev.callassiststatusbar.wxstate";
+static NSString *const kNotifyWXReady   = @"com.dev.callassiststatusbar.wxstate.ready";
+static NSString *const kWXStateMirror   = @"/var/mobile/Library/CallAssist/wxstate.plist";
+
+/// 微信只能写自己容器的 tmp，这里按 mtime 找最新的那份。
+static NSString *CACFindWXStateFile(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *base = @"/var/mobile/Containers/Data/Application";
+    NSArray *dirs = [fm contentsOfDirectoryAtPath:base error:NULL];
+    NSString *best = nil;
+    NSTimeInterval bestT = 0;
+    for (NSString *d in dirs) {
+        NSString *p = [[base stringByAppendingPathComponent:d]
+                       stringByAppendingPathComponent:@"tmp/cac-wxstate.plist"];
+        NSDictionary *attr = [fm attributesOfItemAtPath:p error:NULL];
+        if (!attr) continue;
+        NSTimeInterval t = [attr[NSFileModificationDate] timeIntervalSince1970];
+        if (t > bestT) { bestT = t; best = p; }
+    }
+    return best;
+}
+
+static NSString      *gWXStateFile = nil;
+static NSTimeInterval  gWXStateMtime = 0;
+
+/// 把最新的微信状态镜像到 Library/CallAssist 并叫醒 SpringBoard。
+/// ★ 除了 Darwin 通知，主循环还会每秒 stat 一次（容器路径缓存后只有 1 次 stat）——
+///   锁屏来电是「一次性机会」，通知丢了就等于整个功能失效，不能只靠通知。
+static void CACPumpWXState(void) {
+    @try {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (!gWXStateFile || ![fm fileExistsAtPath:gWXStateFile])
+            gWXStateFile = CACFindWXStateFile();
+        if (!gWXStateFile) return;
+
+        NSDictionary *attr = [fm attributesOfItemAtPath:gWXStateFile error:NULL];
+        if (!attr) { gWXStateFile = nil; return; }
+        NSTimeInterval m = [attr[NSFileModificationDate] timeIntervalSince1970];
+        if (m <= gWXStateMtime + 0.01) return;
+        gWXStateMtime = m;
+
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:gWXStateFile];
+        if (![d isKindOfClass:[NSDictionary class]]) return;
+        if (![d writeToFile:kWXStateMirror atomically:YES]) {
+            RLog(@"[wxstate] 镜像写入失败 %@", kWXStateMirror);
+            return;
+        }
+        chmod(kWXStateMirror.fileSystemRepresentation, 0644);
+        chown(kWXStateMirror.fileSystemRepresentation, 501, 501);
+        RLog(@"[wxstate] 镜像 phase=%@ name=%@ kind=%@ incoming=%@",
+             d[@"phase"], d[@"name"], d[@"kind"], d[@"incoming"]);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kNotifyWXReady,
+                                             NULL, NULL, true);
+    } @catch (NSException *e) {
+        RLog(@"[wxstate] 异常 %@", e.reason ?: @"?");
+    }
+}
+
+static void CACWXStateBridgeCallback(CFNotificationCenterRef center, void *observer,
+                                     CFStringRef name, const void *object,
+                                     CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    dispatch_async(dispatch_get_main_queue(), ^{ CACPumpWXState(); });
+}
+
 #pragma mark - 指令监听
 
 static void CACNotifyCallback(CFNotificationCenterRef center, void *observer, CFStringRef name,
@@ -1348,6 +1416,11 @@ int main(int argc, char **argv) {
         [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *t) {
             @autoreleasepool { CACPumpPending(); CACPumpFileCmd(); CACWatchdog(); }
         }];
+        // 微信来电状态：1s 一次，启动时也立刻查一次（respring 后补状态）
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+            @autoreleasepool { CACPumpWXState(); }
+        }];
+        CACPumpWXState();
         // 通讯录改动后最迟 60 秒生效（stat 一次 mtime，几乎零开销）
         [NSTimer scheduledTimerWithTimeInterval:60.0 repeats:YES block:^(NSTimer *t) {
             @autoreleasepool { CACPumpContactsIfNeeded(); }
@@ -1364,6 +1437,10 @@ int main(int argc, char **argv) {
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                         NULL, CACFileCmdCallback,
                                         (__bridge CFStringRef)kNotifyFileCmd, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL, CACWXStateBridgeCallback,
+                                        (__bridge CFStringRef)kNotifyWXState, NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 
         CACPumpFileCmd();   // 启动时先清一次待办

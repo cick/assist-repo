@@ -38,4 +38,8 @@ FOUNDATION_EXPORT void CACVideoRingFeed(id call);
 /// 当前是否正在显示自绘来电卡（录音模块据此避免抢音频会话）
 FOUNDATION_EXPORT BOOL CACVideoRingIsShowing(void);
 
+/// ★ v0.9.253 微信来电（微信不进 CallKit，只能由 PushKit 状态驱动）
+FOUNDATION_EXPORT void CACVideoRingShowWeChat(NSString *name, NSString *kind);
+FOUNDATION_EXPORT void CACVideoRingHideForWeChat(void);
+
 #endif /* CACVideoRing_h */

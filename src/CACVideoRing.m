@@ -16,6 +16,7 @@
 #import <UIKit/UIKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
+#import <dlfcn.h>
 #import <objc/message.h>
 #import "CACVideoRing.h"
 #import "CACContacts.h"
@@ -170,6 +171,98 @@ static BOOL VRIsWeChat(NSString *pid) {
     return [p containsString:@"tencent"] || [p containsString:@"wechat"] || [p containsString:@"xin"];
 }
 
+#pragma mark - 唤醒 / 拉起微信 / 铃声
+
+static void VRHide(NSString *why);
+
+/// 锁屏时窗口画出来了但屏幕是黑的，用户什么都看不到 —— 必须自己点亮。
+static BOOL VRScreenLocked(void) {
+    @try {
+        Class c = NSClassFromString(@"SBLockScreenManager");
+        id mgr = [c performSelector:@selector(sharedInstance)];
+        if (mgr) {
+            @try {
+                id v = [mgr valueForKey:@"isUILocked"];      // 锁着但屏幕已灭也算
+                if (v) return [v boolValue];
+            } @catch (NSException *e) {}
+            id v = [mgr valueForKey:@"isLockScreenVisible"];
+            if (v) return [v boolValue];
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+static void VRWakeScreen(void) {
+    @try {
+        Class c = NSClassFromString(@"SBBacklightController");
+        id bc = [c performSelector:@selector(sharedInstance)];
+        SEL sel = NSSelectorFromString(@"turnOnScreenFullyWithBacklightSource:");
+        if (bc && [bc respondsToSelector:sel]) {
+            NSMethodSignature *sig = [bc methodSignatureForSelector:sel];
+            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+            [inv setTarget:bc];
+            [inv setSelector:sel];
+            NSInteger src = 1;
+            [inv setArgument:&src atIndex:2];
+            [inv invoke];
+            VRLog(@"已请求点亮屏幕");
+        } else {
+            VRLog(@"SBBacklightController 不可用，无法点亮屏幕");
+        }
+    } @catch (NSException *e) {
+        VRLog(@"点亮屏幕异常 %@", e.reason ?: @"?");
+    }
+}
+
+/// 自绘卡的「接听」只能把微信拉到前台，真正的接听要用户在微信界面点 ——
+/// 微信没有公开 API，硬造 CXAnswerCallAction 也救不了（它压根没上报 CallKit）。
+static void VROpenWeChat(void) {
+    @try {
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                         RTLD_LAZY);
+        if (h) {
+            typedef int (*LaunchFn)(CFStringRef, Boolean);
+            LaunchFn fn = (LaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifier");
+            if (fn) {
+                int rc = fn(CFSTR("com.tencent.xin"), false);
+                VRLog(@"SBSLaunchApplication 微信 rc=%d", rc);
+                return;
+            }
+            VRLog(@"没找到 SBSLaunchApplicationWithIdentifier");
+        }
+    } @catch (NSException *e) {}
+    @try {
+        [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"weixin://"]
+                                           options:@{}
+                                 completionHandler:nil];
+        VRLog(@"openURL weixin:// 已发起");
+    } @catch (NSException *e) {
+        VRLog(@"拉起微信异常 %@", e.reason ?: @"?");
+    }
+}
+
+static SystemSoundID gWXRingSound = 0;
+static NSTimer      *gWXRingSoundTimer = nil;
+
+static void VRStartWeChatRingtone(void) {
+    if (!gWXRingSound) {
+        NSURL *u = [NSURL fileURLWithPath:@"/System/Library/Audio/UISounds/New/Sherwood_Forest.caf"];
+        AudioServicesCreateSystemSoundID((__bridge CFURLRef)u, &gWXRingSound);
+    }
+    if (!gWXRingSound) { VRLog(@"铃声创建失败"); return; }
+    AudioServicesPlaySystemSound(gWXRingSound);
+    if (gWXRingSoundTimer) [gWXRingSoundTimer invalidate];
+    gWXRingSoundTimer = [NSTimer scheduledTimerWithTimeInterval:2.4 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        AudioServicesPlaySystemSound(gWXRingSound);
+    }];
+    VRLog(@"微信来电铃声开始");
+}
+
+static void VRStopWeChatRingtone(void) {
+    if (gWXRingSoundTimer) { [gWXRingSoundTimer invalidate]; gWXRingSoundTimer = nil; }
+}
+
 #pragma mark - 来电卡视图
 
 @interface CACVRViewController : UIViewController
@@ -178,6 +271,7 @@ static BOOL VRIsWeChat(NSString *pid) {
 @property (nonatomic, copy)   NSString *displayName;
 @property (nonatomic, copy)   NSString *subtitle;
 @property (nonatomic, assign) BOOL busy;
+@property (nonatomic, assign) BOOL wechat;   // 微信来电：接听=拉起微信，不走 CXAnswerCallAction
 
 @property (nonatomic, strong) UIVisualEffectView *blur;
 @property (nonatomic, strong) UIView      *dim;
@@ -368,6 +462,14 @@ static BOOL VRIsWeChat(NSString *pid) {
 - (void)onDecline {
     if (self.busy) return;
     self.busy = YES;
+    if (self.wechat) {
+        // 微信没有可调的挂断接口：这里只收起自绘卡，微信自己的响铃/界面不受影响
+        self.statusLabel.text = @"已拒绝";
+        VRLog(@"微信来电：拒绝（收起自绘卡）");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ VRHide(@"微信来电-已拒绝"); });
+        return;
+    }
     self.statusLabel.text = @"正在挂断…";
     VRLog(@"用户点拒绝 uuid=%@", self.uuid);
     __weak typeof(self) weakSelf = self;
@@ -384,6 +486,14 @@ static BOOL VRIsWeChat(NSString *pid) {
 - (void)onAnswer {
     if (self.busy) return;
     self.busy = YES;
+    if (self.wechat) {
+        self.statusLabel.text = @"正在打开微信…";
+        VRLog(@"微信来电：接听 -> 拉起微信");
+        VROpenWeChat();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ VRHide(@"微信来电-已接听"); });
+        return;
+    }
     self.statusLabel.text = @"正在接听…";
     VRLog(@"用户点接听 uuid=%@", self.uuid);
     __weak typeof(self) weakSelf = self;
@@ -401,7 +511,7 @@ static BOOL VRIsWeChat(NSString *pid) {
 
 /// 前向声明（VRShow / 测试回调都在定义之前用）
 static void VRPresent(NSString *appName, NSString *name, NSString *sub,
-                      NSString *uuid, BOOL isTest);
+                      NSString *uuid, BOOL isTest, BOOL wechat);
 
 #pragma mark - 观察者
 
@@ -425,7 +535,7 @@ static void VRTestCallback(CFNotificationCenterRef center, void *observer,
     dispatch_async(dispatch_get_main_queue(), ^{
         VRLog(@"测试触发");
         VRPresent(@"微信视频通话（预览）", @"测试来电", @"仅预览样式，30 秒后自动收起",
-                  @"VR-TEST-0000", YES);
+                  @"VR-TEST-0000", YES, NO);
     });
 }
 
@@ -437,6 +547,8 @@ static UIWindow      *gHostWindow = nil;   // 来电卡当前挂在哪个系统�
 static CACVRViewController *gVC   = nil;
 static NSString      *gShownUUID  = nil;
 static BOOL           gShownIsTest = NO;
+static BOOL           gShownWeChat = NO;
+static NSTimeInterval gWXShownTs   = 0;
 static NSTimer       *gTick       = nil;
 static NSTimer       *gRingTimer  = nil;   // ★ v0.9.241 持续震动（待接听期间）
 static BOOL           gInstalled  = NO;
@@ -466,6 +578,9 @@ static UIWindow *VRHostWindow(void) {
             for (UIWindow *w in wins) {
                 if (w.hidden || w.alpha < 0.05) continue;
                 if (w.bounds.size.width < screen.width - 1.0) continue;   // 只要全屏窗口
+                // ★ v0.9.253：SBRecordingIndicatorWindow / 状态条这类窗口宽度是全屏、
+                //   高度只有几十点，挂上去卡会被裁掉。必须要求「真正全屏」。
+                if (w.bounds.size.height < screen.height * 0.85) continue;
                 if (pass == 0 && [NSStringFromClass([w class]) hasPrefix:@"CAC"]) continue;
                 if (w.windowLevel > bestLevel) { bestLevel = w.windowLevel; best = w; }
             }
@@ -519,12 +634,15 @@ static void VRHide(NSString *why) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gVC || !gVC.view.superview) {
             gShownUUID = nil; gShownIsTest = NO; gHostWindow = nil;
+            gShownWeChat = NO; VRStopWeChatRingtone();
             return;
         }
         VRLog(@"收起来电卡（%@）", why ?: @"?");
         gShownUUID = nil;
         gHostWindow = nil;
+        gShownWeChat = NO;
         VRStopRingLoop();
+        VRStopWeChatRingtone();
         [gTick invalidate];
         gTick = nil;
         UIView *ov = gVC.view;
@@ -562,11 +680,11 @@ static void VRShow(id call, NSString *uuid) {
     if (handle.length && ![name isEqualToString:handle]) sub = handle;
     if (sub.length == 0) sub = wx ? @"微信" : @"来电";
 
-    VRPresent(appName, name, sub, uuid, NO);
+    VRPresent(appName, name, sub, uuid, NO, NO);
 }
 
 static void VRPresent(NSString *appName, NSString *name, NSString *sub,
-                      NSString *uuid, BOOL isTest) {
+                      NSString *uuid, BOOL isTest, BOOL wechat) {
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
             UIWindow *host = VRHostWindow();
@@ -577,6 +695,7 @@ static void VRPresent(NSString *appName, NSString *name, NSString *sub,
             gVC.appName     = appName;
             gVC.displayName = name;
             gVC.subtitle    = sub;
+            gVC.wechat      = wechat;
             [gVC reloadContent];
 
             UIView *ov = gVC.view;
@@ -593,10 +712,19 @@ static void VRPresent(NSString *appName, NSString *name, NSString *sub,
             gHostWindow  = host;
             gShownUUID   = uuid;
             gShownIsTest = isTest;
+            gShownWeChat = wechat;
             [gVC animateIn];
 
             // 真来电才震动；预览不震
             if (!isTest) VRStartRingLoop();
+            // ★ 微信来电在锁屏时微信自己不响（连震动都没有），铃声必须由我们补。
+            //   解锁时微信界面/铃声可能正常，再响一遍会双重奏 —— 只锁屏响铃。
+            if (wechat) {
+                // 锁屏时屏幕常是灭的：必须先点亮，否则卡画出来也看不见。
+                VRWakeScreen();
+                if (VRScreenLocked()) VRStartWeChatRingtone();
+                VRLog(@"微信来电卡 locked=%d", (int)VRScreenLocked());
+            }
 
             if (isTest) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)),
@@ -604,9 +732,27 @@ static void VRPresent(NSString *appName, NSString *name, NSString *sub,
                     if (gShownIsTest && [gShownUUID isEqualToString:uuid]) VRHide(@"测试超时");
                 });
             }
+            // ★ 微信进程可能被系统回收、状态通知也可能丢；卡是全屏的，
+            //   不设上限会把锁屏/桌面永久盖住 —— 60 秒强制收。
+            if (wechat) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (gShownWeChat && [gShownUUID isEqualToString:uuid]) VRHide(@"微信来电超时");
+                });
+            }
 
-            VRLog(@"显示来电卡 app=%@ name=%@ sub=%@ uuid=%@ host=%@ level=%.0f",
-                  appName, name, sub, uuid, NSStringFromClass([host class]), host.windowLevel);
+            NSMutableString *winDesc = [NSMutableString string];
+            @try {
+                for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                    if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                    for (UIWindow *w in ((UIWindowScene *)sc).windows)
+                        [winDesc appendFormat:@"%@(%.0f,%.0fx%.0f,h=%d) ",
+                         NSStringFromClass([w class]), w.windowLevel,
+                         w.bounds.size.width, w.bounds.size.height, (int)w.hidden];
+                }
+            } @catch (NSException *e) {}
+            VRLog(@"显示来电卡 app=%@ name=%@ sub=%@ uuid=%@ host=%@ level=%.0f windows=[%@]",
+                  appName, name, sub, uuid, NSStringFromClass([host class]), host.windowLevel, winDesc);
 
             [gTick invalidate];
             gTick = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer *t) {
@@ -627,6 +773,7 @@ static void VRPresent(NSString *appName, NSString *name, NSString *sub,
                 }
 
                 if (gShownIsTest) return;
+                if (gShownWeChat) return;   // 微信来电没有 CXCall，靠状态通知收起
                 id c = VRCallByUUID(u);
                 if (!c) { VRHide(@"通话对象消失"); return; }
                 BOOL ended = NO, conn = NO;
@@ -683,6 +830,64 @@ BOOL CACVideoRingIsShowing(void) {
     return (gShownUUID.length > 0 && gVC && gVC.view.superview);
 }
 
+#pragma mark - 微信来电（v0.9.253）
+
+#define kWXStateMirror @"/var/mobile/Library/CallAssist/wxstate.plist"
+static NSTimeInterval gWXMirrorMtime = 0;
+
+void CACVideoRingShowWeChat(NSString *name, NSString *kind) {
+    NSString *nm = name.length ? name : @"微信来电";
+    NSString *app = @"微信来电";
+    if ([kind isEqualToString:@"video"]) app = @"微信视频通话";
+    else if ([kind isEqualToString:@"voice"]) app = @"微信语音通话";
+    NSString *uuid = [NSString stringWithFormat:@"WX-%.0f", [[NSDate date] timeIntervalSince1970]];
+    VRLog(@"微信来电卡 name=%@ kind=%@", nm, kind ?: @"?");
+    VRPresent(app, nm, @"微信", uuid, NO, YES);
+}
+
+void CACVideoRingHideForWeChat(void) {
+    if (gShownWeChat) VRHide(@"微信状态结束");
+}
+
+/// 读守护进程镜像出来的微信状态：
+///   phase=ring    → 弹出锁屏来电卡（只对 incoming）
+///   phase=talking → 已接通，收起卡
+///   phase=idle    → 已结束，收起卡
+static void VRHandleWXState(void) {
+    @try {
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kWXStateMirror];
+        if (![d isKindOfClass:[NSDictionary class]]) return;
+        double ts = [d[@"ts"] doubleValue];
+        double now = [[NSDate date] timeIntervalSince1970];
+        if (ts <= 0 || now - ts > 120) return;
+
+        NSString *phase = [d[@"phase"] isKindOfClass:[NSString class]] ? d[@"phase"] : @"idle";
+        BOOL incoming = [d[@"incoming"] boolValue];
+        NSString *nm = [d[@"name"] isKindOfClass:[NSString class]] ? d[@"name"] : nil;
+        NSString *kd = [d[@"kind"] isKindOfClass:[NSString class]] ? d[@"kind"] : nil;
+        VRLog(@"微信状态 phase=%@ name=%@ kind=%@ incoming=%d ts=%.0f",
+              phase, nm ?: @"-", kd ?: @"-", (int)incoming, ts);
+
+        if ([phase isEqualToString:@"ring"] && incoming) {
+            if (gShownWeChat && CACVideoRingIsShowing()) return;
+            if (fabs(ts - gWXShownTs) < 1.0 && CACVideoRingIsShowing()) return;
+            gWXShownTs = ts;
+            CACVideoRingShowWeChat(nm, kd);
+        } else if (gShownWeChat) {
+            VRHide([NSString stringWithFormat:@"微信状态=%@", phase]);
+        }
+    } @catch (NSException *e) {
+        VRLog(@"微信状态处理异常 %@", e.reason ?: @"?");
+    }
+}
+
+static void VRWXStateCallback(CFNotificationCenterRef center, void *observer,
+                              CFStringRef name, const void *object,
+                              CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    dispatch_async(dispatch_get_main_queue(), ^{ VRHandleWXState(); });
+}
+
 void CACVideoRingInstall(void) {
     if (gInstalled) return;
     if (!CACSharedProcessIsSpringBoard()) return;
@@ -723,6 +928,25 @@ void CACVideoRingInstall(void) {
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 
+        // ★ v0.9.253：微信来电。Darwin 通知在部分 rootless 环境会丢，
+        //   再加一条 1s 的 mtime 轮询兜底（只 stat 一个文件，开销可忽略）。
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        &VRWXStateCallback,
+                                        CFSTR("com.dev.callassiststatusbar.wxstate.ready"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+            (void)t;
+            NSDictionary *attr = [[NSFileManager defaultManager]
+                                  attributesOfItemAtPath:kWXStateMirror error:NULL];
+            if (!attr) return;
+            NSTimeInterval m = [attr[NSFileModificationDate] timeIntervalSince1970];
+            if (m <= gWXMirrorMtime + 0.01) return;
+            gWXMirrorMtime = m;
+            VRHandleWXState();
+        }];
+
         // ★ 预览触发（文件版）：Darwin 通知在部分 rootless 环境发不进去，
         //   所以同时留一个文件通道 —— 把 vrtest.trigger 放进去，2 秒内就会弹预览卡。
         //   只在启动后 10 分钟内轮询（300 × 2s），之后自动停，不长期耗电。
@@ -735,7 +959,7 @@ void CACVideoRingInstall(void) {
             [[NSFileManager defaultManager] removeItemAtPath:p error:nil];
             VRLog(@"文件触发预览");
             VRPresent(@"微信视频通话（预览）", @"测试来电",
-                      @"仅预览样式，30 秒后自动收起", @"VR-TEST-0000", YES);
+                      @"仅预览样式，30 秒后自动收起", @"VR-TEST-0000", YES, NO);
         }];
 
         // 装好后先把「已经在响铃」的视频通话补画出来（respring / 插件重装常见）

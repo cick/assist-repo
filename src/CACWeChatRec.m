@@ -15,6 +15,7 @@
 #import "CACWeChatRec.h"
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 
 static NSString *const kWXRecStartNotify = @"com.dev.callassiststatusbar.wxrec.start";
 static NSString *const kWXRecStopNotify  = @"com.dev.callassiststatusbar.wxrec.stop";
@@ -24,6 +25,16 @@ static BOOL     gWXInCall    = NO;   // 本进程认为当前正在微信通话
 static NSString *gWXLastCat    = nil;
 static NSString *gWXLastMode   = nil;
 static BOOL      gWXLastActive = NO;
+
+// ★ v0.9.253：视频来电在「响铃阶段」根本不碰 AVAudioSession（只有接通后才切
+//   VideoChat），靠音频轮询永远抓不到锁屏视频来电。改为接管 PushKit：
+//   VoIP 推送一到就知道「来电话了」，还能拿到微信放在 payload 里的对端信息。
+static NSString *const kWXStateNotify = @"com.dev.callassiststatusbar.wxstate";
+static NSTimeInterval gWXLastPush = 0;
+static BOOL           gWXIncoming = NO;
+static NSString      *gWXPushName = nil;
+static NSString      *gWXPushKind = nil;
+static NSString      *gWXKind     = nil;   // video / voice（本通）
 
 #pragma mark - 日志（沙盒内 tmp 一定能写，Media 尽力）
 
@@ -58,6 +69,205 @@ static void CACWXPost(BOOL start) {
     CFStringRef name = (__bridge CFStringRef)(start ? kWXRecStartNotify : kWXRecStopNotify);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          name, NULL, NULL, YES);
+}
+
+#pragma mark - 通话状态共享（给 SpringBoard / 守护进程）
+
+/// ★ v0.9.253：微信沙盒写不了 /var/mobile/Media，也写不了
+///   /var/mobile/Library/CallAssist —— 只能写自己容器的 tmp。
+///   守护进程收到 wxstate 通知后会把这份文件镜像到 Library/CallAssist，
+///   SpringBoard 再从镜像读（锁屏卡与录音命名都用它）。
+static NSString *CACWXStatePath(void) {
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac-wxstate.plist"];
+}
+
+static void CACWXWriteState(NSString *phase, NSString *name, NSString *kind, BOOL incoming) {
+    @try {
+        NSMutableDictionary *d = [NSMutableDictionary dictionary];
+        d[@"phase"]    = phase ?: @"idle";
+        if (name.length) d[@"name"] = name;
+        if (kind.length) d[@"kind"] = kind;
+        d[@"incoming"] = @(incoming);
+        d[@"ts"]       = @([[NSDate date] timeIntervalSince1970]);
+        [d writeToFile:CACWXStatePath() atomically:YES];
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kWXStateNotify,
+                                             NULL, NULL, YES);
+        CACWXLog(@"state=%@ name=%@ kind=%@ incoming=%d",
+                 phase, name ?: @"-", kind ?: @"-", (int)incoming);
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - PushKit（VoIP 推送）
+
+/// payload 里找对端昵称。微信不同版本字段名不一样，按常见键名递归找。
+static NSString *CACWXFindName(NSDictionary *d, int depth) {
+    if (depth > 4 || ![d isKindOfClass:[NSDictionary class]]) return nil;
+    static NSArray *keys = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[@"nickname", @"nickName", @"fromNickname", @"fromNickName",
+                 @"callerName", @"callerNickname", @"displayName", @"nickname_zh",
+                 @"from", @"sender", @"name"];
+    });
+    for (NSString *k in keys) {
+        id v = d[k];
+        if (![v isKindOfClass:[NSString class]]) continue;
+        NSString *t = [(NSString *)v stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length < 1 || t.length > 32) continue;
+        NSString *low = t.lowercaseString;
+        if ([low isEqualToString:@"video"] || [low isEqualToString:@"voice"] ||
+            [low isEqualToString:@"audio"] || [low isEqualToString:@"call"] ||
+            [t hasPrefix:@"{"]) continue;
+        return t;
+    }
+    for (id v in d.allValues)
+        if ([v isKindOfClass:[NSDictionary class]]) {
+            NSString *r = CACWXFindName(v, depth + 1);
+            if (r.length) return r;
+        }
+    return nil;
+}
+
+/// 语音 / 视频。看不懂就不猜（卡片显示「微信来电」）。
+static NSString *CACWXFindKind(NSDictionary *d, int depth) {
+    if (depth > 4 || ![d isKindOfClass:[NSDictionary class]]) return nil;
+    for (NSString *k in @[@"callType", @"mediaType", @"video", @"isVideo", @"type", @"mode"]) {
+        id v = d[k];
+        if (![v isKindOfClass:[NSString class]]) continue;
+        NSString *t = [(NSString *)v lowercaseString];
+        if ([t containsString:@"video"] || [t containsString:@"视频"]) return @"video";
+        if ([t containsString:@"voice"] || [t containsString:@"audio"] ||
+            [t containsString:@"语音"]) return @"voice";
+    }
+    for (id v in d.allValues)
+        if ([v isKindOfClass:[NSDictionary class]]) {
+            NSString *r = CACWXFindKind(v, depth + 1);
+            if (r.length) return r;
+        }
+    return nil;
+}
+
+static IMP   gOrigSetDelegateIMP = NULL;
+static IMP   gOrigPushIMP        = NULL;
+static Class gHookedPushDelegate = Nil;
+
+static void CACWXPushHook(id self, SEL _cmd, id registry, id payload, id type, id completion);
+
+/// 老签名（iOS 8~10）：没有 completionHandler
+static void CACWXPushHook3(id self, SEL _cmd, id registry, id payload, id type) {
+    CACWXPushHook(self, _cmd, registry, payload, type, nil);
+    if (gOrigPushIMP)
+        ((void (*)(id, SEL, id, id, id))gOrigPushIMP)(self, _cmd, registry, payload, type);
+}
+
+static void CACWXPushHook(id self, SEL _cmd, id registry, id payload, id type, id completion) {
+    @try {
+        NSDictionary *dict = nil;
+        @try { dict = [payload valueForKey:@"dictionaryPayload"]; } @catch (NSException *e) {}
+        if (![dict isKindOfClass:[NSDictionary class]]) {
+            @try { dict = [payload valueForKey:@"payload"]; } @catch (NSException *e) {}
+        }
+        CACWXLog(@"VoIP 推送 type=%@ payload=%@", type,
+                 [dict isKindOfClass:[NSDictionary class]] ? dict : (payload ?: @"nil"));
+
+        NSString *nm = [dict isKindOfClass:[NSDictionary class]] ? CACWXFindName(dict, 0) : nil;
+        NSString *kd = [dict isKindOfClass:[NSDictionary class]] ? CACWXFindKind(dict, 0) : nil;
+
+        gWXLastPush = [[NSDate date] timeIntervalSince1970];
+        gWXIncoming = YES;
+        gWXPushName = [nm copy];
+        gWXPushKind = [kd copy];
+        CACWXLog(@"★ VoIP 来电 name=%@ kind=%@", nm ?: @"?", kd ?: @"?");
+        // 名字抓不到就让卡片先显示通用文案，接通后 UI 采样还会补
+        CACWXWriteState(@"ring", nm, kd, YES);
+        // 60 秒没人接：把「来电」标记清掉。否则 5 分钟内用户主动拨出的微信电话
+        // 会被误判成来电（方向、记录、tag 全错），自绘卡也不会自动收。
+        NSTimeInterval pushTs = gWXLastPush;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (gWXInCall) return;
+            if (gWXLastPush != pushTs) return;
+            gWXIncoming = NO;
+            CACWXLog(@"来电 60s 未接通 -> 清除来电标记并收起卡");
+            CACWXWriteState(@"idle", gWXPushName, gWXPushKind, NO);
+        });
+    } @catch (NSException *e) {
+        CACWXLog(@"推送处理异常 %@", e.reason ?: @"?");
+    }
+
+    // 必须继续交给微信自己（CallKit 上报 / 收尾 completion 都由它做）
+    if (gOrigPushIMP && completion) {
+        ((void (*)(id, SEL, id, id, id, id))gOrigPushIMP)(self, _cmd, registry, payload, type, completion);
+    } else if (gOrigPushIMP) {
+        // 3 参回调：不能在这里按 4 参调，由 CACWXPushHook3 负责链回原实现
+    } else if (completion) {
+        @try { ((void (^)(void))completion)(); } @catch (NSException *e) {}
+    }
+}
+
+static void CACWXSetDelegateHook(id self, SEL _cmd, id delegate) {
+    if (gOrigSetDelegateIMP)
+        ((void (*)(id, SEL, id))gOrigSetDelegateIMP)(self, _cmd, delegate);
+    if (!delegate) return;
+    @try {
+        Class cls = object_getClass(delegate);
+        if (cls == gHookedPushDelegate) return;
+
+        // 微信 8.0.80 的代理类是 VoIPPushService，用的不一定是 4 参新回调；
+        // 先把所有 push 相关方法打出来，再按实际签名挂。
+        unsigned int cnt = 0;
+        Method *ms = class_copyMethodList(cls, &cnt);
+        for (unsigned int i = 0; i < cnt; i++) {
+            NSString *sn = NSStringFromSelector(method_getName(ms[i]));
+            if ([sn rangeOfString:@"push" options:NSCaseInsensitiveSearch].location != NSNotFound)
+                CACWXLog(@"  VoIPPushService 方法 %@", sn);
+        }
+        if (ms) free(ms);
+
+        SEL sel4 = NSSelectorFromString(@"pushRegistry:didReceiveIncomingPushWithPayload:forType:completionHandler:");
+        // ★ 微信 8.0.80 的真实签名（真机枚举出来的）：withCompletionHandler:
+        SEL sel4b = NSSelectorFromString(@"pushRegistry:didReceiveIncomingPushWithPayload:forType:withCompletionHandler:");
+        SEL sel3 = NSSelectorFromString(@"pushRegistry:didReceiveIncomingPushWithPayload:forType:");
+        Method m = class_getInstanceMethod(cls, sel4);
+        if (!m) m = class_getInstanceMethod(cls, sel4b);
+        if (m) {
+            gOrigPushIMP = method_getImplementation(m);
+            method_setImplementation(m, (IMP)CACWXPushHook);
+            gHookedPushDelegate = cls;
+            CACWXLog(@"已接管 PushKit 4 参回调 %@", NSStringFromClass(cls));
+            return;
+        }
+        m = class_getInstanceMethod(cls, sel3);
+        if (m) {
+            gOrigPushIMP = method_getImplementation(m);
+            method_setImplementation(m, (IMP)CACWXPushHook3);
+            gHookedPushDelegate = cls;
+            CACWXLog(@"已接管 PushKit 3 参回调 %@", NSStringFromClass(cls));
+            return;
+        }
+        CACWXLog(@"PushKit 代理 %@ 没有可挂的回调", NSStringFromClass(cls));
+    } @catch (NSException *e) {
+        CACWXLog(@"接管 PushKit 异常 %@", e.reason ?: @"?");
+    }
+}
+
+/// 必须尽早装（CACWeChatRecInstall 里同步调用），不能等到 0.4s/4s 的延迟之后 ——
+/// 微信在启动早期就会 setDelegate，晚了就抓不到代理类。
+static void CACWXInstallPushHook(void) {
+    @try {
+        Class cls = NSClassFromString(@"PKPushRegistry");
+        if (!cls) { CACWXLog(@"没有 PKPushRegistry"); return; }
+        SEL sel = NSSelectorFromString(@"setDelegate:");
+        Method m = class_getInstanceMethod(cls, sel);
+        if (!m) { CACWXLog(@"PKPushRegistry 没有 setDelegate:"); return; }
+        gOrigSetDelegateIMP = method_getImplementation(m);
+        method_setImplementation(m, (IMP)CACWXSetDelegateHook);
+        CACWXLog(@"PushKit setDelegate 已挂");
+    } @catch (NSException *e) {
+        CACWXLog(@"装 PushKit 异常 %@", e.reason ?: @"?");
+    }
 }
 
 #pragma mark - 抓取对端显示名（给录音文件名用）
@@ -252,26 +462,33 @@ static void CACWXOnAudioChange(NSNotification *n) {
                 NSInteger gen = gWXGeneration;
                 gWXBestName = nil;
                 gWXBestScore = -999;
+                NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+                // ★ v0.9.253：方向只认 PushKit —— 微信无论来电去电都不进 CallKit，
+                //   以前用「有没有 CXCall」判断，来电去电全错。5 分钟内收到过 VoIP
+                //   推送就算来电（挂断时会把 gWXIncoming 清掉）。
+                BOOL incoming = (gWXIncoming && gWXLastPush > 0 && (now - gWXLastPush < 300.0));
+                NSString *kind = [mode isEqualToString:AVAudioSessionModeVideoChat] ? @"video" : @"voice";
+                if (!incoming && gWXPushKind.length) kind = gWXPushKind;
+                gWXKind = [kind copy];
                 // 上一通残留的名字先清掉，免得串到这一通
                 @try {
                     NSString *p = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac-wxname.txt"];
                     [[NSFileManager defaultManager] removeItemAtPath:p error:NULL];
                 } @catch (NSException *e) {}
-                // ★ v0.9.251：把「语音 / 视频」写到共享文件，SpringBoard 侧补通话记录时要用
-                //   （它拿不到微信进程的 AVAudioSession，无法自己判断）。
-                @try {
-                    NSString *kind = [mode isEqualToString:AVAudioSessionModeVideoChat]
-                                     ? @"video" : @"voice";
-                    [kind writeToFile:@"/var/mobile/Media/cac-wxmode.txt"
-                           atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-                } @catch (NSException *e) {}
-                CACWXPost(YES);
-                CACWXLog(@"★ START 发出 wxrec.start（cat=%@ mode=%@）", cat, mode);
-                // 0.9.225：三连采样 + 诊断 dump。daemon 在 MEDIA 落盘时会再读一次，
-                // 所以晚几秒写文件也能把「未知号码」改成真名。
+                // 接通瞬间界面已经就绪，先同步抓一次，名字赶在通知之前写进 state
                 CACWXDumpTreeOnce();
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{ CACWXGrabAndSaveName(gen); });
+                CACWXGrabAndSaveName(gen);
+                NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                if (!nm.length) nm = @"微信通话";
+                CACWXWriteState(@"talking", nm, kind, incoming);
+                // 给守护进程 0.25s 把 state 镜像出去，SpringBoard 收到 start 时就能读到名字/方向
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (gen != gWXGeneration) return;
+                    CACWXPost(YES);
+                    CACWXLog(@"★ START 发出 wxrec.start（cat=%@ mode=%@ incoming=%d kind=%@ name=%@）",
+                             cat, mode, (int)incoming, kind, nm);
+                });
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{ CACWXGrabAndSaveName(gen); });
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
@@ -280,8 +497,15 @@ static void CACWXOnAudioChange(NSNotification *n) {
                 gWXInCall = NO;
                 gWXGeneration++;
                 NSInteger gen = gWXGeneration;
+                BOOL incoming = gWXIncoming;
+                NSString *nm = gWXBestName.length ? gWXBestName : gWXPushName;
+                if (!nm.length) nm = @"微信通话";
+                NSString *kind = gWXKind.length ? gWXKind : (gWXPushKind ?: @"voice");
+                CACWXWriteState(@"idle", nm, kind, incoming);
                 CACWXPost(NO);
-                CACWXLog(@"★ STOP 发出 wxrec.stop（cat=%@ mode=%@）", cat, mode);
+                CACWXLog(@"★ STOP 发出 wxrec.stop（cat=%@ mode=%@ incoming=%d kind=%@）",
+                         cat, mode, (int)incoming, kind);
+                gWXIncoming = NO;
                 // 不能立刻删：daemon 收 stop 后还要混流，名字文件要留到它改完名。
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
@@ -349,6 +573,10 @@ void CACWeChatRecInstall(void) {
     if (![pn isEqualToString:@"WeChat"]) return;
     gWXInstalled = YES;
 
+    // ★ v0.9.253：PushKit 必须同步装（微信启动早期就 setDelegate）
+    CACWXInstallPushHook();
+    CACWXLog(@"install process=%@", pn);
+
     // ★ v0.9.251：微信进程被 VoIP push 冷启动时，不能在头几秒就开始 0.5s 轮询
     //   （0.9.226 的「锁屏视频来电只震动、不弹界面」就是冷启动阶段抢了主线程）。
     //   去电场景微信早就在前台，这里立即装；后台被唤醒则延后 4 秒。
@@ -356,7 +584,9 @@ void CACWeChatRecInstall(void) {
     @try {
         active = ([UIApplication sharedApplication].applicationState == UIApplicationStateActive);
     } @catch (NSException *e) {}
-    NSTimeInterval delay = active ? 0.4 : 4.0;
+    // PushKit 已经提前接管，轮询只负责「接通/挂断」；后台唤醒 1.5s 足够，
+    // 太长会把接通后的头几秒录丢（0.9.253 之前是 4s）。
+    NSTimeInterval delay = active ? 0.4 : 1.5;
     CACWXLog(@"install process=%@ state=%d delay=%.1fs", pn, (int)active, delay);
 
     if (delay <= 0.0) {
