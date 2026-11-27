@@ -1358,6 +1358,57 @@ static void CACWXStateBridgeCallback(CFNotificationCenterRef center, void *obser
     dispatch_async(dispatch_get_main_queue(), ^{ CACPumpWXState(); });
 }
 
+#pragma mark - 震动兜底（v0.9.258）
+
+/// SpringBoard 进程里 AudioServices 的震动通道在真机上实测不生效
+/// （videoring.log 明明打了「震动第 2/3 次」，用户完全没有感觉）。
+/// 这里用 root 守护进程再震一份：SpringBoard 把开关写进 plist + 发通知，
+/// 守护进程 1s 轮询兜底；超过 120s 的残留标记自动失效，不会一直震。
+static NSTimer *gBuzzTimer = nil;
+
+static void CACBuzzTick(void) {
+    AudioServicesPlayAlertSound(kSystemSoundID_Vibrate);
+    AudioServicesPlaySystemSound(1521);
+}
+
+static void CACSetBuzz(BOOL on) {
+    if (on) {
+        if (gBuzzTimer) return;
+        CACBuzzTick();
+        gBuzzTimer = [NSTimer scheduledTimerWithTimeInterval:1.6 repeats:YES block:^(NSTimer *t) {
+            (void)t;
+            CACBuzzTick();
+        }];
+        RLog(@"[buzz] 开始持续震动（daemon）");
+    } else {
+        if (!gBuzzTimer) return;
+        [gBuzzTimer invalidate];
+        gBuzzTimer = nil;
+        RLog(@"[buzz] 停止震动（daemon）");
+    }
+}
+
+static void CACPumpVibrate(void) {
+    static BOOL last = NO;
+    static BOOL inited = NO;
+    NSString *p = @"/var/mobile/Library/Preferences/com.dev.callassiststatusbar.vibrate.plist";
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:p];
+    BOOL on = [d[@"on"] boolValue];
+    double ts = [d[@"ts"] doubleValue];
+    if (on && ts > 0 && ([[NSDate date] timeIntervalSince1970] - ts) > 120) on = NO;
+    if (inited && on == last) return;
+    inited = YES;
+    last = on;
+    CACSetBuzz(on);
+}
+
+static void CACVibrateCallback(CFNotificationCenterRef center, void *observer,
+                               CFStringRef name, const void *object,
+                               CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    dispatch_async(dispatch_get_main_queue(), ^{ CACPumpVibrate(); });
+}
+
 #pragma mark - 指令监听
 
 static void CACNotifyCallback(CFNotificationCenterRef center, void *observer, CFStringRef name,
@@ -1418,9 +1469,10 @@ int main(int argc, char **argv) {
         }];
         // 微信来电状态：1s 一次，启动时也立刻查一次（respring 后补状态）
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
-            @autoreleasepool { CACPumpWXState(); }
+            @autoreleasepool { CACPumpWXState(); CACPumpVibrate(); }
         }];
         CACPumpWXState();
+        CACPumpVibrate();
         // 通讯录改动后最迟 60 秒生效（stat 一次 mtime，几乎零开销）
         [NSTimer scheduledTimerWithTimeInterval:60.0 repeats:YES block:^(NSTimer *t) {
             @autoreleasepool { CACPumpContactsIfNeeded(); }
@@ -1441,6 +1493,10 @@ int main(int argc, char **argv) {
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                         NULL, CACWXStateBridgeCallback,
                                         (__bridge CFStringRef)kNotifyWXState, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL, CACVibrateCallback,
+                                        CFSTR("com.dev.callassiststatusbar.vibrate"), NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 
         CACPumpFileCmd();   // 启动时先清一次待办

@@ -35,6 +35,13 @@ static BOOL           gWXIncoming = NO;
 static NSString      *gWXPushName = nil;
 static NSString      *gWXPushKind = nil;
 static NSString      *gWXKind     = nil;   // video / voice（本通）
+static NSString      *gWXBestName = nil;
+static NSInteger      gWXBestScore = -999;
+static NSInteger      gWXGeneration = 0;
+
+// 前向声明（PushKit 钩子在名字抓取实现之前）
+static void CACWXScanRingUI(NSInteger gen, NSTimeInterval pushTs);
+static void CACWXSaveName(NSString *name);
 
 #pragma mark - 日志（沙盒内 tmp 一定能写，Media 尽力）
 
@@ -106,7 +113,11 @@ static NSString *CACWXFindName(NSDictionary *d, int depth) {
     static NSArray *keys = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        keys = @[@"nickname", @"nickName", @"fromNickname", @"fromNickName",
+        // ★ 真机取证（2026-11-27 21:26 的 VoIP 推送）：微信把发起人昵称放在
+        //   cgcontent.lckinviter（"喜爱手工的儿子"），旧的键名一个都不命中，
+        //   卡上只能显示「微信来电」。lckinviter 必须排最前。
+        keys = @[@"lckinviter", @"lckInviter", @"inviter", @"inviterName",
+                 @"nickname", @"nickName", @"fromNickname", @"fromNickName",
                  @"callerName", @"callerNickname", @"displayName", @"nickname_zh",
                  @"from", @"sender", @"name"];
     });
@@ -182,6 +193,16 @@ static void CACWXPushHook(id self, SEL _cmd, id registry, id payload, id type, i
         CACWXLog(@"★ VoIP 来电 name=%@ kind=%@", nm ?: @"?", kd ?: @"?");
         // 名字抓不到就让卡片先显示通用文案，接通后 UI 采样还会补
         CACWXWriteState(@"ring", nm, kd, YES);
+        // ★ 响铃阶段只做一件事：判断「语音 / 视频」，**绝不改名字**。
+        //   0.9.255 用全窗口采样抓名字，把聊天列表里的「二实小四6班家长群」
+        //   当成来电人，卡上显示了群名 —— 已回退，名字只认推送里的 lckinviter。
+        NSTimeInterval pushTs0 = gWXLastPush;
+        NSInteger gen0 = gWXGeneration;
+        for (NSNumber *d in @[@(0.6), @(1.4), @(2.4)]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         (int64_t)([d doubleValue] * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ CACWXScanRingUI(gen0, pushTs0); });
+        }
         // 60 秒没人接：把「来电」标记清掉。否则 5 分钟内用户主动拨出的微信电话
         // 会被误判成来电（方向、记录、tag 全错），自绘卡也不会自动收。
         NSTimeInterval pushTs = gWXLastPush;
@@ -275,9 +296,6 @@ static void CACWXInstallPushHook(void) {
 /// v0.9.224：微信通话接通时，从当前界面上的 UILabel 找对端昵称/备注。
 /// 微信的 MM.sqlite 是加密的，daemon 读不到，只能由微信进程自己抓 UI。
 /// 过滤掉按钮/系统文案，取候选里最像人名的那个，写到容器 tmp 给 daemon 读。
-static NSString *gWXBestName = nil;
-static NSInteger gWXBestScore = -999;
-static NSInteger gWXGeneration = 0;
 
 /// 微信通话界面上的操作文案，绝不能当成人名（0.9.224 真机把「转发」写成了对端名）
 static BOOL CACWXIsJunkText(NSString *t) {
@@ -373,6 +391,135 @@ static void CACWXDumpTreeOnce(void) {
         }
         CACWXLog(@"%@", m);
     } @catch (NSException *e) { CACWXLog(@"dump 异常 %@", e.reason ?: @"?"); }
+}
+
+/// 响铃阶段只判「语音 / 视频」，名字一律不碰（只认推送里的 cgcontent.lckinviter）。
+///
+/// ★ v0.9.258 关键修复：微信的 VoIP 界面是 present 在聊天界面之上的，
+///   `VoIPMainWindow` 的视图树里同时挂着 presenter（整个聊天列表 + 会话页）。
+///   0.9.257 扫整棵树，聊天记录里的「邀请你视频通话」气泡被当成本次来电类型，
+///   于是语音来电被判成 video，全屏卡把微信原生的语音界面整个盖住。
+///   现在先找「接听」按钮，只扫它所在的那个整屏容器（真正的来电界面）。
+static UIView *CACWXPanelForView(UIView *v, UIWindow *win) {
+    // 只取「最近的全屏祖先」= 来电界面自己的根视图。
+    // 不能一路走到 window 的直接子视图 —— 那很可能就是 presenter 的根视图，
+    // 里面挂着整个聊天列表，污染就回来了。
+    CGFloat sh = [UIScreen mainScreen].bounds.size.height;
+    if (sh <= 0) sh = 812;
+    UIView *cur = v;
+    int guard = 0;
+    while (cur && cur != win && guard++ < 40) {
+        if (cur.bounds.size.height >= sh * 0.7) return cur;
+        if (cur.superview == win) return nil;
+        cur = cur.superview;
+    }
+    return nil;
+}
+
+static NSString *CACWXFlatTitle(NSString *t) {
+    if (![t isKindOfClass:[NSString class]]) return nil;
+    NSString *f = [t stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+    f = [f stringByReplacingOccurrencesOfString:@"\r" withString:@""];
+    f = [f stringByReplacingOccurrencesOfString:@" " withString:@""];
+    return f;
+}
+
+static void CACWXScanRingUI(NSInteger gen, NSTimeInterval pushTs) {
+    @try {
+        if (gWXInCall) return;
+        if (gWXLastPush != pushTs) return;
+
+        NSArray *wins = [[UIApplication sharedApplication] valueForKey:@"windows"] ?: @[];
+        UIWindow *voipWin = nil;
+        UIView   *panel   = nil;
+        CGFloat   bestArea = 0;
+        BOOL      foundVoIPWindow = NO;
+
+        for (UIWindow *w in wins) {
+            NSString *wc = NSStringFromClass([w class]);
+            if ([wc rangeOfString:@"VoIP" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+            foundVoIPWindow = YES;
+            if (!voipWin) voipWin = w;
+
+            // 找「接听」按钮：聊天页的历史通话气泡里也可能有同文案的按钮，
+            // 所以取「所在容器面积最大」的那个 —— 来电界面是整屏的。
+            NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
+            int guard = 0;
+            while (stack.count && guard++ < 6000) {
+                UIView *v = stack.lastObject;
+                [stack removeLastObject];
+                if ([v isKindOfClass:[UIButton class]]) {
+                    NSString *flat = CACWXFlatTitle([((UIButton *)v) titleForState:UIControlStateNormal]);
+                    // 「接听」键必须落在屏幕下半部分 —— 聊天详情页的通话气泡里
+                    // 也有同文案的按钮，靠位置把它排除掉。
+                    CGRect bf = [v convertRect:v.bounds toView:nil];
+                    CGFloat sh = [UIScreen mainScreen].bounds.size.height;
+                    if ([flat isEqualToString:@"接听"] && sh > 0 && bf.origin.y > sh * 0.5) {
+                        UIView *p = CACWXPanelForView(v, w);
+                        if (p) {
+                            CGFloat a = p.bounds.size.width * p.bounds.size.height;
+                            if (a > bestArea) { bestArea = a; panel = p; }
+                        }
+                    }
+                }
+                for (UIView *sub in v.subviews) [stack addObject:sub];
+            }
+        }
+
+        if (!panel) {
+            CACWXLog(@"VoIP 窗口=%@ 没找到整屏来电容器（界面还没建好），本轮不判定",
+                     foundVoIPWindow ? @"有" : @"无");
+            return;
+        }
+
+        NSMutableString *all = [NSMutableString string];
+        NSString *kind = nil;
+        BOOL hasVideoPreview = NO;
+        NSMutableArray *st = [NSMutableArray arrayWithObject:panel];
+        int g2 = 0;
+        while (st.count && g2++ < 6000) {
+            UIView *v = st.lastObject;
+            [st removeLastObject];
+            NSString *vc = NSStringFromClass([v class]);
+            if ([vc rangeOfString:@"VideoPreview" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [vc rangeOfString:@"CameraPreview" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [vc rangeOfString:@"VideoRender" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [vc rangeOfString:@"GLKView" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                hasVideoPreview = YES;
+                [all appendFormat:@"<预览:%@> ", vc];
+            }
+            NSString *t = nil;
+            if ([v isKindOfClass:[UILabel class]]) t = ((UILabel *)v).text;
+            else if ([v isKindOfClass:[UIButton class]]) t = [((UIButton *)v) titleForState:UIControlStateNormal];
+            if (t.length) {
+                [all appendFormat:@"[%@] ", CACWXFlatTitle(t)];
+                if (!kind) {
+                    if ([t rangeOfString:@"视频"].location != NSNotFound ||
+                        [t rangeOfString:@"翻转"].location != NSNotFound ||
+                        [t rangeOfString:@"摄像头"].location != NSNotFound ||
+                        [t rangeOfString:@"切换"].location != NSNotFound) kind = @"video";
+                    else if ([t rangeOfString:@"语音"].location != NSNotFound ||
+                             [t rangeOfString:@"免提"].location != NSNotFound) kind = @"voice";
+                }
+            }
+            for (UIView *sub in v.subviews) [st addObject:sub];
+        }
+        if (hasVideoPreview) kind = @"video";
+
+        CACWXLog(@"来电容器 %dx%d 预览=%d 文案=%@ -> kind=%@",
+                 (int)panel.bounds.size.width, (int)panel.bounds.size.height,
+                 (int)hasVideoPreview, all.length ? all : @"(空)", kind ?: @"?");
+
+        if (!kind.length) return;   // 判不出就当语音：不弹卡，交回微信原生界面
+        if (gWXPushKind.length == 0 || ![gWXPushKind isEqualToString:kind]) {
+            gWXPushKind = [kind copy];
+            gWXKind = [kind copy];
+            CACWXWriteState(@"ring", gWXPushName, kind, YES);
+            CACWXLog(@"响铃判定 kind=%@（名字保持 %@）", kind, gWXPushName ?: @"-");
+        }
+    } @catch (NSException *e) {
+        CACWXLog(@"响铃判定异常 %@", e.reason ?: @"?");
+    }
 }
 
 static void CACWXSaveName(NSString *name) {
