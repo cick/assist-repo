@@ -28,6 +28,12 @@
 #import "CACCallRecord.h"          // ★ v0.9.170：通话录音（指令端；采集在 root 守护进程）
 #import "CACRecPlayback.h"        // ★ v0.9.174：通话记录详情页内嵌录音播放条
 #import "CACRecordingsTab.h"       // ★ v0.9.184：录音文件列表替换语音留言 Tab
+#import "CACCallerName.h"        // ★ v0.9.206：来电/去电/最近通话的名字（通讯录优先）
+#import "CACHandsFree.h"         // ★ v0.9.219：免提接听（锁屏滑块 / 解锁黄色键）
+#import "CACWeChatRec.h"       // ★ v0.9.223：微信视频自动录音检测端
+#import "CACRecentsMerge.h"   // ★ v0.9.226：最近通话同号码归纳
+#import "CACVideoRing.h"       // ★ v0.9.232：视频来电锁屏自绘提示
+#include <sys/time.h>          // ★ v0.9.197：分段打点用 gettimeofday
 
 
 static NSString *const kCACPrefsNotify = @"com.dev.callassiststatusbar/prefs";
@@ -95,6 +101,30 @@ static void CACPrefsChangedCallback(CFNotificationCenterRef center,
     @try {
         CACCallRecordHandlePrefsChanged();   // ★ v0.9.170：录音总开关关掉→通知守护进程停录
     } @catch (NSException *e) {}
+    @try {
+        CACRecentsMergeHandlePrefsChanged(); // ★ v0.9.226：归纳开关关掉→立刻还原原生列表
+    } @catch (NSException *e) {}
+}
+
+// ★ v0.9.197 诊断：%ctor 分段打点（毫秒时间戳）。
+//   真机 01:05 连续三次 MobilePhone scene-create watchdog（19.88s / app CPU 仅 0.088s），
+//   日志停在 CACCallRecordInstall 之后、CACT9Install 的 [diag] 之前 —— 中间有四步无法区分。
+//   这里给每一步打一行，卡住时"最后一行"就是卡点。
+static void CACStep(const char *tag) {
+    @try {
+        struct timeval tv; gettimeofday(&tv, NULL);
+        NSString *pn = [[NSProcessInfo processInfo] processName] ?: @"?";
+        NSString *line = [NSString stringWithFormat:@"%ld.%03d %d %@ %s\n",
+                          (long)tv.tv_sec, (int)(tv.tv_usec / 1000), getpid(), pn, tag];
+        NSData *d = [line dataUsingEncoding:NSUTF8StringEncoding];
+        NSArray<NSString *> *paths = @[ @"/var/mobile/Library/Preferences/cac_step.log",
+                                        [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_step.log"] ];
+        for (NSString *lp in paths) {
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:lp];
+            if (fh) { [fh seekToEndOfFile]; [fh writeData:d]; [fh closeFile]; }
+            else { [d writeToFile:lp atomically:YES]; }
+        }
+    } @catch (NSException *e) {}
 }
 
 %ctor {
@@ -128,26 +158,53 @@ static void CACPrefsChangedCallback(CFNotificationCenterRef center,
         //   判据见 CACSharedIsAppHostProcess()：只认 `*.app`（SpringBoard.app / 各 App）。
         if (!CACSharedIsAppHostProcess()) return;
 
+        // ★ v0.9.225：微信进程只装「微信通话录音检测」，必须在这里就早退。
+        //   v0.9.224 的早退放在 CACCrash/CACCallRecord/CACCallerName 之后，
+        //   真机 cac-caller.log 实锤微信进程仍被接管 TUCall.displayName ——
+        //   这会让微信自己的来电横幅 / 锁屏提示失效。所有 hook 之前先走人。
+        if ([[[NSProcessInfo processInfo] processName] isEqualToString:@"WeChat"]) {
+            @try { CACWeChatRecInstall(); } @catch (NSException *e) {}
+            CACStep("01b-wechat-only-wxrec");
+            return;
+        }
+
         // ★ v0.9.29：**第二件事**装崩溃记录器。
         //   必须在任何别的代码之前 —— 否则早期崩溃（比如探针 dlopen 私有框架）什么都留不下来，
         //   而这一版真机出现了「点开设置直接闪退」，正是最需要现场的那类问题。
+        CACStep("01-ctor-enter");
         CACCrashInstall();
+        CACStep("02-crash-installed");
 
         // ★ v0.9.29：应急总闸（存在 disabled 文件就完全不接管，见 CACCrash.h）
-        if (CACDisabledByFlag()) return;
+        if (CACDisabledByFlag()) { CACStep("03a-disabled-flag"); return; }
+        CACStep("03-flag-ok");
 
         // ★ v0.9.170：通话录音指令端（内部只认 SpringBoard，其它进程直接返回）。
         //   采集由 root 守护进程 CACRecDaemon 完成（ATAudioTap + AudioQueue），
         //   本进程只负责「何时开始/停止」——CXCallObserver 在桌面进程能看到全部通话。
         @try { CACCallRecordInstall(); } @catch (NSException *e) {}
+        // ★ v0.9.232：视频来电锁屏自绘提示（v0.9.235 起默认关闭）。
+        //   官方原版不接管视频来电界面，系统/微信自己的锁屏与解锁提示是正常的；
+        //   自绘卡只在偏好显式写 videoRingUI=1 时才会安装。
+        @try { CACVideoRingInstall(); } @catch (NSException *e) {}
+        // ★ v0.9.198：通话界面录音按钮（替换 FaceTime）—— 只在 InCallService 进程真正启动
+        @try { CACRecInCallUIInstall(); } @catch (NSException *e) {}
+        // ★ v0.9.219：免提接听（锁屏滑块 / 解锁黄色键）—— 只在 InCallService 进程真正启动
+        @try { CACHandsFreeInstall(); } @catch (NSException *e) {}
+        // ★ v0.9.206：号码 → 通讯录名字（TUCall / CHRecentCall 的名字 getter）。
+        //   在 InCallService / MobilePhone / SpringBoard 都装，类不存在就静默跳过。
+        @try { CACCallerNameInstall(); } @catch (NSException *e) {}
+        CACStep("04-record-installed");
 
         // 非 GUI 进程不做事（状态栏只存在于有 UIApplication 的进程）
         if (NSClassFromString(@"UIApplication") == nil) return;
+        CACStep("05-uikit-ok");
 
         // ★ 时间接管必须尽早装上：状态栏时间视图可能在 App 启动早期就被创建，
         //   晚一步装上就抓不到（会表现为「这个 App 里时间没替换」）。
         //   只 swizzle setText: 这一个入口，不做任何布局工作，装早了也不会崩。
         [CACTimeHook install];
+        CACStep("06-timehook");
 
         // ★ v0.9.16：定位指示器 / 后台活动定位的 item 级钩子。
         //   必须在状态栏第一次问「这个 item 要不要显示」之前装好，
@@ -155,22 +212,30 @@ static void CACPrefsChangedCallback(CFNotificationCenterRef center,
         //   （只钩 canEnableDisplayItem:fromData: 这一个「判断」方法，
         //     不做任何布局工作，装早了也不会崩。）
         [CACIconFilter installItemHooks];
+        CACStep("07-iconfilter");
 
         // ★ v0.9.107：接通 / 断开振动。
         //   只在 SpringBoard 里真正启动（CXCallObserver 在桌面进程能看到全部通话），
         //   App 进程调用会立刻返回 —— 否则一通电话会被振 N 次。
         CACVibrationStart();
+        CACStep("08-vibration");
 
         // ★ v0.9.108：T9 拨号盘现场取证（临时诊断）。
         //   只在 MobilePhone 进程生效（内部按进程名 + 类存在双重判断），对别的进程完全无副作用。
         CACT9ProbeInstall();
+        CACStep("09-t9probe");
 
         // ★ v0.9.110：拨号盘 T9 拼音搜号（只在 MobilePhone 进程生效）。
         CACT9Install();
+        CACStep("10-t9-installed");
 
         // ★ v0.9.174：通话记录详情页内嵌录音播放条（只在 MobilePhone 进程生效）。
         @try { CACRecPlaybackInstall(); } @catch (NSException *e) {}
+        CACStep("11-recplayback");
+        // ★ v0.9.226：最近通话同号码归纳（只在 MobilePhone 生效，开关关=原生）
+        @try { CACRecentsMergeInstall(); } @catch (NSException *e) {}
         @try { CACRecordingsTabInstall(); } @catch (NSException *e) {}
+        CACStep("12-rectab-installed");
 
 
         // ★ v0.9.134：开机播种总开关 —— 只在 SpringBoard 做：
@@ -215,6 +280,8 @@ static void CACPrefsChangedCallback(CFNotificationCenterRef center,
                                         CFSTR("com.apple.UIKit.preferencesChanged"),
                                         NULL,
                                         CFNotificationSuspensionBehaviorCoalesce);
+
+        CACStep("13-ctor-done");
 
         // 启动后延迟 1.5 秒再尝试：规避系统早期布局阶段
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),

@@ -4118,7 +4118,7 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<false/>
+			<true/>
 			<key>Key</key>
 			<string>timeFloatQuadTapClose</string>
 			<key>PostNotification</key>
@@ -4130,7 +4130,7 @@
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
 			<key>default</key>
-			<false/>
+			<true/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6985,7 +6985,7 @@
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
 			<key>default</key>
-			<false/>
+			<true/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>

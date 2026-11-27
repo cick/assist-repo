@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 在 %ctor 里调用（内部自带进程门控，非 SpringBoard 直接返回）。
 void CACCallRecordInstall(void);
 
+/// ★ v0.9.198：通话界面「录音」按钮（替换 FaceTime）。只在 InCallService 进程生效，内部自带门控。
+void CACRecInCallUIInstall(void);
+
 /// 偏好变更时调用：重读 recEnable/recMode，关总开关会停掉正在进行的录音并落盘。
 void CACCallRecordHandlePrefsChanged(void);
 

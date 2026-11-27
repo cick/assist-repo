@@ -42,9 +42,11 @@
 + (NSString *)lunarDayName:(NSInteger)day {
     if (day < 1 || day > 30) return @"";
     if (day <= 10) return @[@"初一",@"初二",@"初三",@"初四",@"初五",@"初六",@"初七",@"初八",@"初九",@"初十"][day-1];
-    if (day < 20) return [@"十" stringByAppendingString:[self lunarDayName:day-10]];
+    // ★ 11~19 直接用「十+数字」，不能再拼 lunarDayName(day-10)（那会返回「初一..初九」→「十初七」）
+    if (day < 20) return [@"十" stringByAppendingString:@[@"一",@"二",@"三",@"四",@"五",@"六",@"七",@"八",@"九"][day-11]];
     if (day == 20) return @"二十";
-    if (day < 30) return [@"廿" stringByAppendingString:[self lunarDayName:day-20]];
+    // ★ 21~29 同理，拼「廿+数字」，不能拼「初一..初九」
+    if (day < 30) return [@"廿" stringByAppendingString:@[@"一",@"二",@"三",@"四",@"五",@"六",@"七",@"八",@"九"][day-21]];
     return @"三十";
 }
 
@@ -112,10 +114,19 @@
     return @{
         @"元旦":   @[@1,@1],
         @"情人节": @[@2,@14],
+        @"妇女节": @[@3,@8],
+        @"植树节": @[@3,@12],
         @"愚人节": @[@4,@1],
         @"劳动节": @[@5,@1],
+        @"青年节": @[@5,@4],
         @"儿童节": @[@6,@1],
-        @"国庆":   @[@10,@1],
+        @"建党节": @[@7,@1],
+        @"建军节": @[@8,@1],
+        @"教师节": @[@9,@10],
+        @"万圣夜": @[@10,@31],
+        @"记者节": @[@11,@8],
+        @"宪法日": @[@12,@4],
+        @"平安夜": @[@12,@24],
         @"圣诞":   @[@12,@25],
     };
 }
@@ -325,9 +336,25 @@
         [fesNames addObjectsFromArray:@[@"上巳节", @"寒衣节", @"下元节"]];
         [fesMD addObjectsFromArray:@[@[@3,@3], @[@10,@1], @[@10,@15]]];
     }
+    // ★ v0.9.218：公历节日纳入事件池（百度日历「有节日就显示」）。
+    //   这些是固定/浮动公历节日，不依赖「详细日历」开关 —— 开关只管那三个传统节日。
+    NSDictionary<NSString *, NSArray<NSNumber *> *> *gftbl = [self gregorianFestivalTable];
     for (NSInteger off = 0; off <= 200; off++) {
         NSDate *d = [g dateFromComponents:[g components:NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay
                                               fromDate:[date dateByAddingTimeInterval:off * 86400]]];
+        NSDateComponents *gc = [g components:NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay|NSCalendarUnitWeekday
+                                    fromDate:d];
+        NSString *gfest = nil;
+        for (NSString *nm in gftbl) {
+            NSArray *md = gftbl[nm];
+            if (gc.month == [md[0] integerValue] && gc.day == [md[1] integerValue]) { gfest = nm; break; }
+        }
+        // 感恩节 = 11 月第 4 个周四（周四 weekday=5，必落在 22~28 日）
+        if (!gfest && gc.month == 11 && gc.weekday == 5 && gc.day >= 22 && gc.day <= 28)
+            gfest = @"感恩节";
+        // 节日先占位，节气后写 —— 同一天既有节日又有节气时显示节日（百度行为）
+        if (gfest.length && !ev[d]) ev[d] = @[@"", gfest];
+
         NSString *st = [self solarTerm:d];
         // ★ v0.9.52：节气**不带休/班标记**（节气不是假日，百度/系统日历里 10/8 寒露就是无标记的）。
         //   法定节假日的「休」与补班日的「班」才带标记 —— 见上面 1)/2)。

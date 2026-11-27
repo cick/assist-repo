@@ -315,8 +315,33 @@ static void CACDrawVertChar(CGContextRef c, NSString *ch, UIFont *font,
     CFRange fit = CFRangeMake(0, 0);
     CGSize s = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRangeMake(0, 0), NULL,
                                                             CGSizeMake(width, CGFLOAT_MAX), &fit);
+
+    // ★ v0.9.204：Suggest 给的是「排版包围盒」，真实行宽往往更大 ——
+    //   中英混排的字距、英文缩写（Nov / Dec）右侧的 bearing、末尾空格，
+    //   都会让 CTLine 的实际 advance 超出 suggest 值。绘制时按 bounds 居中
+    //   (CTLineGetPenOffsetForFlush)，超出的部分左右各被裁掉一块，用户看到的
+    //   就是「Nov 只剩 ov」「十月初五缺左边」。这里按同样的约束宽度真排一遍，
+    //   取所有行的 typographic 宽度最大值兜底，再留 4pt（左右各 2pt）。
+    //   状态栏 / 锁屏 / 悬浮窗三条路径都走这个函数，一处修全部受益。
+    CGFloat maxLineW = 0;
+    CGPathRef p = CGPathCreateWithRect(CGRectMake(0, 0, width, CGFLOAT_MAX), NULL);
+    CTFrameRef frame = p ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), p, NULL) : NULL;
+    if (frame) {
+        CFArrayRef lines = CTFrameGetLines(frame);
+        CFIndex n = lines ? CFArrayGetCount(lines) : 0;
+        for (CFIndex i = 0; i < n; i++) {
+            CTLineRef ln = (CTLineRef)CFArrayGetValueAtIndex(lines, i);
+            if (!ln) continue;
+            CGFloat w = (CGFloat)CTLineGetTypographicBounds(ln, NULL, NULL, NULL);
+            if (w > maxLineW) maxLineW = w;
+        }
+        CFRelease(frame);
+    }
+    if (p) CGPathRelease(p);
     CFRelease(fs);
-    s.width  = ceil(s.width)  + 1.0;
+
+    if (maxLineW > s.width) s.width = maxLineW;
+    s.width  = ceil(s.width)  + 4.0;
     s.height = ceil(s.height) + 1.0;
     if (s.width  < 1) s.width  = 1;
     if (s.height < 1) s.height = 1;

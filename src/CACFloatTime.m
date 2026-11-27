@@ -1299,7 +1299,8 @@ typedef NS_ENUM(NSInteger, CACDockEyeStyle) {
         // 关掉这个开关 = 立刻恢复被关掉的悬浮窗（给用户一条不用 respring 的退路）
         if (!_tripleTapClose) _closedByTap = NO;
         // ★ v0.9.54：四击关闭「悬浮时间窗模式」（默认关）
-        _quadTapClose = [CACPrefs boolForKey:@"timeFloatQuadTapClose" def:NO];
+        // ★ v0.9.203：四击关闭悬浮窗默认开启（用户要求）
+        _quadTapClose = [CACPrefs boolForKey:@"timeFloatQuadTapClose" def:YES];
 
         // ★ v0.9.92：双击停靠小图标
         _dockEnabled = [CACPrefs boolForKey:@"timeFloatDockEnabled" def:YES];
@@ -3233,11 +3234,18 @@ typedef NS_ENUM(NSInteger, CACDockEyeStyle) {
         if (nat.width < 1) nat.width = 40;
         if (nat.height < 1) nat.height = base;
         CGFloat pad = 8.0;
-        CGFloat bw = nat.width + pad * 2.0;
-        CGFloat bh = nat.height + pad * 2.0;
-        if (bw < 40) bw = 40; if (bw > 420) bw = 420;
+        // ★ v0.9.203：CoreText 的 suggest 宽度是「排版包围盒」，而真正绘制时
+        //   中英文混排 + 字距 + 段首缩进/背景内边距会让行宽再大几 pt；居中绘制
+        //   (CTLineGetPenOffsetForFlush) 于是左右各裁掉半个字 —— 用户看到的就是
+        //   「Nov 只剩 ov」「十月初五 左边缺字」。这里留 8% + 14pt 余量：
+        //   宁可胶囊宽几 pt，也绝不裁字。
+        CGFloat natW = nat.width * 1.08 + 14.0;
+        CGFloat bw = natW + pad * 2.0;
+        CGFloat bh = nat.height + pad * 2.0 + 2.0;
+        if (bw < 40) bw = 40; if (bw > 460) bw = 460;
         if (bh < 20) bh = 20; if (bh > 200) bh = 200;
-        if (_boxW > 0) bw = _boxW;
+        // 用户手动设了固定宽度时，也以「不裁字」为下限
+        if (_boxW > 1) bw = MAX(_boxW, natW + pad * 2.0);
 
         _box.layer.cornerRadius = (_radius < 0) ? 0 : _radius;
         _box.backgroundColor = _bg ? [UIColor colorWithWhite:0.0 alpha:0.45] : [UIColor clearColor];

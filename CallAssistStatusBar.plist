@@ -10,12 +10,8 @@
             "com.apple.InCallService",
             "com.apple.BusinessChatViewService"
         );
-        Classes = (
-            "UIApplication"
-        );
         Executables = (
             "imagent",
-            "WeChat",
             "CallHistorySyncHelper",
             "InCallService"
         );

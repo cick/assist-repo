@@ -21,11 +21,14 @@
 //
 
 #import "CACCallRecord.h"
+#import "CACContacts.h"
+#import "CACAudioRoute.h"
 #import "CACPrefs.h"
 #import "CACShared.h"
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <notify.h>
 
 // ★ v0.9.175：录音主目录搬到 /var/jb/usr/share/callassist/Recordings。
 //   原因：MobilePhone（电话 App）沙盒读不到 /var/mobile/Library/...，
@@ -40,6 +43,9 @@ static NSString *const kCACRecToggleNotify = @"com.dev.callassiststatusbar.recto
 static NSString *const kCACRecCmdStart = @"com.dev.callassiststatusbar.reccmd.start";
 static NSString *const kCACRecCmdStop  = @"com.dev.callassiststatusbar.reccmd.stop";
 static NSString *const kCACRecCmdFile  = @"/var/mobile/Library/CallAssist/rec_cmd.plist";
+// ★ v0.9.223：微信进程 → SpringBoard 的自动录音信号（userInfo 不跨进程，只传信号本身）
+static NSString *const kCACWXRecStart  = @"com.dev.callassiststatusbar.wxrec.start";
+static NSString *const kCACWXRecStop   = @"com.dev.callassiststatusbar.wxrec.stop";
 
 #pragma mark - 日志
 
@@ -48,15 +54,28 @@ static void CACRecLog(NSString *fmt, ...) {
         va_list ap; va_start(ap, fmt);
         NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
         va_end(ap);
-        NSString *line = [NSString stringWithFormat:@"%@ [record] %@\n", [NSDate date], msg];
-        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:kCACRecLogPath];
-        if (fh) {
-            [fh seekToEndOfFile];
-            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-            [fh closeFile];
-        } else {
-            [line writeToFile:kCACRecLogPath atomically:YES
-                     encoding:NSUTF8StringEncoding error:NULL];
+        // ★ v0.9.199：带上进程名 —— 之前 InCallService 的日志一条都看不到，
+        //   原因是它写不了 /var/mobile/Library/Preferences（沙盒），而且日志里也没标进程。
+        //   现在三个路径全试：全局偏好、自己容器 tmp、共享目录 Media，能写哪个写哪个。
+        NSString *pname = [[NSProcessInfo processInfo] processName] ?: @"?";
+        NSString *line = [NSString stringWithFormat:@"%@ [record] <%@> %@\n", [NSDate date], pname, msg];
+        NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+        NSArray<NSString *> *paths = @[
+            kCACRecLogPath,
+            [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac-reclog.txt"],
+            @"/var/mobile/Media/cac-reclog.txt",
+        ];
+        for (NSString *lp in paths) {
+            @try {
+                NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:lp];
+                if (fh) {
+                    [fh seekToEndOfFile];
+                    [fh writeData:data];
+                    [fh closeFile];
+                } else {
+                    [data writeToFile:lp atomically:YES];
+                }
+            } @catch (NSException *e) {}
         }
     } @catch (NSException *e) {}
 }
@@ -65,6 +84,7 @@ static void CACRecLog(NSString *fmt, ...) {
 
 static NSDate          *gStartDate  = nil;
 static BOOL             gRecording  = NO;
+static BOOL             gPrepared   = NO;   // v0.9.207：已下发 prepare（队列在跑，未接通）
 static BOOL             gInCall     = NO;    // 当前是否有通话（CXCallObserver 维护，仅 SB）
 static BOOL             gInstalled  = NO;
 static NSString        *gCurrentUUID = nil;   // 当前通话 UUID
@@ -283,6 +303,17 @@ static NSDictionary *CACRecCurrentCallInfo(void) {
         //   只看 TUCall 的 isOutgoing 会永远得到「呼入」，号码也恒空。
         if (![num length]) num = CACRecNumberFromCXCall(gCurrentCXCall);
 
+        // ★ v0.9.206：通讯录优先。TUCall 的 displayName 经常直接给号码（系统没匹配上
+        //   通讯录，或号码带 +86 存得和来电不一致），这里用 daemon 导出的「号码→名字」
+        //   表兜一层；命中就用名字给录音命名，不命中保持号码。
+        if (![name length] && [num length]) {
+            NSString *cn = CACContactNameForNumber(num);
+            if ([cn isKindOfClass:[NSString class]] && cn.length) {
+                name = cn;
+                CACCallInfoLog(@"通讯录命中 %@ -> %@", num, cn);
+            }
+        }
+
         BOOL outgoing = NO, gotDir = NO;
         if (gCurrentCXCall) {
             @try {
@@ -343,11 +374,132 @@ static void CACRecSendCmd(NSString *cmd, NSString *who, NSString *uuid, NSDictio
         d[@"ts"]     = @([[NSDate date] timeIntervalSince1970]);
         [d writeToFile:kCACRecCmdFile atomically:YES];
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-            (__bridge CFStringRef)([cmd isEqualToString:@"start"] ? kCACRecCmdStart : kCACRecCmdStop),
+            (__bridge CFStringRef)([cmd isEqualToString:@"stop"] ? kCACRecCmdStop : kCACRecCmdStart),
             NULL, NULL, YES);
         CACRecLog(@"CMD -> %@ phone=%@ uuid=%@", cmd, who, uuid);
     } @catch (NSException *e) {
         CACRecLog(@"sendCmd EXCEPTION: %@", e.reason ?: @"?");
+    }
+}
+
+/// ★ v0.9.207：拨号 / 来电响铃阶段就先把 daemon 的采集队列拉起来。
+///   接通那一刻只补一个 mark，音频从接通前就在连续写入，收尾按 mark 裁掉前面那段。
+static NSString *CACRecPickNumber(NSDictionary *ci) {
+    NSString *who = ci[@"number"];
+    if (![who isKindOfClass:[NSString class]] || !who.length) who = CACRecCurrentNumber();
+    return who.length ? who : @"";
+}
+
+/// ★ v0.9.228：微信视频/语音属于第三方 VoIP，响铃阶段**绝不能预录**——
+///   守护进程一 setActive:YES 就会把微信的音频/麦克风链路顶掉，微信视频来电
+///   于是只震动、不弹界面（语音走系统铃声通道看起来正常）。
+///   这里在 SpringBoard 侧直接看 CXCall 的 provider / hasVideo，不依赖
+///   通话记录库（锁屏时可能读不到）也不依赖微信进程有没有被重启。
+static NSString *CACRecProviderOf(id ccall) {
+    if (!ccall) return nil;
+    id p = nil;
+    @try { p = [ccall valueForKey:@"provider"]; } @catch (NSException *e) {}
+    if (p) {
+        for (NSString *k in @[ @"identifier", @"bundleIdentifier", @"name" ]) {
+            @try {
+                id v = [p valueForKey:k];
+                if ([v isKindOfClass:[NSString class]] && [v length]) return (NSString *)v;
+            } @catch (NSException *e) {}
+        }
+    }
+    for (NSString *k in @[ @"providerIdentifier", @"bundleIdentifier" ]) {
+        @try {
+            id v = [ccall valueForKey:k];
+            if ([v isKindOfClass:[NSString class]] && [v length]) return (NSString *)v;
+        } @catch (NSException *e) {}
+    }
+    return nil;
+}
+
+static BOOL CACRecIsVideoCall(id ccall) {
+    if (!ccall) return NO;
+    BOOL v = NO;
+    @try { v = [[ccall valueForKey:@"hasVideo"] boolValue]; } @catch (NSException *e) {}
+    if (!v) @try { v = [[ccall valueForKey:@"isVideo"] boolValue]; } @catch (NSException *e) {}
+    return v;
+}
+
+/// 需要跳过预录。
+///
+/// ★ v0.9.237：改成「原生蜂窝音频通话（呼出 + 呼入）都预录」。
+///
+///   0.9.235 为了彻底避开微信视频来电，一刀切把「所有来电」都改成不预录，
+///   只呼出才预热采集队列。结果呼入原生通话接通后才冷启动录音：
+///   激活 AVAudioSession + 建 AudioQueue 要 1s+，开头的话直接丢了，
+///   用户反馈「录音有延迟、开头缺失」。
+///
+///   现在的判断只看 provider：**只有 com.apple.telephony 的原生蜂窝音频
+///   通话才预录**（呼出拨号时、呼入响铃时都预热队列，接通瞬间只打帧标记）；
+///   第三方 VoIP（微信 provider 是 com.tencent.xin 那一类）/ 视频通话 /
+///   provider 未知 一律不预录。原生蜂窝的音频会话由系统独立管理，守护进程
+///   用 MixWithOthers 不会抢它，所以呼入预录安全；微信那种自己起音频会话的
+///   才会被抢，仍然跳过。这样既不复发微信问题，又把呼入录音开头补回来。
+static BOOL CACRecSkipPreroll(id ccall, NSString **why) {
+    if (!ccall) {
+        if (why) *why = @"无通话对象";
+        return YES;
+    }
+
+    // 视频通话一律不预录（响铃阶段激活采集会干扰视频链路）
+    if (CACRecIsVideoCall(ccall)) {
+        if (why) *why = @"视频通话";
+        return YES;
+    }
+
+    NSString *pid = CACRecProviderOf(ccall);
+    BOOL native = pid.length && [pid.lowercaseString hasPrefix:@"com.apple.telephony"];
+    if (!native) {
+        if (why) *why = pid.length
+            ? [NSString stringWithFormat:@"非原生 provider=%@", pid]
+            : @"provider 未知（保守跳过）";
+        return YES;
+    }
+
+    // 原生蜂窝音频通话：呼出/呼入都在拨号/响铃阶段预热采集队列，
+    // 接通瞬间只打帧标记 → 开头一个样本都不丢。
+    if (why) *why = pid;
+    return NO;
+}
+
+static BOOL CACRecPrepare(void) {
+    if (gRecording || gPrepared) return YES;
+    @try {
+        if (!CACRecEnabled()) return NO;
+        if (CACRecMode() != 0) return NO;          // 手动模式不预录
+        NSString *uuid = gCurrentUUID.length ? gCurrentUUID : [[NSUUID UUID] UUIDString];
+        gCurrentUUID = uuid;
+        NSDictionary *ci = CACRecCurrentCallInfo();
+        NSMutableDictionary *extra = [NSMutableDictionary dictionary];
+        extra[@"direction"] = ci[@"direction"] ?: @"";
+        if ([ci[@"name"] length]) extra[@"name"] = ci[@"name"];
+        CACRecSendCmd(@"prepare", CACRecPickNumber(ci), uuid, extra);
+        gPrepared = YES;
+        gStartDate = [NSDate date];
+        CACRecLog(@"PREPARE cmd queued uuid=%@", uuid);
+        return YES;
+    } @catch (NSException *e) {
+        CACRecLog(@"prepare EXCEPTION: %@", e.reason ?: @"?");
+        return NO;
+    }
+}
+
+static BOOL CACRecStart(void);
+
+static void CACRecMark(void) {
+    if (gRecording) return;
+    @try {
+        if (!gPrepared) { CACRecStart(); return; }
+        CACRecSendCmd(@"mark", nil, gCurrentUUID, nil);
+        gRecording = YES;
+        if (!gStartDate) gStartDate = [NSDate date];
+        CACRecLog(@"MARK cmd queued uuid=%@", gCurrentUUID ?: @"?");
+    } @catch (NSException *e) {
+        CACRecLog(@"mark EXCEPTION: %@", e.reason ?: @"?");
     }
 }
 
@@ -366,8 +518,18 @@ static BOOL CACRecStart(void) {
         extra[@"direction"] = ci[@"direction"] ?: @"";
         if ([ci[@"name"] length]) extra[@"name"] = ci[@"name"];
 
+        // ★ v0.9.229：微信来电不再靠注入微信进程识别，改看 CallKit 的 provider。
+        //   方向位直接写「微信视频 / 微信语音」，daemon 用它做文件名前缀。
+        NSString *prov = CACRecProviderOf(gCurrentCXCall);
+        if (prov.length && ![prov hasPrefix:@"com.apple"]) {
+            extra[@"direction"] = CACRecIsVideoCall(gCurrentCXCall) ? @"微信视频" : @"微信语音";
+            extra[@"provider"] = prov;
+            CACRecLog(@"第三方通话 provider=%@ -> %@", prov, extra[@"direction"]);
+        }
+
         CACRecSendCmd(@"start", who, uuid, extra);
         gRecording = YES;
+        gPrepared = NO;
         gStartDate = [NSDate date];
         CACRecLog(@"START cmd queued uuid=%@ who=%@", uuid, who);
         return YES;
@@ -390,6 +552,7 @@ static void CACRecStop(BOOL save) {
         gStartDate = nil;
         gCurrentUUID = nil;
         gRecording = NO;
+        gPrepared = NO;
     } @catch (NSException *e) {
         CACRecLog(@"stop EXCEPTION: %@", e.reason ?: @"?");
         gRecording = NO;
@@ -417,11 +580,122 @@ static UIWindow *CACRecKeyWindow(void) {
     return nil;
 }
 
+/// ★ v0.9.198：InCallService 接管了 FaceTime 位置时，每 0.6 秒发一次心跳；
+///   SpringBoard 侧收到就隐藏自己的悬浮红点，避免一屏两个圆点。
+static NSString *const kCACFaceBeatNote = @"com.dev.callassiststatusbar.facebeat";
+static NSTimeInterval   gFaceBeat = 0;
+
+static void CACFaceBeatCB(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                          const void *object, CFDictionaryRef userInfo) {
+    gFaceBeat = [NSDate timeIntervalSinceReferenceDate];
+}
+
+/// ★ v0.9.207：录音按钮 1:1 复刻 TrollRecorder。
+///   白（浅灰）圆底 + 红色同心圆图标（外环 + 中心点）；未录音时是同一个图标、蓝色；
+///   录音中图标转红并带红色呼吸光晕。之前的「红点 + 呼吸缩放」全部废弃。
+static UIColor *CACRecTintBlue(void) {
+    return [UIColor colorWithRed:0.039 green:0.518 blue:1.0 alpha:1.0];   // #0A84FF
+}
+static UIColor *CACRecTintRed(void) {
+    return [UIColor colorWithRed:1.0 green:0.271 blue:0.227 alpha:1.0];   // #FF453A
+}
+
+static CAShapeLayer *CACRecLayer(UIButton *dot, NSString *name, BOOL fill) {
+    for (CALayer *l in dot.layer.sublayers) {
+        if ([l.name isEqualToString:name] && [l isKindOfClass:[CAShapeLayer class]])
+            return (CAShapeLayer *)l;
+    }
+    CAShapeLayer *l = [CAShapeLayer layer];
+    l.name = name;
+    l.frame = dot.bounds;
+    l.fillColor = fill ? [UIColor whiteColor].CGColor : [UIColor clearColor].CGColor;
+    l.strokeColor = [UIColor whiteColor].CGColor;
+    l.contentsScale = [UIScreen mainScreen].scale;
+    [dot.layer addSublayer:l];
+    return l;
+}
+
+static void CACRecStyleDot(UIButton *dot, BOOL recording) {
+    if (!dot) return;
+    CGFloat side = CGRectGetWidth(dot.bounds) > 0 ? CGRectGetWidth(dot.bounds) : 56.0;
+    UIColor *tint = recording ? CACRecTintRed() : CACRecTintBlue();
+
+    // 白底圆（略透，压在深色通话背景上不刺眼）
+    // ★ 必须用 shape layer 画：masksToBounds=NO 时 backgroundColor+cornerRadius 不会变圆
+    dot.backgroundColor = [UIColor clearColor];
+    dot.layer.masksToBounds = NO;
+    dot.layer.borderWidth = 0.0;
+    dot.layer.borderColor = [UIColor clearColor].CGColor;
+    dot.imageView.image = nil;
+    [dot setTitle:@"" forState:UIControlStateNormal];
+
+    CGPoint c = CGPointMake(side / 2.0, side / 2.0);
+    CAShapeLayer *disc = CACRecLayer(dot, @"cacDisc", YES);
+    disc.fillColor = [UIColor colorWithWhite:0.95 alpha:0.94].CGColor;
+    disc.path = [UIBezierPath bezierPathWithArcCenter:c radius:side / 2.0
+                                           startAngle:0 endAngle:(CGFloat)(2 * M_PI)
+                                             clockwise:YES].CGPath;
+    // 外环
+    // ★ v0.9.208：按 TrollRecorder 录屏实测比例（以按钮宽为 1）：
+    //   外环半径 0.284、线宽 0.058、中心实心点半径 0.125，环与点之间留空。
+    CAShapeLayer *ring = CACRecLayer(dot, @"cacRing", NO);
+    ring.lineWidth = MAX(1.5, side * 0.058);
+    ring.strokeColor = tint.CGColor;
+    ring.path = [UIBezierPath bezierPathWithArcCenter:c
+                                               radius:side * 0.284
+                                           startAngle:0 endAngle:(CGFloat)(2 * M_PI)
+                                             clockwise:YES].CGPath;
+    // 中心点
+    CAShapeLayer *core = CACRecLayer(dot, @"cacCore", YES);
+    core.fillColor = tint.CGColor;
+    core.path = [UIBezierPath bezierPathWithArcCenter:c
+                                               radius:side * 0.125
+                                           startAngle:0 endAngle:(CGFloat)(2 * M_PI)
+                                             clockwise:YES].CGPath;
+
+    // 红色呼吸光晕（只有录音中）—— 挂在不透明白圆上才会真的投影
+    disc.shadowColor = tint.CGColor;
+    disc.shadowOffset = CGSizeZero;
+    disc.shadowRadius = side * 0.16;
+    if (recording) {
+        disc.shadowOpacity = 0.55;
+        if (![disc animationForKey:@"cacRecGlow"]) {
+            CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+            a.fromValue = @0.28;
+            a.toValue   = @0.88;
+            a.duration  = 1.15;
+            a.autoreverses = YES;
+            a.repeatCount = HUGE_VALF;
+            a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [disc addAnimation:a forKey:@"cacRecGlow"];
+        }
+        // 中心点极轻微的呼吸（1.0↔1.06），不抢光晕
+        if (![core animationForKey:@"cacCorePulse"]) {
+            CABasicAnimation *p = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            p.fromValue = @1.0; p.toValue = @1.06;
+            p.duration = 1.15; p.autoreverses = YES; p.repeatCount = HUGE_VALF;
+            p.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [core addAnimation:p forKey:@"cacCorePulse"];
+        }
+    } else {
+        disc.shadowOpacity = 0.0;
+        [disc removeAnimationForKey:@"cacRecGlow"];
+        [dot.layer removeAnimationForKey:@"cacRecGlow"];
+        [dot.layer removeAnimationForKey:@"cacRecPulse"];
+        [core removeAnimationForKey:@"cacCorePulse"];
+    }
+}
+
 static void CACRecUpdateButton(void) {
     @try {
-        // 只在手动模式、通话中显示；若开了「显示录音状态」，自动模式也显示（只读反馈）
-        BOOL manual = (CACRecMode() == 1);
-        BOOL show = CACRecEnabled() && gInCall && (manual || CACRecShowStatus());
+        // ★ v0.9.198：红点本身就是「录音状态」，自动 / 手动模式都在通话中显示；
+        //   若「集成录音按钮」已在通话界面接管 FaceTime 位置（有心跳），就隐藏这个悬浮点。
+        BOOL faceOk = ([CACPrefs boolForKey:@"recButton" def:NO] && gFaceBeat > 0 &&
+                       ([NSDate timeIntervalSinceReferenceDate] - gFaceBeat) < 2.0);
+        // 自动模式下「没在录音」时默认不画灰点（界面干净），开「显示录音状态」才画；
+        // 手动模式必须常显（否则用户不知道能点哪）；录音中一律实心红。
+        BOOL autoIdle = (CACRecMode() == 0) && !gRecording && !CACRecShowStatus();
+        BOOL show = CACRecEnabled() && gInCall && !faceOk && !autoIdle;
         if (!show) {
             gBtnWindow.hidden = YES;
             return;
@@ -430,8 +704,8 @@ static void CACRecUpdateButton(void) {
             UIWindow *key = CACRecKeyWindow();
             CGRect b = key ? key.bounds : [UIScreen mainScreen].bounds;
             // ★ 窗口只有按钮那么大 —— 绝不覆盖全屏，不会吞掉通话界面的触摸
-            CGFloat w = 96.0, h = 34.0;
-            CGRect frame = CGRectMake(CGRectGetWidth(b) - w - 12, 64, w, h);
+            CGFloat w = 56.0, h = 56.0;
+            CGRect frame = CGRectMake(CGRectGetWidth(b) - w - 14, 62, w, h);
             gBtnWindow = [[UIWindow alloc] initWithFrame:frame];
             gBtnWindow.windowLevel = UIWindowLevelStatusBar + 5;
             if (@available(iOS 13.0, *)) {
@@ -439,24 +713,15 @@ static void CACRecUpdateButton(void) {
             }
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
             btn.frame = gBtnWindow.bounds;
-            btn.layer.cornerRadius = 17;
-            btn.layer.masksToBounds = YES;
-            btn.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
-            btn.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-            [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            btn.layer.cornerRadius = w / 2.0;
+            btn.layer.masksToBounds = NO;   // 呼吸光晕要露在外面
             // target 用常驻的 delegate 对象，保证按钮存活期间 target 不会被释放
             [btn addTarget:gDelegate action:@selector(recButtonTapped:)
           forControlEvents:UIControlEventTouchUpInside];
             gRecBtn = btn;
             [gBtnWindow addSubview:btn];
         }
-        if (gRecording) {
-            [gRecBtn setTitle:@"■ 停止" forState:UIControlStateNormal];
-            gRecBtn.backgroundColor = [[UIColor redColor] colorWithAlphaComponent:0.8];
-        } else {
-            [gRecBtn setTitle:@"● 录音" forState:UIControlStateNormal];
-            gRecBtn.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
-        }
+        CACRecStyleDot(gRecBtn, gRecording);
         gBtnWindow.hidden = NO;
     } @catch (NSException *e) {
         CACRecLog(@"updateBtn EXCEPTION: %@", e.reason ?: @"?");
@@ -495,6 +760,18 @@ static void CACRecUpdateButton(void) {
             if (connected) [gConnUUIDs addObject:uuid];
             if (ended)     [gEndUUIDs  addObject:uuid];
             gInCall = !ended;
+            // ★ v0.9.207：一看到通话（呼出拨号 / 来电响铃）就让采集队列跑起来
+            // ★ v0.9.228：第三方 VoIP（微信）/ 视频通话除外 —— 抢音频会话会毁掉
+            //   对方的来电界面与铃声
+            if (!ended && !connected) {
+                NSString *why = nil;
+                BOOL skip = CACRecSkipPreroll(call, &why);
+                CACRecLog(@"CALL provider/video 判定 skip=%d (%@) uuid=%@",
+                          (int)skip, why ?: @"?", uuid);
+                if (!skip) {
+                    @try { CACRecPrepare(); } @catch (NSException *e) {}
+                }
+            }
             dispatch_async(dispatch_get_main_queue(), ^{ CACRecUpdateButton(); });
             return;
         }
@@ -505,8 +782,12 @@ static void CACRecUpdateButton(void) {
             [gConnUUIDs removeObject:uuid];
             gInCall = NO;
             gCurrentCXCall = nil;
-            CACRecLog(@"CALL ENDED %@", uuid);
-            if (gRecording) CACRecStop(YES);
+            CACRecLog(@"CALL ENDED %@ (recording=%d prepared=%d)",
+                      uuid, (int)gRecording, (int)gPrepared);
+            // ★ v0.9.216：以前只看 gRecording —— 未接来电 / 响铃中挂断时它还是 NO，
+            //   于是 stop 永远不发，守护进程的会话就一直挂着（之后所有通话都被
+            //   「已在录音，忽略 start」吃掉，什么都不录）。现在只要准备过就发。
+            if (gRecording || gPrepared) CACRecStop(YES);
             dispatch_async(dispatch_get_main_queue(), ^{ CACRecUpdateButton(); });
             return;
         }
@@ -519,10 +800,8 @@ static void CACRecUpdateButton(void) {
             gInCall = YES;
             CACRecLog(@"CALL CONNECTED %@", uuid);
             if (CACRecMode() == 0 && CACRecEnabled() && !gRecording) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                    @try { if (gInCall && !gRecording) CACRecStart(); } @catch (NSException *e) {}
-                });
+                // ★ v0.9.207：不再等 0.8s —— 队列已在 prepare 阶段跑起来，这里只打标记
+                @try { CACRecMark(); } @catch (NSException *e) {}
             }
             dispatch_async(dispatch_get_main_queue(), ^{ CACRecUpdateButton(); });
         }
@@ -544,6 +823,527 @@ static void CACRecToggleNotifyCallback(CFNotificationCenterRef center,
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
     dispatch_async(dispatch_get_main_queue(), ^{
         @try { CACCallRecordToggle(); } @catch (NSException *e) {}
+    });
+}
+
+#pragma mark - 通话界面「录音」按钮（替换 FaceTime）v0.9.199
+
+static NSString *const kCACRecStatePath = @"/var/mobile/Library/CallAssist/rec_state.plist";
+static __weak UIControl *gFaceOriginal = nil;
+static UIButton  *gFaceDot  = nil;
+static NSTimer   *gFaceTimer = nil;
+static NSTimeInterval gFaceLastDump = 0;
+static BOOL gFaceLoggedOverlay = NO;
+
+/// 录音状态：优先 daemon 的状态文件；读不到就依次试共享目录 / 自己的 tmp。
+static BOOL gFaceLocalRec = NO;   // 文件读不到时才用：点一下翻一下，至少看得见
+
+static BOOL CACFaceRecordingState(void) {
+    NSArray<NSString *> *paths = @[
+        kCACRecStatePath,
+        @"/var/mobile/Media/callassist/rec_state.plist",
+        [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_rec_state.plist"],
+    ];
+    for (NSString *p in paths) {
+        NSDictionary *st = [NSDictionary dictionaryWithContentsOfFile:p];
+        if (st) return [st[@"recording"] boolValue];   // 文件是权威
+    }
+    return gFaceLocalRec;
+}
+
+static void CACFaceRestore(void) {
+    if (gFaceOriginal) { gFaceOriginal.hidden = NO; gFaceOriginal = nil; }
+    if (gFaceDot) { [gFaceDot removeFromSuperview]; gFaceDot = nil; }
+    gFaceLoggedOverlay = NO;
+}
+
+/// InCallService 里 CACRecKeyWindow 常常拿不到（它的 window 不是 scene key），
+/// 这里从所有 window 里挑一个真正可见、有 rootViewController 的。
+static UIWindow *CACFaceHostWindow(void) {
+    NSMutableArray<UIWindow *> *all = [NSMutableArray array];
+    @try {
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                [all addObjectsFromArray:((UIWindowScene *)sc).windows];
+            }
+        }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [all addObjectsFromArray:[UIApplication sharedApplication].windows];
+#pragma clang diagnostic pop
+    } @catch (NSException *e) {}
+    UIWindow *best = nil;
+    for (UIWindow *w in all) {
+        if (w.hidden || w.alpha < 0.01) continue;
+        if (!w.rootViewController) continue;
+        if (@available(iOS 13.0, *)) {
+            if (w.windowScene &&
+                w.windowScene.activationState != UISceneActivationStateForegroundActive) continue;
+        }
+        if (w.isKeyWindow) return w;
+        if (!best || w.windowLevel >= best.windowLevel) best = w;
+    }
+    return best;
+}
+
+static BOOL CACFaceValidSize(UIView *v) {
+    CGSize sz = v.bounds.size;
+    return sz.width >= 20 && sz.width <= 220 && sz.height >= 20 && sz.height <= 220;
+}
+
+/// ★ v0.9.231：当前是不是视频通话（含视频来电）。
+///
+/// 背景：`CACFaceLooksLikeFaceTime()` 认按钮时把「视频 / video」也算命中，
+/// 这套规则是给**音频通话**界面里那个 FaceTime 键用的。视频通话界面本身
+/// 到处是「视频」字样的控件（本地预览、摄像头开关），一旦命中就会
+/// `hidden = YES` 把系统自己的控件藏掉 —— 微信视频来电黑屏正是这样来的。
+/// 所以视频通话期间：**不认、不藏、不替换**，并把之前藏过的控件还原。
+/// ★ v0.9.235：视图层兜底判定（见 CACFaceWindowLooksLikeVideo 的实现）。
+static BOOL CACFaceWindowLooksLikeVideo(void);
+static UIView *CACFindViewByClassName(UIView *root, NSString *cls, int depth);
+
+static BOOL CACFaceAnyVideoCall(void) {
+    // ★ v0.9.235：先看界面本身。
+    //   TUCallCenter 在 InCallService 里偶尔拿不到当前 call（尤其第三方 VoIP
+    //   的锁屏来电），只看 hasVideo 会漏判，随后 CACFaceTick 就会把视频界面上
+    //   的控件当成 FaceTime 键 hidden=YES —— 微信视频来电「黑屏/没界面」。
+    if (CACFaceWindowLooksLikeVideo()) return YES;
+    @try {
+        Class cc = NSClassFromString(@"TUCallCenter");
+        if (!cc) return NO;
+        SEL sh = NSSelectorFromString(@"sharedInstance");
+        if (![cc respondsToSelector:sh]) return NO;
+        id center = nil;
+        @try {
+            IMP imp = [cc methodForSelector:sh];
+            if (imp) center = ((id (*)(id, SEL))imp)(cc, sh);
+        } @catch (NSException *e) {}
+        if (!center) return NO;
+        NSArray *calls = nil;
+        for (NSString *k in @[@"currentAudioAndVideoCalls", @"currentCalls", @"calls"]) {
+            @try {
+                id v = [center valueForKey:k];
+                if ([v isKindOfClass:[NSArray class]] && [(NSArray *)v count]) { calls = v; break; }
+            } @catch (NSException *e) {}
+        }
+        for (id c in calls) {
+            @try { if ([[c valueForKey:@"hasVideo"] boolValue]) return YES; } @catch (NSException *e) {}
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+/// ★ v0.9.208：把按钮「图标自身的无障碍名」也纳入识别。
+///   iOS 16 通话界面的按钮是 PHAudioControlsButton，标题是无障碍标签，
+///   但有些情况下系统只把名字挂在 UIImage 上，只看 view 会漏。
+static NSString *CACFaceViewText(UIView *v) {
+    NSMutableString *s = [NSMutableString string];
+    if (v.accessibilityLabel.length)      [s appendFormat:@" %@", v.accessibilityLabel];
+    if (v.accessibilityIdentifier.length) [s appendFormat:@" %@", v.accessibilityIdentifier];
+    if (v.accessibilityHint.length)       [s appendFormat:@" %@", v.accessibilityHint];
+    if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        UIImage *img = [b imageForState:UIControlStateNormal] ?: [b imageForState:UIControlStateSelected];
+        if (img.accessibilityIdentifier.length) [s appendFormat:@" %@", img.accessibilityIdentifier];
+        if (img.accessibilityLabel.length)      [s appendFormat:@" %@", img.accessibilityLabel];
+    }
+    // 官方类：PHAudioControlsButton 的 controlType 是判断「这是哪个按钮」的权威字段
+    if ([v respondsToSelector:NSSelectorFromString(@"controlType")]) {
+        @try {
+            id t = [v valueForKey:@"controlType"];
+            if (t) [s appendFormat:@" controlType=%@", t];
+        } @catch (NSException *e) {}
+    }
+    return s;
+}
+
+/// 认 FaceTime 按钮：无障碍标签（FaceTime / 视频）+ 图标名 + 类名兜底。
+static BOOL CACFaceLooksLikeFaceTime(UIView *v) {
+    NSString *hay = [NSString stringWithFormat:@"%@ %@",
+                     CACFaceViewText(v), NSStringFromClass([v class])].lowercaseString;
+    if (hay.length < 4) return NO;
+    if ([hay containsString:@"facetime"]) return YES;
+    if ([hay containsString:@"视频"])      return YES;
+    if ([hay containsString:@"video"])     return YES;   // video.fill / 视频通话 都命中
+    return NO;
+}
+
+static UIView *CACFindViewByClassName(UIView *root, NSString *cls, int depth) {
+    if (!root || depth > 60) return nil;
+    if ([NSStringFromClass([root class]) isEqualToString:cls]) return root;
+    for (UIView *v in root.subviews) {
+        UIView *r = CACFindViewByClassName(v, cls, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+/// ★ v0.9.235：从界面本身判断「当前是不是视频来电/视频通话」。
+///
+/// 官方原版（CallAssist 2.9.7）在 InCallService 里 hook 的正是这几个视频 VoIP 类：
+///   VideoVoipReceiverView / VideoVoipCallerView / VoIPReceiverViewController /
+///   VoIPCallerViewController
+/// 它们只在视频来电/视频通话时出现在窗口树里，比 TUCallCenter.hasVideo 可靠。
+/// 一旦命中，录音键替换与免提接听都必须完全放手，绝不能再 hidden / 插视图。
+static BOOL CACFaceWindowLooksLikeVideo(void) {
+    static NSArray<NSString *> *kVideoClasses = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        kVideoClasses = @[ @"VideoVoipReceiverView", @"VideoVoipCallerView",
+                           @"VoIPReceiverViewController", @"VoIPCallerViewController",
+                           @"PHVideoCallViewController", @"PHVideoCallControlsView" ];
+    });
+
+    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
+    @try {
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
+            }
+        }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [wins addObjectsFromArray:[UIApplication sharedApplication].windows];
+#pragma clang diagnostic pop
+    } @catch (NSException *e) {}
+
+    for (UIWindow *w in wins) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        NSString *vcName = NSStringFromClass([w.rootViewController class]);
+        for (NSString *cn in kVideoClasses) {
+            if ([vcName isEqualToString:cn]) return YES;
+            if (CACFindViewByClassName(w, cn, 0)) return YES;
+        }
+    }
+    return NO;
+}
+
+static UIControl *CACFaceFindIn(UIView *root, int depth) {
+    if (!root || depth > 40) return nil;
+    if ([root isKindOfClass:[UIControl class]] && root.tag != 0xCAFE &&
+        CACFaceValidSize(root) && CACFaceLooksLikeFaceTime(root)) {
+        return (UIControl *)root;
+    }
+    for (UIView *v in root.subviews) {
+        UIControl *r = CACFaceFindIn(v, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+/// ★ v0.9.208：优先在官方容器 PHAudioCallControlsView 里找。
+/// ★ v0.9.235：**删掉「全窗口兜底」**。
+///
+///   以前找不到官方容器时会 CACFaceFindIn(win) 全窗口扫「视频/video」关键字，
+///   而视频来电界面本身到处是这种字样的控件 —— 一旦命中就 hidden=YES，
+///   微信视频来电会直接黑屏/没有可点界面。这与官方原版的做法相反：
+///   官方原版只在 PHAudioCallViewController / PHAudioCallControlsView 这层
+///   通话控件里做替换，从不碰任意窗口里的视频控件。
+///   现在只认官方音频控件容器；认不到就退化成右上角悬浮录音点，
+///   视觉上不 hiding 任何系统控件。
+static UIControl *CACFaceFind(UIWindow *win) {
+    UIView *controls = CACFindViewByClassName(win, @"PHAudioCallControlsView", 0);
+    if (controls) {
+        UIControl *b = CACFaceFindIn(controls, 0);
+        if (b) return b;
+    }
+    UIView *bar = CACFindViewByClassName(win, @"PHBottomBar", 0);
+    if (bar) {
+        UIControl *b = CACFaceFindIn(bar, 0);
+        if (b) return b;
+    }
+    return nil;
+}
+
+static NSMutableString *gDumpBuf = nil;
+static NSInteger        gDumpCount = 0;
+
+static void CACFaceDumpWalk(UIView *v, int d) {
+    if (!v || !gDumpBuf || gDumpCount > 500 || d > 30) return;
+    if ([v isKindOfClass:[UIControl class]] ||
+        v.accessibilityLabel.length || v.accessibilityIdentifier.length) {
+        gDumpCount++;
+        [gDumpBuf appendFormat:@"%*s%@ label='%@' id='%@' frame=%@ hidden=%d\n",
+         (d * 2), "", NSStringFromClass([v class]),
+         v.accessibilityLabel ?: @"", v.accessibilityIdentifier ?: @"",
+         NSStringFromCGRect([v convertRect:v.bounds toView:nil]), (int)v.hidden];
+    }
+    for (UIView *c in v.subviews) CACFaceDumpWalk(c, d + 1);
+}
+
+/// 视图树快照：只在「没认到 FaceTime 按钮」时写，用来定位真机上那个按钮长什么样。
+static void CACFaceDumpTree(UIWindow *win) {
+    @try {
+        NSMutableString *s = [NSMutableString string];
+        [s appendFormat:@"[incall] pid=%d pname=%@ bid=%@ win=%@ bounds=%@\n",
+         getpid(), [[NSProcessInfo processInfo] processName] ?: @"?",
+         [[NSBundle mainBundle] bundleIdentifier] ?: @"?",
+         NSStringFromClass([win class]), NSStringFromCGRect(win.bounds)];
+        gDumpBuf = s;
+        gDumpCount = 0;
+        CACFaceDumpWalk(win, 0);
+        gDumpBuf = nil;
+        NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
+        [d writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"ui_tree.txt"] atomically:YES];
+        [d writeToFile:@"/var/mobile/Media/cac-ui-tree.txt" atomically:YES];
+    } @catch (NSException *e) {}
+}
+
+/// ★ v0.9.208：官方的通话控制容器单独落一份快照。
+///   里面每个 PHAudioControlsButton 都带 controlType —— 这是判断
+///   「哪个按钮是 FaceTime」最权威的字段，真机跑一次就能定死。
+static void CACFaceDumpControls(UIWindow *win) {
+    @try {
+        UIView *controls = CACFindViewByClassName(win, @"PHAudioCallControlsView", 0);
+        if (!controls) return;
+        NSMutableString *s = [NSMutableString string];
+        [s appendFormat:@"[controls] %@ frame=%@\n",
+         NSStringFromClass([controls class]),
+         NSStringFromCGRect([controls convertRect:controls.bounds toView:nil])];
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:controls];
+        NSInteger n = 0;
+        while (stack.count && n < 120) {
+            UIView *v = stack.firstObject;
+            [stack removeObjectAtIndex:0];
+            n++;
+            [s appendFormat:@"%@ frame=%@ hidden=%d label='%@' id='%@' %@\n",
+             NSStringFromClass([v class]),
+             NSStringFromCGRect([v convertRect:v.bounds toView:nil]),
+             (int)v.hidden,
+             v.accessibilityLabel ?: @"",
+             v.accessibilityIdentifier ?: @"",
+             CACFaceViewText(v)];
+            [stack addObjectsFromArray:v.subviews];
+        }
+        NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
+        [d writeToFile:@"/var/mobile/Media/cac-controls.txt" atomically:YES];
+    } @catch (NSException *e) {}
+}
+
+// ★ v0.9.208：接管官方「请求发起视频通话」的回调。
+//   音频通话界面右下角那个 FaceTime 按钮，点下去最终走到这个方法
+//   （PHAudioCallViewController 实现 audioCallControlsViewControllerRequestedVideoPresentation:）。
+//   我们把这一格改成录音键：录音按钮开关打开时，点它不再发起视频通话，而是切换录音。
+static IMP gOrigVideoPres = NULL;
+
+static void CACVideoPresHook(id self, SEL _cmd, id ctrl) {
+    @try {
+        // ★ v0.9.235：视频通话期间绝不拦截「发起/升级视频」的回调。
+        //   这个 hook 本来是给音频通话界面的 FaceTime 键改录音键用的；
+        //   如果系统在视频来电里也走这条回调，拦截就等于把视频界面掐掉，
+        //   表现正是锁屏/解锁都不弹视频来电。视频通话一律放行给系统。
+        if (CACFaceAnyVideoCall()) {
+            CACRecLog(@"[incall] 视频通话 → 放行系统视频回调（不改为录音键）");
+        } else if ([CACPrefs boolForKey:@"recButton" def:YES] && CACRecEnabled()) {
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                                 (__bridge CFStringRef)kCACRecToggleNotify,
+                                                 NULL, NULL, true);
+            CACRecLog(@"[incall] 按下通话界面录音键 → 切换录音（已拦截视频通话请求）");
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (gFaceDot) CACRecStyleDot(gFaceDot, CACFaceRecordingState());
+            });
+            return;
+        }
+    } @catch (NSException *e) {}
+    if (gOrigVideoPres) ((void (*)(id, SEL, id))gOrigVideoPres)(self, _cmd, ctrl);
+}
+
+static void CACInstallVideoHook(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    SEL sel = NSSelectorFromString(@"audioCallControlsViewControllerRequestedVideoPresentation:");
+    NSArray<NSString *> *names = @[ @"PHAudioCallViewController",
+                                    @"PHAudioCallControlsViewController",
+                                    @"PHInCallRootViewController" ];
+    for (NSString *n in names) {
+        Class c = NSClassFromString(n);
+        if (!c) continue;
+        Method m = class_getInstanceMethod(c, sel);
+        if (!m) continue;
+        gOrigVideoPres = method_getImplementation(m);
+        method_setImplementation(m, (IMP)CACVideoPresHook);
+        CACRecLog(@"[incall] 已接管 %@ 的视频通话回调（FaceTime 位置改录音键）", n);
+        return;
+    }
+    CACRecLog(@"[incall] 未找到视频通话回调实现类，仅做视觉替换");
+}
+
+static UIButton *CACFaceMakeDot(CGRect frame, UIView *parent) {
+    UIButton *dot = [UIButton buttonWithType:UIButtonTypeCustom];
+    dot.tag = 0xCAFE;
+    dot.frame = frame;
+    [dot addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+        (void)a;
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kCACRecToggleNotify,
+                                             NULL, NULL, true);
+        gFaceLocalRec = !CACFaceRecordingState();
+        if (gFaceDot) CACRecStyleDot(gFaceDot, gFaceLocalRec);
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [parent addSubview:dot];
+    return dot;
+}
+
+static void CACFaceTick(void) {
+    @try {
+        if (![CACPrefs boolForKey:@"recButton" def:YES] || !CACRecEnabled()) {
+            CACFaceRestore();
+            return;
+        }
+        // ★ v0.9.231：视频通话不参与「FaceTime 位置改录音键」。
+        //   以前这里会在视频界面上按「视频/video」关键字隐藏系统控件，
+        //   微信视频来电因此黑屏 / 看不到画面。视频通话只还原、不动手。
+        if (CACFaceAnyVideoCall()) {
+            static int vlog = 0;
+            if (vlog < 4) { vlog++; CACRecLog(@"[incall] 视频通话 → 不替换系统控件（已还原）"); }
+            CACFaceRestore();
+            return;
+        }
+        UIWindow *win = CACFaceHostWindow();
+        if (!win) return;
+
+        UIControl *ft = CACFaceFind(win);
+        if (ft) {
+            if (gFaceOriginal != ft) {
+                CACFaceRestore();
+                gFaceOriginal = ft;
+                ft.hidden = YES;
+                gFaceDot = CACFaceMakeDot(ft.frame, ft.superview);
+                gFaceDot.autoresizingMask = ft.autoresizingMask;
+                CACRecLog(@"[incall] 已接管 FaceTime 按钮 frame=%@ super=%@",
+                          NSStringFromCGRect(ft.frame), NSStringFromClass([ft.superview class]));
+            }
+            CACRecStyleDot(gFaceDot, CACFaceRecordingState());
+            notify_post(kCACFaceBeatNote.UTF8String);
+        } else {
+            // 没认到 FaceTime 按钮也要能用：在窗口右上角挂一个同款圆点。
+            // 同时把视图树存下来，下一版按真机层级精确适配。
+            if (gFaceOriginal) { gFaceOriginal.hidden = NO; gFaceOriginal = nil; }
+            BOOL needNew = (gFaceDot == nil || gFaceDot.superview != win);
+            if (needNew) {
+                if (gFaceDot) [gFaceDot removeFromSuperview];
+                CGRect b = win.bounds;
+                CGFloat top = 66;
+                if (@available(iOS 11.0, *)) top = win.safeAreaInsets.top + 52;
+                gFaceDot = CACFaceMakeDot(CGRectMake(b.size.width - 30 - 16, top, 30, 30), win);
+                if (!gFaceLoggedOverlay) {
+                    gFaceLoggedOverlay = YES;
+                    CACRecLog(@"[incall] 未找到 FaceTime 按钮，改用右上角悬浮点 win=%@ bounds=%@",
+                              NSStringFromClass([win class]), NSStringFromCGRect(b));
+                    CACRecLog(@"[incall] state A=%@(%d) B=%@(%d) C=%@(%d)",
+                              kCACRecStatePath,
+                              (int)[[NSFileManager defaultManager] isReadableFileAtPath:kCACRecStatePath],
+                              @"/var/mobile/Media/callassist/rec_state.plist",
+                              (int)[[NSFileManager defaultManager] isReadableFileAtPath:@"/var/mobile/Media/callassist/rec_state.plist"],
+                              @"tmp/cac_rec_state.plist",
+                              (int)[[NSFileManager defaultManager] isReadableFileAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_rec_state.plist"]]);
+                }
+            }
+            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+            if (now - gFaceLastDump > 8.0) {
+                gFaceLastDump = now;
+                CACFaceDumpTree(win);
+                CACFaceDumpControls(win);   // ★ v0.9.208：官方控件容器单独记一份
+            }
+            CACRecStyleDot(gFaceDot, CACFaceRecordingState());
+            notify_post(kCACFaceBeatNote.UTF8String);
+        }
+    } @catch (NSException *e) {
+        CACRecLog(@"[incall] tick EXCEPTION %@", e.reason ?: @"?");
+    }
+}
+
+void CACRecInCallUIInstall(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    NSString *pname = [[NSProcessInfo processInfo] processName] ?: @"";
+    NSString *bid   = ([[NSBundle mainBundle] bundleIdentifier] ?: @"").lowercaseString;
+
+    // ★ v0.9.199：进入函数先记一行，日志走多路径回退，能看到才算真的生效
+    NSFileManager *fm = [NSFileManager defaultManager];
+    CACRecLog(@"[incall] probe pname=%@ bid=%@ recButton=%d stateA=%d stateB=%d media=%d",
+              pname, bid ?: @"?", (int)[CACPrefs boolForKey:@"recButton" def:NO],
+              (int)[fm isReadableFileAtPath:kCACRecStatePath],
+              (int)[fm isReadableFileAtPath:@"/var/mobile/Media/callassist/rec_state.plist"],
+              (int)[fm isReadableFileAtPath:@"/var/mobile/Media"]);
+
+    if (!([pname isEqualToString:@"InCallService"] ||
+          [bid isEqualToString:@"com.apple.incallservice"])) return;
+    installed = YES;
+
+    CACInstallVideoHook();
+    // ★ v0.9.209：通话音频输出（来电/拨出 分别 跟随系统/听筒/免提）
+    @try { CACAudioRouteInstall(); } @catch (NSException *e) {}
+    gFaceTimer = [NSTimer scheduledTimerWithTimeInterval:0.6 repeats:YES
+                                                   block:^(NSTimer *t) { (void)t; CACFaceTick(); }];
+    [[NSRunLoop mainRunLoop] addTimer:gFaceTimer forMode:NSRunLoopCommonModes];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ CACFaceTick(); });
+    CACRecLog(@"[incall] UI installed recButton=%d", (int)[CACPrefs boolForKey:@"recButton" def:NO]);
+}
+
+#pragma mark - 微信视频自动录音（微信进程发通知，这里下指令给 daemon）
+
+static void CACWXRecStartCallback(CFNotificationCenterRef center, void *observer,
+                                  CFStringRef name, const void *object,
+                                  CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            if (gInCall || gRecording || gPrepared) {
+                CACRecLog(@"[wxrec] START 忽略：电话中=%d 录音中=%d 预录中=%d",
+                          (int)gInCall, (int)gRecording, (int)gPrepared);
+                return;
+            }
+            // ★ v0.9.235：这条是 0.9.223 的旧通道（微信进程发 Darwin 通知）。
+            //   0.9.229 起录音已经改由 SpringBoard 的 CXCallObserver 在接通时下发，
+            //   但旧版 dylib 在微信进程里没被卸载时仍可能发这条通知 ——
+            //   如果此时还在响铃阶段就 start，守护进程会立刻 setActive:YES，
+            //   把微信自己的来电音频/界面顶掉（锁屏和解锁都不弹提示）。
+            //   所以必须确认当前 CXCall 已经接通才允许走旧通道。
+            BOOL connected = NO;
+            @try { connected = [[gCurrentCXCall valueForKey:@"hasConnected"] boolValue]; }
+            @catch (NSException *e) {}
+            if (!connected) {
+                CACRecLog(@"[wxrec] START 忽略：通话尚未接通（不抢响铃阶段音频会话）");
+                return;
+            }
+            NSString *uuid = [[NSUUID UUID] UUIDString];
+            gCurrentUUID = uuid;
+            gCurrentCXCall = nil;
+            CACRecSendCmd(@"start", @"微信视频", uuid,
+                          @{ @"direction": @"微信视频" });
+            gRecording = YES;
+            gPrepared = NO;
+            gStartDate = [NSDate date];
+            CACRecLog(@"[wxrec] START 微信视频 uuid=%@", uuid);
+            CACRecUpdateButton();
+        } @catch (NSException *e) {
+            CACRecLog(@"[wxrec] start EXCEPTION %@", e.reason ?: @"?");
+        }
+    });
+}
+
+static void CACWXRecStopCallback(CFNotificationCenterRef center, void *observer,
+                                 CFStringRef name, const void *object,
+                                 CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            if (!gRecording && !gPrepared) {
+                CACRecLog(@"[wxrec] STOP 忽略：本进程未在录音");
+                return;
+            }
+            CACRecLog(@"[wxrec] STOP 微信视频");
+            CACRecStop(YES);
+            CACRecUpdateButton();
+        } @catch (NSException *e) {
+            CACRecLog(@"[wxrec] stop EXCEPTION %@", e.reason ?: @"?");
+        }
     });
 }
 
@@ -605,6 +1405,27 @@ void CACCallRecordInstall(void) {
                                         NULL,
                                         &CACRecToggleNotifyCallback,
                                         (__bridge CFStringRef)kCACRecToggleNotify,
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        &CACFaceBeatCB,
+                                        (__bridge CFStringRef)kCACFaceBeatNote,
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+
+        // ★ v0.9.223：微信视频自动录音信号
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        &CACWXRecStartCallback,
+                                        (__bridge CFStringRef)kCACWXRecStart,
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        &CACWXRecStopCallback,
+                                        (__bridge CFStringRef)kCACWXRecStop,
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 

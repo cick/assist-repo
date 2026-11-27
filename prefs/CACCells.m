@@ -64,6 +64,15 @@ void CACCellWriteValue(PSSpecifier *sp, id value) {
     CFPreferencesSetAppValue((__bridge CFStringRef)key,
                              (__bridge CFPropertyListRef)value,
                              (__bridge CFStringRef)CACPrefsDomain);
+    // ★ v0.9.202：录音 Tab 有 recManage（集成录音管理）/ recTabEnable（旧名）两条历史键，
+    //   现在表里只留 recManage 一个开关；旧键同步写，避免老配置把新开关拽回关闭。
+    //   必须在 DumpMirror 之前写，镜像里两个键都要有，MobilePhone 才读得到。
+    if ([key isEqualToString:@"recManage"] || [key isEqualToString:@"recTabEnable"]) {
+        NSString *other = [key isEqualToString:@"recManage"] ? @"recTabEnable" : @"recManage";
+        CFPreferencesSetAppValue((__bridge CFStringRef)other,
+                                 (__bridge CFPropertyListRef)value,
+                                 (__bridge CFStringRef)CACPrefsDomain);
+    }
     CFPreferencesAppSynchronize((__bridge CFStringRef)CACPrefsDomain);
     CACCellDumpMirror();                     // ★ v0.9.141 见下
     // ★ v0.9.134：Darwin 通知的 userInfo 不跨进程（dylib 收到恒为 NULL，真机实锤）。
@@ -361,6 +370,9 @@ CGFloat CACCellHeightForSpecifier(PSSpecifier *sp) {
         return (v > 44.0) ? v : 180.0;
     }
     if (CACCellClassIs(sp, @"CACSliderCell")) return 58.0;
+    // ★ v0.9.202：星期颜色（标题 + 色块 / hex，一行）
+    if (CACCellClassIs(sp, @"CACWeekColorCell")) return 60.0;
+    if (CACCellClassIs(sp, @"CACRouteCell")) return 48.0;
 
     // ★ v0.9.80：文字配色（一排预设色块 + 当前效果条 + 自定义按钮）
     // ★ v0.9.82：配色格改成「纯色一排 + 渐变一排 + 预览/恢复默认」三段，行高要跟着加。
@@ -1979,6 +1991,154 @@ static UIColor *CACIconTint(id name) {
         _sw.frame = CGRectMake(cw - 14.0 - CAC_SWITCH_W, (ch - 31.0) / 2.0, CAC_SWITCH_W, 31.0);
     }
     _chevron.frame = CGRectMake(cw - 15.0 - 12.0, (ch - 15.0) / 2.0, 12.0, 15.0);
+}
+
+@end
+
+#pragma mark - 星期几颜色（v0.9.202）
+
+/// 录音列表里「周一」这类文字的颜色。表里只存一个 `#RRGGBB`，
+/// 点整行弹系统调色盘；拖动时实时写回 + 广播，电话 App 的录音列表会跟着换色。
+@interface CACWeekColorCell () <UIColorPickerViewControllerDelegate>
+@end
+
+@implementation CACRouteCell {
+    UILabel            *_title;
+    UISegmentedControl *_seg;
+    NSArray            *_values;
+}
+
+- (void)cacBuild {
+    _title = [self cacMakeLabel:16.0 color:[UIColor labelColor]];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[]];
+    [_seg addTarget:self action:@selector(cacRouteChanged:)
+   forControlEvents:UIControlEventValueChanged];
+    [self.contentView addSubview:_seg];
+}
+
+- (void)cacApply {
+    PSSpecifier *sp = [self cacSpec];
+    _title.text = [sp propertyForKey:@"label"] ?: @"";
+
+    NSArray *titles = CACSpecTitles(sp);
+    NSArray *values = CACSpecValues(sp);
+    if (![titles isKindOfClass:[NSArray class]]) titles = @[];
+    if (![values isKindOfClass:[NSArray class]] || values.count != titles.count) values = nil;
+    _values = values;
+
+    if (_seg.numberOfSegments != (NSInteger)titles.count) {
+        [_seg removeAllSegments];
+        for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+            id t = titles[(NSUInteger)i];
+            [_seg insertSegmentWithTitle:([t isKindOfClass:[NSString class]] ? t : [t description])
+                                 atIndex:(NSUInteger)i animated:NO];
+        }
+    }
+    [_seg setTitleTextAttributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:13.0] }
+                         forState:UIControlStateNormal];
+
+    NSInteger sel = 0;
+    id cur = CACCellReadValue(sp);
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        id v = _values ? _values[(NSUInteger)i] : @(i);
+        if ([[v description] isEqualToString:[cur description]]) { sel = i; break; }
+    }
+    if (sel < _seg.numberOfSegments) _seg.selectedSegmentIndex = sel;
+    [self setNeedsLayout];
+}
+
+- (void)cacRouteChanged:(UISegmentedControl *)s {
+    NSInteger i = s.selectedSegmentIndex;
+    id v = (_values && i < (NSInteger)_values.count) ? _values[(NSUInteger)i] : @(i);
+    CACCellWriteValue([self cacSpec], v);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    if (W < 100.0) W = self.bounds.size.width;
+    if (W < 100.0) return;
+    CGFloat pad = 16.0;
+    CGFloat segW = MIN(220.0, W * 0.56);
+    _seg.frame = CGRectMake(W - pad - segW, (H - 32.0) / 2.0, segW, 32.0);
+    _title.frame = CGRectMake(pad, 0, W - segW - pad * 2.0 - 8.0, H);
+}
+
+@end
+
+@implementation CACWeekColorCell {
+    UILabel *_title;
+    UILabel *_val;
+    UIView  *_swatch;
+}
+
+- (void)cacBuild {
+    _title = [self cacMakeLabel:16.0 color:[UIColor labelColor]];
+    _val   = [self cacMakeLabel:12.0 color:[UIColor secondaryLabelColor]];
+    _val.font = [UIFont monospacedSystemFontOfSize:11.0 weight:UIFontWeightRegular];
+
+    _swatch = [[UIView alloc] initWithFrame:CGRectZero];
+    _swatch.layer.cornerRadius = 7.0;
+    _swatch.layer.borderWidth  = 1.0;
+    _swatch.layer.borderColor  = [UIColor separatorColor].CGColor;
+    _swatch.clipsToBounds = YES;
+    _swatch.userInteractionEnabled = NO;
+    [self.contentView addSubview:_swatch];
+
+    UITapGestureRecognizer *tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cacTapColor:)];
+    [self.contentView addGestureRecognizer:tap];
+}
+
+- (NSString *)cacHex {
+    id v = CACCellReadValue([self cacSpec]);
+    if ([v isKindOfClass:[NSString class]] && ((NSString *)v).length > 0) return v;
+    return @"#ff9f0a";
+}
+
+- (void)cacApply {
+    _title.text = [[self cacSpec] propertyForKey:@"label"] ?: @"星期文字颜色";
+    NSString *hex = [self cacHex];
+    _val.text = [hex uppercaseString];
+    _swatch.backgroundColor = CACColorPreviewStops(hex).firstObject ?: [UIColor systemOrangeColor];
+    [self setNeedsLayout];
+}
+
+- (void)cacTapColor:(id)sender {
+    (void)sender;
+    if (@available(iOS 14.0, *)) {
+        UIColorPickerViewController *pk = [[UIColorPickerViewController alloc] init];
+        pk.delegate = self;
+        pk.supportsAlpha = NO;
+        pk.selectedColor = CACColorPreviewStops([self cacHex]).firstObject ?: [UIColor systemOrangeColor];
+        [CACTopViewController() presentViewController:pk animated:YES completion:nil];
+    }
+}
+
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController
+                                    continuously:(BOOL)continuously {
+    (void)continuously;
+    CACCellWriteValue([self cacSpec], CACColorHex(viewController.selectedColor));
+    @try { [self cacApply]; } @catch (NSException *e) {}
+}
+
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
+    [self colorPickerViewControllerDidSelectColor:viewController continuously:NO];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    if (W < 60.0) W = self.bounds.size.width;
+    if (W < 60.0) return;
+
+    CGFloat sw = 30.0, pad = 16.0;
+    _swatch.frame = CGRectMake(W - pad - sw, (H - sw) / 2.0, sw, sw);
+    CGFloat tw = W - pad * 2.0 - sw - 12.0;
+    _title.frame = CGRectMake(pad, 10.0, tw, 22.0);
+    _val.frame   = CGRectMake(pad, 32.0, tw, 16.0);
 }
 
 @end

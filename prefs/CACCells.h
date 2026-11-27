@@ -67,6 +67,16 @@ NSString *CACCellSubtitle(PSSpecifier *sp);
 @interface CACColorStyleCell : CACCellBase
 @end
 
+/// ★ v0.9.202：录音日期里的「星期几」颜色 —— 标题 + 实时色块 + hex，
+/// 点一下弹系统调色盘，写的是 `recWeekColor`（`#RRGGBB`，dylib 侧同格式读取）。
+@interface CACWeekColorCell : CACCellBase
+@end
+
+/// ★ v0.9.209：左侧标题 + 右侧三段控件（通话音频输出：来电 / 拨出）
+/// specifier 键：label（左侧标题）、titles（三段文字）、validValues（对应真实值）、key/default
+@interface CACRouteCell : CACCellBase
+@end
+
 /// ★ v0.9.75：天气模板库 —— 两列缩略图网格（点一下即时生效）
 /// 缩略图由 dylib 用同一套渲染代码生成，写在共享目录；见 src/CACWeatherTemplates.h
 @interface CACWeatherGalleryCell : CACCellBase

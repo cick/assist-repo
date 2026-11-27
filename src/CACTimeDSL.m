@@ -796,19 +796,9 @@ static void CACApplyCalendarEnglish(NSMutableString *m) {
     CACReplacePlain(s, @"hh",   CACPadded((c.hour % 12 == 0) ? 12 : (c.hour % 12)));
     CACReplacePlain(s, @"mm",   CACPadded(c.minute));
     CACReplacePlain(s, @"ss",   CACPadded(c.second));
-    // ★ 日历英文：MM → 英文 3 字母月份缩写（Jan..Dec），让「09/16」变成「Sep/16」
-    if (calEn) {
-        static NSArray<NSString *> *mons;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            mons = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun",
-                     @"Jul", @"Aug", @"Sep", @"Oct", @"Nov", @"Dec"];
-        });
-        NSString *mn = (c.month >= 1 && c.month <= 12) ? mons[c.month - 1] : CACPadded(c.month);
-        CACReplacePlain(s, @"MM", mn);
-    } else {
-        CACReplacePlain(s, @"MM",   CACPadded(c.month));
-    }
+    // ★ v0.9.205：MM 的替换**必须放在所有单字符 token 之后**（见函数末尾）。
+    //   以前放在这里，生成的 "Nov" 紧接着就被下面的 `N`（农历月日）吃掉首字母 ——
+    //   用户看到的就是「ov」。改成最后再换月份，任何 token 都不会碰到它。
     CACReplacePlain(s, @"dd",   CACPadded(c.day));
     CACReplacePlain(s, @"N4",   [CALunar zodiac:date]);
     CACReplacePlain(s, @"N1",   [CALunar lunarMonthName:[CALunar lunarMonth:date]
@@ -829,6 +819,21 @@ static void CACApplyCalendarEnglish(NSMutableString *m) {
 
     // ★ 英文开关：去掉中文「周」前缀（E/E1/EEEE 已给出英文周几，避免「周Wed」冗余）
     if (english) CACReplacePlain(s, @"周", @"");
+
+    // ★ v0.9.205：月份放在最后替换。英文缩写 Jan..Dec 里含有会被单字符 token
+    //   命中的字母（最典型是 "Nov" 的 N = 农历月日），先换就会变成「ov」。
+    if (calEn) {
+        static NSArray<NSString *> *mons;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            mons = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun",
+                     @"Jul", @"Aug", @"Sep", @"Oct", @"Nov", @"Dec"];
+        });
+        NSString *mn = (c.month >= 1 && c.month <= 12) ? mons[c.month - 1] : CACPadded(c.month);
+        CACReplacePlain(s, @"MM", mn);
+    } else {
+        CACReplacePlain(s, @"MM", CACPadded(c.month));
+    }
 
     return s;
 }

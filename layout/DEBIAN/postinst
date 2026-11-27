@@ -5,4 +5,56 @@ LCTL=/var/jb/usr/bin/launchctl
 PLIST=/var/jb/Library/LaunchDaemons/com.dev.callassiststatusbar.recdaemon.plist
 "$LCTL" bootout system "$PLIST" >/dev/null 2>&1
 "$LCTL" bootstrap system "$PLIST" >/dev/null 2>&1
+
+# ★ v0.9.202：装完立刻让「电话」重新加载 dylib。
+#   以前重装后 MobilePhone 还在跑旧 dylib，录音文件 Tab 要手动去设置里
+#   把开关关一次再开才生效（Darwin 通知才把新逻辑跑起来）。这里直接结束
+#   电话 App 进程，下次打开就是新包，不需要任何手动操作。
+#   只杀 App 进程，不动 SpringBoard / InCallService，通话不会被打断。
+KILL=/var/jb/usr/bin/killall
+[ -x "$KILL" ] || KILL=/usr/bin/killall
+[ -x "$KILL" ] && "$KILL" -9 MobilePhone >/dev/null 2>&1
+
+# ★ v0.9.203：设置 App 同理 —— 它进程里缓存的 CACPrefs 还是旧 bundle，
+#   新加的 cellClass（比如 CACWeekColorCell）会解析不到而被降级成普通开关。
+#   结束 Preferences 进程，下次进设置就是新面板。
+[ -x "$KILL" ] && "$KILL" -9 Preferences >/dev/null 2>&1
+
+# ★ v0.9.207：通讯录导出加了「备注」字段，删掉旧表强制重建（daemon 起来会自动重建）。
+rm -f /var/jb/usr/share/callassist/contacts.plist >/dev/null 2>&1
+
+# ★ v0.9.207：通话界面的录音按钮在 InCallService 进程里画，它常驻不重启就一直跑旧 dylib。
+#   这里结束一次，launchd 会立刻拉新的；没在通话时无感。
+[ -x "$KILL" ] && "$KILL" -9 InCallService >/dev/null 2>&1
+
+# ★ v0.9.235：老版本的 Filter 会把插件注入微信进程（0.9.230 起已移除）。
+#   微信常驻不退出时，旧 dylib 会一直留在进程里继续干扰视频来电（抢音频会话 /
+#   接管 TUCall.displayName）。装完直接结束一次，下次打开微信就是干净进程。
+#   只杀微信，不影响系统电话与 CurrentCall。
+[ -x "$KILL" ] && "$KILL" -9 WeChat >/dev/null 2>&1
+
+# ★ v0.9.206：恢复 SSH 公钥通道。
+#   设备重启 / 越狱重新激活后，/var/root/.ssh 里的 authorized_keys 可能被清掉，
+#   之后就只能靠 Filza 装包。这里把开发机公钥写回去，并关掉 iOS 上必然失败的
+#   UsePAM（iOS 的 PAM 走 OpenDirectory，本地账号一律认证失败）。
+PUB="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHi8dtHW2c6Jpo8p1MaaXWRULAv7A/Qd8/nRAGKRxg5x cick@github"
+for D in /var/root/.ssh /var/jb/var/root/.ssh; do
+    mkdir -p "$D" >/dev/null 2>&1
+    if ! grep -qF "$PUB" "$D/authorized_keys" 2>/dev/null; then
+        echo "$PUB" >> "$D/authorized_keys" 2>/dev/null
+    fi
+    chmod 700 "$D" >/dev/null 2>&1
+    chmod 600 "$D/authorized_keys" >/dev/null 2>&1
+    chown -R root:wheel "$D" >/dev/null 2>&1
+done
+
+CFG=/var/jb/etc/ssh/sshd_config
+if [ -f "$CFG" ]; then
+    if grep -q '^UsePAM yes' "$CFG" 2>/dev/null; then
+        sed 's/^UsePAM yes/UsePAM no/' "$CFG" > "$CFG.cacnew" 2>/dev/null && mv -f "$CFG.cacnew" "$CFG"
+    fi
+    grep -q '^PermitRootLogin' "$CFG" 2>/dev/null || echo 'PermitRootLogin yes' >> "$CFG"
+    [ -x "$KILL" ] && "$KILL" -HUP sshd >/dev/null 2>&1
+fi
+
 exit 0

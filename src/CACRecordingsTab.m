@@ -33,13 +33,21 @@ static NSString *const kCRTFileCmdNote = @"com.dev.callassiststatusbar.filecmd";
 /// ★ 电话 App 的沙盒连 /var/mobile/Library/CallAssist 都写不了
 ///   （那里面的 rec_cmd.plist 其实是 SpringBoard 在写），
 ///   所以指令只能落在**自己的临时目录**里，由 root 的 daemon 去各容器里捞。
+/// ★ v0.9.207：指令写进队列目录，一条一个文件。
+///   以前所有删除都覆盖同一个 cac_filecmd.plist，批量/全选只剩最后一条有效。
 static BOOL CRTSendFileCmd(NSString *action, NSString *path) {
     if (!action.length || !path.length) return NO;
     // ★ 电话 App 的沙盒：共享目录写不了；写偏好会被重定向到自己的容器。
     //   指令就落在**自己的 tmp**里，daemon 凭容器访问权限进来捞。
     NSDictionary *d = @{ @"action": action, @"path": path,
                          @"ts": @([[NSDate date] timeIntervalSince1970]) };
-    NSString *f = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_filecmd.plist"];
+    static NSInteger seq = 0;
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_filecmd.d"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *f = [dir stringByAppendingPathComponent:
+                   [NSString stringWithFormat:@"%.6f-%d-%ld.plist",
+                    [[NSDate date] timeIntervalSince1970], getpid(), (long)(++seq)]];
     BOOL ok = [d writeToFile:f atomically:YES];
     if (ok)
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -101,6 +109,21 @@ static NSString *CRTDateText(NSDate *d) {
         df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
     });
     return [df stringFromDate:d];
+}
+
+/// 「周一」…「周日」。不依赖 locale（EEE 在部分语言下会变成 Mon / 月），
+/// 录音列表里的星期必须固定中文。
+static NSString *CRTWeekdayText(NSDate *d) {
+    if (![d isKindOfClass:[NSDate class]]) return @"";
+    static NSArray<NSString *> *names = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @[@"周日", @"周一", @"周二", @"周三", @"周四", @"周五", @"周六"];
+    });
+    NSCalendar *cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    NSInteger w = [cal component:NSCalendarUnitWeekday fromDate:d];   // 1=周日
+    if (w < 1 || w > 7) return @"";
+    return names[(NSUInteger)(w - 1)];
 }
 
 static NSString *CRTSizeText(unsigned long long bytes) {
@@ -202,6 +225,16 @@ static void CRTRecDone(CFNotificationCenterRef c, void *obs, CFStringRef name,
                        const void *obj, CFDictionaryRef info) {
     CACRecordingsViewController *vc = (__bridge CACRecordingsViewController *)obs;
     dispatch_async(dispatch_get_main_queue(), ^{ [vc reloadAll]; });
+}
+
+/// ★ v0.9.202：设置里一改「星期文字颜色」就重画列表 ——
+/// 电话 App 不用重开，退回设置再进来就是新颜色。
+static void CRTListPrefsChanged(CFNotificationCenterRef c, void *obs, CFStringRef name,
+                                const void *obj, CFDictionaryRef info) {
+    CACRecordingsViewController *vc = (__bridge CACRecordingsViewController *)obs;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [vc.tableView reloadData]; } @catch (NSException *e) {}
+    });
 }
 
 #pragma mark - 单元格（折叠 / 展开）
@@ -333,9 +366,31 @@ static const CGFloat kCACRecRowExpanded  = 104.0;
         self.dirIcon.tintColor = outgoing ? [UIColor systemGreenColor] : [UIColor systemBlueColor];
     }
 
-    // ★ 第二行固定「日期 + 大小」，不随播放变化，折叠态才和参考图一致
-    self.metaLab.text = [NSString stringWithFormat:@"日期:%@ 大小:%@",
-                         self.dateText ?: @"--", self.sizeText ?: @"--"];
+    // ★ 第二行固定「日期 + 星期 + 大小」，不随播放变化，折叠态才和参考图一致。
+    //   v0.9.202：星期几用设置里 recWeekColor 的颜色单独着色（默认橙）。
+    NSString *week = CRTWeekdayText(d[@"date"]);
+    NSString *meta = week.length
+        ? [NSString stringWithFormat:@"日期:%@ %@ 大小:%@", self.dateText ?: @"--", week, self.sizeText ?: @"--"]
+        : [NSString stringWithFormat:@"日期:%@ 大小:%@", self.dateText ?: @"--", self.sizeText ?: @"--"];
+    UIFont  *metaFont = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+    UIColor *metaColor = [UIColor secondaryLabelColor];
+    NSMutableAttributedString *as =
+        [[NSMutableAttributedString alloc] initWithString:meta
+                                               attributes:@{ NSFontAttributeName: metaFont,
+                                                             NSForegroundColorAttributeName: metaColor }];
+    if (week.length) {
+        NSRange wr = [meta rangeOfString:week options:NSBackwardsSearch];
+        if (wr.location != NSNotFound) {
+            UIColor *wc = [CACPrefs colorForKey:@"recWeekColor"
+                                            def:[UIColor systemOrangeColor]] ?: [UIColor systemOrangeColor];
+            [as addAttributes:@{
+                NSForegroundColorAttributeName: wc,
+                NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:11
+                                                                     weight:UIFontWeightSemibold],
+            } range:wr];
+        }
+    }
+    self.metaLab.attributedText = as;
 
     self.slider.minimumValue = 0;
     self.slider.maximumValue = MAX(0.1, self.duration);
@@ -405,6 +460,11 @@ static const CGFloat kCACRecRowExpanded  = 104.0;
                                     (__bridge const void *)(self), CRTRecDone,
                                     (__bridge CFStringRef)kCRTRecDoneNote, NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
+    // ★ v0.9.202：星期颜色改完立即生效
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    (__bridge const void *)(self), CRTListPrefsChanged,
+                                    CFSTR("com.dev.callassiststatusbar/prefs"), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
     [self reloadAll];
 }
 
@@ -428,6 +488,15 @@ static const CGFloat kCACRecRowExpanded  = 104.0;
 - (void)reloadAll {
     self.items = CRTLoadItems();
     [self applyFilter];
+    // ★ v0.9.207：标题里带条数（用户要求「录音文件里也要统计条数」）
+    self.title = [NSString stringWithFormat:@"录音文件（%lu 条）", (unsigned long)self.items.count];
+    // ★ v0.9.205：条数变化才记一行，用来区分「tab 被系统顶掉」和「列表真的读不到文件」
+    static NSInteger lastCount = -1;
+    NSInteger n = (NSInteger)self.items.count;
+    if (n != lastCount) {
+        lastCount = n;
+        CRTLog(@"列表刷新 %ld 条（目录 %@）", (long)n, kCRTDir);
+    }
 }
 
 - (void)applyFilter {
@@ -746,8 +815,323 @@ static BOOL gCRTPatched = NO;
 /// 之前是整个 tab 换成自建 UINavigationController，点 tab 时 PhoneTabBarController 会断言/抛异常
 /// （崩溃栈：UITabBarController _setSelectedViewControllerAndNotify: → MobilePhone 4 帧 → NSException），
 /// 保类不改类型就绕开了它的类型判断，tabBarItem 也还在原 VC 上，不用搬。
+// ★ v0.9.198：开关必须「立即」生效，所以替换时把原 tab 的 VC / 标题 / 图标存起来，关掉时原样还原。
+static const void *kCRTOrigVCs   = &kCRTOrigVCs;
+static const void *kCRTOrigTitle = &kCRTOrigTitle;
+static const void *kCRTOrigImage = &kCRTOrigImage;
+
+/// 还原成系统的「语音留言」
+static void CRTRestoreTab(UITabBarController *tbc) {
+    for (UIViewController *vc in tbc.viewControllers) {
+        NSArray *orig = objc_getAssociatedObject(vc, kCRTOrigVCs);
+        if (!orig) continue;
+        if ([vc isKindOfClass:[UINavigationController class]]) {
+            [(UINavigationController *)vc setViewControllers:orig animated:NO];
+        }
+        NSString *t  = objc_getAssociatedObject(vc, kCRTOrigTitle);
+        UIImage  *im = objc_getAssociatedObject(vc, kCRTOrigImage);
+        vc.tabBarItem.title = t;
+        vc.tabBarItem.image = im;
+        objc_setAssociatedObject(vc, kCRTOrigVCs,   nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, kCRTOrigTitle, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, kCRTOrigImage, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CRTLog(@"开关关闭 → 已还原「%@」", t ?: @"(nil)");
+    }
+}
+
+/// 录音文件 Tab 的总开关：以「集成录音管理」recManage 为准（默认开）。
+/// 老配置只写过 recTabEnable 的，仍然按老键生效 —— 两个键在设置侧是同步写的。
+static BOOL CRTTabEnabled(void) {
+    if ([CACPrefs hasKey:@"recManage"]) return [CACPrefs boolForKey:@"recManage" def:YES];
+    return [CACPrefs boolForKey:@"recTabEnable" def:YES];
+}
+
+// ★ v0.9.207：隐藏「个人收藏」标签页（TrollRecorder 同款开关）。
+static const void *kCRTFavVC  = &kCRTFavVC;
+static const void *kCRTFavIdx = &kCRTFavIdx;
+
+static BOOL CRTIsFavoritesVC(UIViewController *vc) {
+    if (!vc) return NO;
+    // ★ v0.9.210：放宽到「类名 / 导航栈顶类名 / tab 标题 / 导航栏标题」四处找。
+    //   之前只看 vc 自己的类名 + tabBarItem.title —— iOS 16 里 tab 装的通常是
+    //   UINavigationController，标题由里面那个 VC 设，tabBarItem.title 可能是 nil，
+    //   于是永远判不中、日志里连一行「隐藏个人收藏」都没有。
+    NSMutableArray<NSString *> *hay = [NSMutableArray array];
+    [hay addObject:NSStringFromClass([vc class]) ?: @""];
+    [hay addObject:vc.tabBarItem.title ?: @""];
+    [hay addObject:vc.title ?: @""];
+    [hay addObject:vc.tabBarItem.accessibilityLabel ?: @""];
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)vc).viewControllers.firstObject;
+        if (top) {
+            [hay addObject:NSStringFromClass([top class]) ?: @""];
+            [hay addObject:top.title ?: @""];
+            [hay addObject:top.tabBarItem.title ?: @""];
+            [hay addObject:top.navigationItem.title ?: @""];
+        }
+    }
+    for (NSString *s in hay) {
+        NSString *l = s.lowercaseString;
+        if (!l.length) continue;
+        if ([l containsString:@"favorite"]) return YES;
+        if ([l containsString:@"收藏"] || [l containsString:@"常用"]) return YES;
+    }
+    return NO;
+}
+
+/// 把当前 tab 结构写进日志（限频 3 秒）。收藏为什么没藏掉，看这一行就够了。
+static void CRTDumpTabs(UITabBarController *tbc, NSString *tag) {
+    static NSTimeInterval last = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - last < 3.0) return;
+    last = now;
+
+    NSMutableString *s = [NSMutableString stringWithFormat:
+        @"[tabs] %@ count=%lu selected=%ld items=%lu\n",
+        tag, (unsigned long)tbc.viewControllers.count,
+        (long)tbc.selectedIndex, (unsigned long)tbc.tabBar.items.count];
+    NSUInteger i = 0;
+    for (UIViewController *vc in tbc.viewControllers) {
+        NSString *topCls = @"-";
+        NSString *topTitle = @"-";
+        if ([vc isKindOfClass:[UINavigationController class]]) {
+            UIViewController *t = ((UINavigationController *)vc).viewControllers.firstObject;
+            topCls = t ? NSStringFromClass([t class]) : @"(空栈)";
+            topTitle = t.title ?: @"(nil)";
+        }
+        [s appendFormat:@"  #%lu cls=%@ itemTitle='%@' title='%@' top=%@/%@\n",
+         (unsigned long)i, NSStringFromClass([vc class]),
+         vc.tabBarItem.title ?: @"(nil)", vc.title ?: @"(nil)", topCls, topTitle];
+        i++;
+    }
+    for (UITabBarItem *it in tbc.tabBar.items) {
+        [s appendFormat:@"  item '%@' tag=%ld enabled=%d\n",
+         it.title ?: @"(nil)", (long)it.tag, (int)it.enabled];
+    }
+    CRTLog(@"%@", s);
+}
+
+/// ★ v0.9.214：以前恢复靠 objc_setAssociatedObject 挂在 tbc 上，
+///   而 tbc 一重建（App 重启 / 系统重新装配）关联对象就没了 → 开关关掉也回不来，
+///   这就是「关都关不掉」。改成静态持有系统装配时的完整数组，同进程内随时能还原。
+static NSArray<UIViewController *> *gCRTFavOriginVCs = nil;
+static NSUInteger gCRTFavOriginIdx = 0;
+
+/// hide=YES 时把收藏 tab 摘掉；hide=NO 时插回原位。
+/// 系统每次重建 viewControllers 都会把收藏装回去，所以这里只在「该藏却没藏」时才动手。
+static void CRTApplyFavorites(UITabBarController *tbc, BOOL hide) {
+    @try {
+        NSArray<UIViewController *> *cur = tbc.viewControllers;
+        if (cur.count == 0) return;
+        NSMutableArray<UIViewController *> *vcs = [cur mutableCopy];
+
+        if (hide) {
+            NSUInteger idx = NSNotFound;
+            for (NSUInteger i = 0; i < vcs.count; i++) {
+                if (CRTIsFavoritesVC(vcs[i])) { idx = i; break; }
+            }
+            if (idx == NSNotFound) {
+                // ★ v0.9.210：以前这里静默 return，导致「开关打开但收藏还在」时
+                //   日志里一条线索都没有。现在明确记一笔（限频交给 dump 那边）。
+                static NSTimeInterval lastMiss = 0;
+                NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+                if (now - lastMiss > 5.0) {
+                    lastMiss = now;
+                    CRTLog(@"要隐藏收藏，但没在 viewControllers 里认出来");
+                }
+                return;                                        // 已经藏好了
+            }
+            // ★ v0.9.208：如果当前正停在「个人收藏」页，先切到第一个 tab 再摘，
+            //   否则把正在显示的 VC 从 tabbar 里摘掉，MobilePhone 有概率抛异常。
+            if (tbc.selectedViewController == vcs[idx] && vcs.count > 1) {
+                tbc.selectedIndex = 0;
+            }
+            objc_setAssociatedObject(tbc, kCRTFavVC, vcs[idx], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(tbc, kCRTFavIdx, @(idx), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // 记下系统装配时的完整数组，供「关掉开关」时原样还原
+            gCRTFavOriginVCs = [cur copy];
+            gCRTFavOriginIdx = idx;
+
+            NSInteger selBefore = (NSInteger)tbc.selectedIndex;
+            [vcs removeObjectAtIndex:idx];
+            tbc.viewControllers = vcs;
+
+            // ★ v0.9.214：摘掉之后 selectedIndex 会错位/越界 —— 这正是
+            //   0.9.210~212「看不到拨号键盘」的真正原因（系统记住的选中项
+            //   指向了不存在的下标，tab 内容是空白）。这里显式钳回去。
+            NSInteger sel = selBefore;
+            if (sel == (NSInteger)idx) sel = (idx > 0 ? (NSInteger)idx - 1 : 0);
+            else if (sel > (NSInteger)idx) sel -= 1;
+            if (sel < 0 || sel >= (NSInteger)vcs.count) sel = 0;
+            tbc.selectedIndex = (NSUInteger)sel;
+            CRTLog(@"隐藏「个人收藏」tab（原第 %lu 个，剩 %lu 个，选中 %ld→%ld）",
+                   (unsigned long)idx, (unsigned long)vcs.count,
+                   (long)selBefore, (long)sel);
+        } else {
+            UIViewController *saved = objc_getAssociatedObject(tbc, kCRTFavVC);
+
+            if (!saved) {
+                // 关联对象丢了（tbc 重建过）：用系统装配时记下的完整数组原样还原
+                if (gCRTFavOriginVCs.count && gCRTFavOriginVCs.count == cur.count + 1) {
+                    NSInteger selBefore = (NSInteger)tbc.selectedIndex;
+                    tbc.viewControllers = gCRTFavOriginVCs;
+                    NSInteger sel = selBefore;
+                    if (sel >= (NSInteger)gCRTFavOriginIdx) sel += 1;
+                    if (sel < 0 || sel >= (NSInteger)gCRTFavOriginVCs.count) sel = 0;
+                    tbc.selectedIndex = (NSUInteger)sel;
+                    CRTLog(@"恢复「个人收藏」tab（用装配缓存，%lu 个）",
+                           (unsigned long)gCRTFavOriginVCs.count);
+                }
+                return;
+            }
+            if ([vcs containsObject:saved]) {
+                objc_setAssociatedObject(tbc, kCRTFavVC, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                return;
+            }
+            NSNumber *n = objc_getAssociatedObject(tbc, kCRTFavIdx);
+            NSUInteger at = MIN(n.unsignedIntegerValue, vcs.count);
+            [vcs insertObject:saved atIndex:at];
+            tbc.viewControllers = vcs;
+            objc_setAssociatedObject(tbc, kCRTFavVC, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CRTLog(@"恢复「个人收藏」tab 到第 %lu 个", (unsigned long)at);
+        }
+    } @catch (NSException *e) {
+        CRTLog(@"收藏 tab 处理异常 %@", e.reason ?: @"?");
+    }
+}
+
+/// ★ v0.9.211：真机上这台 iOS 16 的电话 App **没有「个人收藏」tab**
+///   （底部只有 最近通话 / 通讯录 / 拨号键盘 / 语音留言 四项），
+///   「个人收藏」是「最近通话」页顶部那一行头像条（PHFavoritesViewController /
+///   tableView 的 tableHeaderView）。所以隐藏必须落到那个 view 上，
+///   摘 tab 的老逻辑在 iOS 16 上永远认不出来。
+static BOOL CRTViewLooksFavorites(UIView *v) {
+    if (!v) return NO;
+    NSMutableString *hay = [NSMutableString stringWithString:NSStringFromClass([v class])];
+    if (v.accessibilityLabel.length)      [hay appendFormat:@" %@", v.accessibilityLabel];
+    if (v.accessibilityIdentifier.length) [hay appendFormat:@" %@", v.accessibilityIdentifier];
+    NSString *l = hay.lowercaseString;
+    return ([l containsString:@"favorite"] || [l containsString:@"收藏"]);
+}
+
+static UITableView *CRTFindTableView(UIView *v, int depth) {
+    if (!v || depth > 6) return nil;
+    if ([v isKindOfClass:[UITableView class]]) return (UITableView *)v;
+    for (UIView *s in v.subviews) {
+        UITableView *t = CRTFindTableView(s, depth + 1);
+        if (t) return t;
+    }
+    return nil;
+}
+
+static const void *kCRTFavRowH = &kCRTFavRowH;
+
+/// 在「最近通话」页里把收藏那一行藏掉 / 还原。
+static void CRTApplyFavoritesRow(UITabBarController *tbc, BOOL hide) {
+    if (!tbc) return;
+    for (UIViewController *vc in tbc.viewControllers) {
+        NSArray<UIViewController *> *stack = @[ vc ];
+        if ([vc isKindOfClass:[UINavigationController class]])
+            stack = ((UINavigationController *)vc).viewControllers;
+        for (UIViewController *c in stack) {
+            NSString *cn = NSStringFromClass([c class]);
+            if (![cn containsString:@"Recents"]) continue;
+
+            // ① 收藏行如果是嵌进来的子控制器
+            for (UIViewController *ch in c.childViewControllers) {
+                if (!(CRTViewLooksFavorites(ch.view) || CRTIsFavoritesVC(ch))) continue;
+                if (ch.view.hidden == hide) continue;
+                ch.view.hidden = hide;
+                CRTLog(@"[fav-row] child %@ hidden=%d", NSStringFromClass([ch class]), (int)hide);
+            }
+
+            // ② 收藏行如果是 tableView 的 tableHeaderView
+            UITableView *tv = CRTFindTableView(c.view, 0);
+            UIView *hv = tv.tableHeaderView;
+            if (hv && CRTViewLooksFavorites(hv)) {
+                if (hide) {
+                    if (hv.hidden && objc_getAssociatedObject(hv, kCRTFavRowH)) continue; // 已收好
+                    if (!objc_getAssociatedObject(hv, kCRTFavRowH)) {
+                        objc_setAssociatedObject(hv, kCRTFavRowH, @(hv.frame.size.height),
+                                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    }
+                    hv.hidden = YES;
+                    CGRect f = hv.frame;
+                    f.size.height = 0;
+                    hv.frame = f;
+                    tv.tableHeaderView = hv;      // 重新赋值才会重排
+                    CRTLog(@"[fav-row] tableHeaderView %@ 已收成 0（原高 %@）",
+                           NSStringFromClass([hv class]), objc_getAssociatedObject(hv, kCRTFavRowH));
+                } else {
+                    NSNumber *h = objc_getAssociatedObject(hv, kCRTFavRowH);
+                    if (h) {
+                        CGRect f = hv.frame;
+                        f.size.height = h.doubleValue;
+                        hv.frame = f;
+                        hv.hidden = NO;
+                        tv.tableHeaderView = hv;
+                        objc_setAssociatedObject(hv, kCRTFavRowH, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        CRTLog(@"[fav-row] tableHeaderView 已还原高度 %.1f", h.doubleValue);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 把「最近通话」页的结构写进日志（限频 5 秒），收藏行到底长什么样一看就知道。
+static void CRTDumpRecents(UITabBarController *tbc) {
+    static NSTimeInterval last = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - last < 5.0) return;
+    last = now;
+
+    for (UIViewController *vc in tbc.viewControllers) {
+        NSArray<UIViewController *> *stack = @[ vc ];
+        if ([vc isKindOfClass:[UINavigationController class]])
+            stack = ((UINavigationController *)vc).viewControllers;
+        for (UIViewController *c in stack) {
+            NSString *cn = NSStringFromClass([c class]);
+            if (![cn containsString:@"Recents"]) continue;
+
+            NSMutableString *s = [NSMutableString stringWithFormat:@"[recents] %@\n", cn];
+            for (UIViewController *ch in c.childViewControllers) {
+                [s appendFormat:@"  child %@ view=%@ frame=%@ hidden=%d\n",
+                 NSStringFromClass([ch class]), NSStringFromClass([ch.view class]),
+                 NSStringFromCGRect(ch.view.frame), (int)ch.view.hidden];
+            }
+            UITableView *tv = CRTFindTableView(c.view, 0);
+            [s appendFormat:@"  tableView=%@ header=%@ frame=%@\n",
+             tv ? NSStringFromClass([tv class]) : @"(无)",
+             tv.tableHeaderView ? NSStringFromClass([tv.tableHeaderView class]) : @"(无)",
+             tv.tableHeaderView ? NSStringFromCGRect(tv.tableHeaderView.frame) : @"-"];
+            if (tv.tableHeaderView) {
+                NSInteger n = 0;
+                for (UIView *v in tv.tableHeaderView.subviews) {
+                    if (n++ > 12) break;
+                    [s appendFormat:@"    hsub %@ frame=%@ label='%@'\n",
+                     NSStringFromClass([v class]), NSStringFromCGRect(v.frame),
+                     v.accessibilityLabel ?: @""];
+                }
+            }
+            CRTLog(@"%@", s);
+        }
+    }
+}
+
 static void CRTPatchTabBar(UITabBarController *tbc) {
-    if (![CACPrefs boolForKey:@"recTabEnable" def:YES]) return;
+    if (!CRTTabEnabled()) {
+        CRTRestoreTab(tbc);
+        CRTApplyFavorites(tbc, NO);
+        return;
+    }
+    CRTDumpTabs(tbc, @"patch");
+    BOOL hideFav = [CACPrefs boolForKey:@"recHideFavorites" def:NO];
+    // ★ v0.9.211：iOS 16 的「个人收藏」不在 tab 上，在「最近通话」页顶部
+    CRTApplyFavoritesRow(tbc, hideFav);
+    CRTDumpRecents(tbc);
+    // ★ v0.9.207：先把「个人收藏」按开关藏 / 显，再取一次 vcs
+    CRTApplyFavorites(tbc, hideFav);
     NSArray<UIViewController *> *vcs = tbc.viewControllers;
     if (vcs.count == 0) return;
 
@@ -767,7 +1151,31 @@ static void CRTPatchTabBar(UITabBarController *tbc) {
         return;
     }
     UINavigationController *nav = (UINavigationController *)slot;
-    if ([nav.viewControllers.firstObject isKindOfClass:[CACRecordingsViewController class]]) return;  // 已替换
+    UIViewController *top = nav.viewControllers.firstObject;
+    if ([top isKindOfClass:[CACRecordingsViewController class]]) return;  // 已替换
+
+    // ★ v0.9.205：被系统换回去了要能看见（限频 2 秒，避免守护定时器刷屏）。
+    //   通话 App 划掉重开时，系统偶尔会在我们 patch 之后再 setViewControllers:
+    //   一次，把「录音文件」顶掉 —— 用户看到的就是空的系统语音留言。
+    {
+        static NSTimeInterval lastLog = 0;
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (now - lastLog > 2.0) {
+            lastLog = now;
+            CRTLog(@"重新接管第 %lu 个 tab（当前是 %@，将被替换）",
+                   (unsigned long)idx, NSStringFromClass([top class]));
+        }
+    }
+
+    // 第一次替换前留底（之后每次开/关都靠它）
+    if (!objc_getAssociatedObject(nav, kCRTOrigVCs)) {
+        objc_setAssociatedObject(nav, kCRTOrigVCs, nav.viewControllers,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(nav, kCRTOrigTitle, nav.tabBarItem.title ?: @"语音留言",
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(nav, kCRTOrigImage, nav.tabBarItem.image,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 
     CACRecordingsViewController *list = [[CACRecordingsViewController alloc] init];
     [nav setViewControllers:@[ list ] animated:NO];
@@ -777,8 +1185,10 @@ static void CRTPatchTabBar(UITabBarController *tbc) {
 
     if (!gCRTPatched) {
         gCRTPatched = YES;
-        CRTLog(@"已在原导航控制器内换成录音文件（第 %lu 个，类=%@）",
-               (unsigned long)idx, NSStringFromClass([nav class]));
+        CRTLog(@"已在原导航控制器内换成录音文件（第 %lu 个，类=%@，top=%@，vc=%lu）",
+               (unsigned long)idx, NSStringFromClass([nav class]),
+               NSStringFromClass([nav.viewControllers.firstObject class]),
+               (unsigned long)nav.viewControllers.count);
     }
 }
 
@@ -815,6 +1225,54 @@ static void CACMPUncaughtHandler(NSException *e) {
     } @catch (NSException *x) {}
 }
 
+#pragma mark - 开关即时生效（v0.9.198）
+
+static UITabBarController *CRTFindTabBarIn(UIViewController *vc, int depth) {
+    if (!vc || depth > 8) return nil;
+    if ([vc isKindOfClass:[UITabBarController class]]) return (UITabBarController *)vc;
+    UIViewController *p = vc.presentedViewController;
+    if (p) { UITabBarController *t = CRTFindTabBarIn(p, depth + 1); if (t) return t; }
+    for (UIViewController *c in vc.childViewControllers) {
+        UITabBarController *t = CRTFindTabBarIn(c, depth + 1);
+        if (t) return t;
+    }
+    return nil;
+}
+
+static UITabBarController *CRTLiveTabBar(void) {
+    @try {
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                    UITabBarController *t = CRTFindTabBarIn(w.rootViewController, 0);
+                    if (t) return t;
+                }
+            }
+        }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            UITabBarController *t = CRTFindTabBarIn(w.rootViewController, 0);
+            if (t) return t;
+        }
+#pragma clang diagnostic pop
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+static void CRTApplyPrefNow(void) {
+    UITabBarController *tbc = CRTLiveTabBar();
+    if (!tbc) { CRTLog(@"开关变化：当前没有 tab bar（页面还没建好）"); return; }
+    @try { CRTPatchTabBar(tbc); }
+    @catch (NSException *e) { CRTLog(@"开关变化应用异常 %@", e.reason); }
+}
+
+static void CRTPrefsChangedCB(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                              const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{ CRTApplyPrefNow(); });
+}
+
 void CACRecordingsTabInstall(void) {
     static BOOL installed = NO;
     if (installed) return;
@@ -838,6 +1296,38 @@ void CACRecordingsTabInstall(void) {
             (void **)&gCRTOrigVDA);
     CRTHook(cls, @selector(viewDidLoad), (IMP)CRTViewDidLoad,
             (void **)&gCRTOrigVDL);
-    CRTLog(@"已安装（recTabEnable=%d）",
+    // ★ v0.9.213：撤掉装配阶段的 tab 过滤（会改 tab 数量 → 拨号页异常）。
+    // ★ v0.9.198：监听偏好变化 → 立即开/关，不用重开电话 App
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    &CRTPrefsChangedCB,
+                                    CFSTR("com.dev.callassiststatusbar/prefs"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+
+    // ★ v0.9.202：启动后主动补一次 patch。
+    //   viewDidLoad / viewDidAppear 通常够用，但冷启动时 TabBar 可能在这些钩子之后
+    //   才完成装配（表现为「重装后要手动点一下开关才出现录音文件」），这里兜底。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        @try { CRTApplyPrefNow(); } @catch (NSException *e) {}
+    });
+
+    // ★ v0.9.205：常驻守护。通话 App 从后台划掉再打开时，系统会在我们的
+    //   viewDidLoad/viewDidAppear 之后**再 setViewControllers: 一次**，把刚换上的
+    //   「录音文件」顶回系统语音留言 —— 用户看到的就是「录音文件没有数据」，
+    //   必须去插件里把开关关一次再开才恢复。这里每 1.5 秒核对一次，被顶掉就重接。
+    //   已替换时 CRTPatchTabBar 第一行就 return，开销可以忽略。
+    [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *t) {
+        @autoreleasepool {
+            @try {
+                UITabBarController *tbc = CRTLiveTabBar();
+                if (tbc) CRTPatchTabBar(tbc);
+            } @catch (NSException *e) {}
+        }
+    }];
+
+    CRTLog(@"已安装（recManage=%d recTabEnable=%d）",
+           (int)[CACPrefs boolForKey:@"recManage" def:YES],
            (int)[CACPrefs boolForKey:@"recTabEnable" def:YES]);
 }

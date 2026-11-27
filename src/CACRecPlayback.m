@@ -31,6 +31,7 @@
 
 #import "CACRecPlayback.h"
 #import "CACCallRecord.h"
+#import "CACRecentsMerge.h"
 
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
@@ -172,27 +173,51 @@ static NSArray<NSDictionary *> *RBRecordingIndex(void) {
     return cached;
 }
 
+// ★ v0.9.237：详情页「一条录音只挂到时间最接近的那一行」用到的前向声明
+//   （定义在 RBClaimObject 附近）。
+static const void *kRBPathClaimKey = &kRBPathClaimKey;
+static BOOL RBPointerInTree(UIView *root, uintptr_t p);
+static UIView *RBDetailsScopeForView(UIView *view);
+static BOOL RBPathClaimedByOther(UIView *scope, NSString *path, UIView *owner);
+static BOOL RBClaimPath(UIView *scope, NSString *path, UIView *owner);
+
 /// 按通话信息挑一条录音，返回路径；没有则 nil
-static NSString *RBFindRecordingPath(NSDictionary *info, id contextForLog) {
+static NSString *RBFindRecordingPath(NSDictionary *info, id contextForLog, UIView *owner) {
     id rawDate = info[@"date"];
     if (![rawDate isKindOfClass:[NSDate class]]) return nil;
 
     NSDate *callDate = (NSDate *)rawDate;
     double duration = [info[@"duration"] doubleValue];
     NSString *number = info[@"number"] ?: @"";
+    // 同一详情页里一条录音只挂到「时间最接近」的那一行：scope 是详情卡/列表
+    // 所在的视图，每次进入详情都是新实例，认领记录不会跨页面残留。
+    UIView *scope = owner ? RBDetailsScopeForView(owner) : nil;
 
-    double lo = [callDate timeIntervalSince1970] - 120.0;
-    double hi = [callDate timeIntervalSince1970] + duration + 300.0;
+    // ★ v0.9.230：窗口从 [-120s, +300s] 收到 [-20s, +45s]。
+    //   0.9.227 的宽窗口会把「同一个号码相邻另一通」的录音匹配过来，
+    //   合并详情里就会出现「记录和录音对不上」。我们的录音名就是开始时间
+    //   （文件名里的 yyyyMMdd-HHmmss），与通话时间的偏差本来就在几秒内。
+    double lo = [callDate timeIntervalSince1970] - 20.0;
+    double hi = [callDate timeIntervalSince1970] + MAX(duration, 0.0) + 45.0;
 
     NSDictionary *best = nil;
     double bestScore = 1e18;
     for (NSDictionary *r in RBRecordingIndex()) {
         double ts = [(NSDate *)r[@"date"] timeIntervalSince1970];
         if (ts < lo || ts > hi) continue;
+        NSString *rp = r[@"path"];
+        // ★ v0.9.246：不再做「别的行认领过就跳过」。
+        //   行是复用的、认领表挂在详情视图上，重建期间旧行指针可能还「活着」，
+        //   于是新行被误挡 → 这一行直接没有播放条，表现就是随机丢失。
+        //   现在只按「时间窗 + 号码」确定性挑选：同一行无论布局多少次，
+        //   选出来的永远是同一条录音。
+        (void)rp;
         BOOL numHit = RBNumbersMatch(r[@"number"], number);
         double score = fabs(ts - [callDate timeIntervalSince1970]) - (numHit ? 100000.0 : 0.0);
         if (score < bestScore) { bestScore = score; best = r; }
     }
+    NSString *chosen = best[@"path"];
+    if (chosen.length && scope) RBClaimPath(scope, chosen, owner);
 
     // 日志节流：每个 cell 只打一次，避免滚动刷屏
     static NSMutableSet *logged = nil;
@@ -539,6 +564,8 @@ static UIViewController *RBViewControllerFor(UIView *v) {
     return nil;
 }
 
+static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec);
+
 /// 同一个 cell 类也被「最近通话」列表页复用，那里行右侧是 info 按钮。
 /// 只有详情页（tableHeaderView 是联系人卡片）才接管 accessoryView，避免把 info 按钮顶掉。
 static BOOL RBIsDetailContext(UITableViewCell *cell) {
@@ -586,8 +613,17 @@ static void RBConfigureCell(UITableViewCell *cell) {
     }
 
     NSDictionary *info = RBCallInfoFromObject(cell);
-    NSString *path = RBFindRecordingPath(info, cell);
+    NSString *path = RBFindRecordingPath(info, cell, cell);
+    // 索引里有、文件被删了：按「没有录音」处理，只保留原生记录。
+    if (path.length && ![[NSFileManager defaultManager] fileExistsAtPath:path]) path = nil;
     CACRecCellBar *bar = existing;
+
+    // ★ v0.9.236：详情页的 MPRecentsTableViewCell 也加方向 tag。
+    {
+        id item0 = RBFirstRespondingValue(cell, @[ @"_item", @"item" ]);
+        id call0 = RBCallObjectFrom(item0) ?: item0;
+        @try { RBUpdateTypeTag(cell.contentView, call0, nil); } @catch (NSException *e) {}
+    }
 
     // ── 探针：只在第一次见到某种 item 类时打一次，确认取值路径正确 ──
     static NSMutableSet *probed = nil;
@@ -761,6 +797,8 @@ static const void *kRBMiniKey = &kRBMiniKey;
 @property (nonatomic, strong) UISlider *slider;
 @property (nonatomic, strong) UILabel *timeLab;
 @property (nonatomic, strong) UILabel *curLab;
+@property (nonatomic, strong) UIView *pill;    // ★ v0.9.239 播放器组的浅灰底
+@property (nonatomic, copy)   NSString *stampText;  // ★ v0.9.241 这行自己的通话时间
 @property (nonatomic, strong) NSTimer *tick;
 @property (nonatomic, assign) BOOL scrubbing;
 - (instancetype)initWithPath:(NSString *)path;
@@ -791,6 +829,18 @@ static NSString *RBStampTextOfPath(NSString *path) {
         df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
     });
     return [df stringFromDate:dt];
+}
+
+/// 把 NSDate 格式化成「2026-11-25 22:39:18」，给行内播放条用。
+static NSString *RBStampTextOfDate(NSDate *d) {
+    if (![d isKindOfClass:[NSDate class]]) return nil;
+    static NSDateFormatter *df = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+    });
+    return [df stringFromDate:d];
 }
 
 static UIViewController *RBTopViewController(void) {
@@ -864,25 +914,34 @@ static UIImage *RBPlayGlyph(BOOL playing) {
     _path = [path copy];
     self.backgroundColor = [UIColor clearColor];
 
+    // ★ v0.9.239：给「分享 / 时间 / 滑条 / 播放键」这一组加浅灰圆角底，
+    //   和左侧原生信息在视觉上分开；插在最底层，不参与交互。
+    _pill = [[UIView alloc] initWithFrame:CGRectZero];
+    _pill.backgroundColor = [UIColor secondarySystemBackgroundColor];
+    _pill.layer.cornerRadius = 7.0;
+    _pill.userInteractionEnabled = NO;
+    [self addSubview:_pill];
+
     _shareBtn = [self rbOutlineButtonWithWidth:34 height:20];
     [_shareBtn setTitle:@"分享" forState:UIControlStateNormal];
     [_shareBtn addTarget:self action:@selector(shareTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_shareBtn];
 
+    // ★ v0.9.241：分享右边补回「这行自己的通话时间」（2026-11-25 22:39:18）。
+    //   0.9.235 曾因为挤掉进度条把它去掉；现在播放器组整体左移并压字号，
+    //   时间按 uuid 对应的那一通取，不会出现多行同一个时间。
     _timeLab = [[UILabel alloc] initWithFrame:CGRectZero];
-    _timeLab.font = [UIFont monospacedDigitSystemFontOfSize:8.5 weight:UIFontWeightRegular];
+    _timeLab.font = [UIFont monospacedDigitSystemFontOfSize:8 weight:UIFontWeightRegular];
     _timeLab.textColor = [UIColor secondaryLabelColor];
     _timeLab.textAlignment = NSTextAlignmentLeft;
-    _timeLab.text = RBStampTextOfPath(path);
-    _timeLab.adjustsFontSizeToFitWidth = YES;
-    _timeLab.minimumScaleFactor = 0.8;
+    _timeLab.lineBreakMode = NSLineBreakByClipping;
     [self addSubview:_timeLab];
 
     _curLab = [[UILabel alloc] initWithFrame:CGRectZero];
     _curLab.font = [UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightRegular];
     _curLab.textColor = [UIColor secondaryLabelColor];
-    _curLab.textAlignment = NSTextAlignmentRight;
-    _curLab.text = @"0:00";
+    _curLab.textAlignment = NSTextAlignmentLeft;
+    _curLab.text = @"[0:00]";
     [self addSubview:_curLab];
 
     _slider = [[UISlider alloc] initWithFrame:CGRectZero];
@@ -905,16 +964,64 @@ static UIImage *RBPlayGlyph(BOOL playing) {
     return self;
 }
 
+- (void)setStampText:(NSString *)stampText {
+    _stampText = [stampText copy];
+    _timeLab.text = stampText;
+    [self setNeedsLayout];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = CGRectGetWidth(self.bounds), h = CGRectGetHeight(self.bounds);
-    CGFloat shareW = 34.0, timeW = 92.0, curW = 24.0, playW = 26.0, gap = 4.0;
-    _shareBtn.frame = CGRectMake(0, (h - 20) / 2.0, shareW, 20);
-    _timeLab.frame = CGRectMake(shareW + gap, 0, timeW, h);
-    _curLab.frame  = CGRectMake(shareW + gap + timeW + gap, 0, curW, h);
-    _playBtn.frame = CGRectMake(w - playW, (h - 22) / 2.0, playW, 22);
+    CGFloat shareW = 30.0, playW = 26.0, curW = 32.0, gap = 4.0;
+
+    // ★ v0.9.239：分享按钮从「整行最左（x=12）」挪到「播放器区域最左端」。
+    //   原来放在 x=12，会和原生那三行信息（11:48 / 去电 / 1秒钟）叠在一起
+    //   —— 用户截图里「分享」压在时间和「去电」下面就是这个原因。
+    //   现在整行读作：
+    //       左侧：原生时间 + 方向 + 时长      右侧：[分享][0:00] ──滑条── [▶]
+    // ★ v0.9.241：多了一个「2026-11-25 22:39:18」，播放器组整体再往左压到 34%，
+    //   整行读作：左侧原生信息 ｜ [分享] 2026-11-25 22:39:18 [0:00] ─滑条─ [▶]
+    // ★ v0.9.246：以前按行宽百分比（w*0.34）算起点，388pt 和 372pt 两种行宽
+    //   会算出不同 x，同一屏两行「分享」就错开了。改成固定左边距，
+    //   只有行太窄时才回退，保证所有行左右严格对齐。
+    CGFloat playerX = 132.0;
+    if (playerX > w - 250.0) playerX = MAX(0.0, w - 250.0);
+
+    // 播放器这一组的浅灰圆角底（放在最底层，不挡任何控件）
+    _pill.frame = CGRectMake(playerX - 6.0, (h - 26.0) / 2.0,
+                             w - (playerX - 6.0) - 2.0, 26.0);
+    _shareBtn.frame = CGRectMake(playerX, (h - 20.0) / 2.0, shareW, 20.0);
+    _playBtn.frame = CGRectMake(w - playW - 6.0, (h - 22.0) / 2.0, playW, 22.0);
+
+    // 时间按实际文字宽度排，放不下才截断（绝不挤到 0 宽）
+    CGFloat tx = CGRectGetMaxX(_shareBtn.frame) + 5.0;
+    CGFloat timeW = 0.0;
+    NSString *stamp = _timeLab.text;
+    if (stamp.length) {
+        CGSize ts = [stamp sizeWithAttributes:@{ NSFontAttributeName: _timeLab.font }];
+        timeW = ceil(ts.width) + 1.0;
+        CGFloat maxW = CGRectGetMinX(_playBtn.frame) - 6.0 - curW - gap - tx;
+        if (timeW > maxW) timeW = MAX(0.0, maxW);
+    }
+    _timeLab.frame = CGRectMake(tx, 0, timeW, h);
+
+    CGFloat cx = tx + (timeW > 0.5 ? timeW + gap : 0.0);
+    _curLab.frame = CGRectMake(cx, 0, curW, h);
+
     CGFloat sx = CGRectGetMaxX(_curLab.frame) + gap;
-    _slider.frame = CGRectMake(sx, 0, MAX(30, CGRectGetMinX(_playBtn.frame) - gap - sx), h);
+    CGFloat sw = CGRectGetMinX(_playBtn.frame) - gap - sx;
+    _slider.frame = CGRectMake(sx, 0, MAX(24.0, sw), h);
+}
+
+/// 播放条是全宽透明视图：只有「分享 / 进度条 / 播放键」这些子控件接收触摸，
+/// 其余透明区域放行给底层 cell，避免整行点不动。
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    for (UIView *v in self.subviews) {
+        if (v.hidden || !v.userInteractionEnabled) continue;
+        if (CGRectContainsPoint(v.frame, point)) return YES;
+    }
+    return NO;
 }
 
 - (void)preparePlayer {
@@ -976,7 +1083,7 @@ static UIImage *RBPlayGlyph(BOOL playing) {
 
 - (void)refreshTime {
     double cur = self.player ? self.player.currentTime : 0;
-    self.curLab.text = [NSString stringWithFormat:@"%d:%02d", (int)cur / 60, (int)cur % 60];
+    self.curLab.text = [NSString stringWithFormat:@"[%d:%02d]", (int)cur / 60, (int)cur % 60];
 }
 
 - (void)sliderTouchDown { self.scrubbing = YES; }
@@ -1063,20 +1170,136 @@ static NSString *RBStringOf(id v) {
 /// occurrence 里 UUID 的可能键名（实测是 __NSFrozenDictionaryM，不能只试 callUUID）
 static NSArray<NSString *> *RBUUIDKeys(void) {
     return @[ @"kCHCallOccurrenceUniqueIdKey", @"callUUID", @"UUID", @"uniqueId",
-              @"uniqueID", @"identifier", @"callIdentifier", @"callUUIDString", @"ID" ];
+              @"uniqueID", @"identifier", @"callIdentifier", @"callUUIDString", @"ID",
+              @"uniqueIdentifier" ];
+}
+
+static const void *kRBClaimKey = &kRBClaimKey;
+
+/// 同一个通话对象只允许被一行认领：合并详情里两行的 callUUID 可能完全相同
+/// （都是分组头那通），不做认领就会出现「每行都挂同一份录音」。
+static BOOL RBPointerInTree(UIView *root, uintptr_t p) {
+    if (!root || p == 0) return NO;
+    if ((uintptr_t)(__bridge void *)root == p) return YES;
+    for (UIView *v in root.subviews) {
+        if (RBPointerInTree(v, p)) return YES;
+    }
+    return NO;
+}
+
+/// 详情页所在的「作用域视图」：认领记录挂在它身上。
+/// item view 路径 → 详情卡 PHRecentCallDetailsView（每次进详情都是新实例）；
+/// cell 路径 → 所在 UITableView。都是进详情才创建/重建，不会跨页面残留。
+static UIView *RBDetailsScopeForView(UIView *view) {
+    UIView *v = view;
+    while (v) {
+        if ([NSStringFromClass([v class]) isEqualToString:@"PHRecentCallDetailsView"]) return v;
+        v = v.superview;
+    }
+    v = view;
+    while (v) {
+        if ([v isKindOfClass:[UITableView class]]) return v;
+        v = v.superview;
+    }
+    return view;
+}
+
+/// path 是否已被本详情里「另一行还活着的」认领（本行自己领过的不算）。
+__attribute__((unused)) static BOOL RBPathClaimedByOther(UIView *scope, NSString *path, UIView *owner) {
+    if (!scope || !path.length) return NO;
+    NSMutableDictionary *m = objc_getAssociatedObject(scope, kRBPathClaimKey);
+    if (![m isKindOfClass:[NSMutableDictionary class]]) return NO;
+    NSNumber *cur = m[path];
+    if (![cur isKindOfClass:[NSNumber class]]) return NO;
+    uintptr_t p = (uintptr_t)[cur unsignedLongLongValue];
+    if (p == (uintptr_t)(__bridge void *)owner) return NO;   // 本行自己的
+    return RBPointerInTree(scope, p);                          // 别行还在树上
+}
+
+/// 认领一条录音归本行所有（已被本行认领则幂等返回 YES）。
+static BOOL RBClaimPath(UIView *scope, NSString *path, UIView *owner) {
+    if (!scope || !path.length || !owner) return NO;
+    NSMutableDictionary *m = objc_getAssociatedObject(scope, kRBPathClaimKey);
+    if (![m isKindOfClass:[NSMutableDictionary class]]) {
+        m = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(scope, kRBPathClaimKey, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    uintptr_t selfp = (uintptr_t)(__bridge void *)owner;
+    NSNumber *cur = m[path];
+    if ([cur isKindOfClass:[NSNumber class]]) {
+        uintptr_t p = (uintptr_t)[cur unsignedLongLongValue];
+        if (p == selfp) return YES;                 // 本行已领，允许复用
+        if (RBPointerInTree(scope, p)) return NO;   // 别行还在，不能抢
+    }
+    m[path] = @((unsigned long long)selfp);
+    return YES;
+}
+
+static BOOL RBClaimObject(id details, id obj, UIView *item) {
+    if (!details || !obj || !item) return NO;
+    NSMutableDictionary *m = objc_getAssociatedObject(details, kRBClaimKey);
+    if (![m isKindOfClass:[NSMutableDictionary class]]) {
+        m = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(details, kRBClaimKey, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSString *k = [NSString stringWithFormat:@"%p", obj];
+    NSNumber *owner = m[k];
+    if ([owner isKindOfClass:[NSNumber class]]) {
+        // ★ v0.9.231：这里以前写的是
+        //      NSValue *owner = ...; if (owner) return (owner.nonretainedObjectValue == item);
+        //   真机崩溃报告（MobilePhone-2026-11-26-0002xx.ips）：
+        //      EXC_BAD_ACCESS at 0x20
+        //      objc_retain ← RBClaimObject(CACRecPlayback.m:1087) ← RBItemLayout
+        //   原因：nonretainedObjectValue 返回的是「裸指针」，ARC 会对这个返回值
+        //   做 objc_retainAutoreleasedReturnValue —— 上一轮详情页的行一旦被复用/释放，
+        //   存进去的指针就是野的，retain 时读到 isa 立刻段错误。
+        //   现在改存 uintptr_t（NSNumber），只做整数比较，永不碰对象内存。
+        uintptr_t p = (uintptr_t)[owner unsignedLongLongValue];
+        if (p == (uintptr_t)(__bridge void *)item) return YES;
+        // 旧主还活着（仍在本详情的视图树里）→ 这通电话真的已经被它认领
+        if (RBPointerInTree((UIView *)details, p)) return NO;
+        // 旧主已释放：这是残留条目，直接覆盖，避免野指针 + 内存复用误判
+    }
+    m[k] = @((unsigned long long)(uintptr_t)(__bridge void *)item);
+    return YES;
 }
 
 /// 这一行对应哪一通电话：item 的 `_callUUID` 去父视图 callOccurrences 里精确匹配
 static id RBCallForItemView(UIView *itemView) {
+    // ★ v0.9.230：先看这一行自己有没有「本行通话对象」。真机日志里合并详情
+    //   两行的 callUUID 完全相同（都是分组头那通），只按 UUID 匹配会把同一份
+    //   录音挂到每一行上，所以每行自带的 summary/occurrence 优先级最高。
+    for (NSString *k in @[ @"_summary", @"summary", @"_occurrence", @"occurrence",
+                           @"_call", @"call", @"_recentCallItem" ]) {
+        id v = nil;
+        @try { v = [itemView valueForKey:k]; } @catch (NSException *e) {}
+        if (!v || [v isKindOfClass:[NSNull class]] || v == itemView) continue;
+        id d = RBFirstRespondingValue(v, RBDateKeys());
+        if ([d isKindOfClass:[NSDate class]]) {
+            if (!RBClaimObject(itemView.superview, v, itemView)) continue;  // 已被别的行认领
+            static int rowLog = 0;
+            if (rowLog < 12) {
+                rowLog++;
+                RBLog(@"[Item] 行内对象 %@ date=%@ dur=%@", k, d,
+                      RBFirstRespondingValue(v, RBDurationKeys()) ?: @"-");
+            }
+            return v;
+        }
+    }
+
     NSString *uuid = nil;
     @try { uuid = RBStringOf([itemView valueForKey:@"callUUID"]); } @catch (NSException *e) {}
     if (!uuid.length) @try { uuid = RBStringOf([itemView valueForKey:@"UUID"]); } @catch (NSException *e) {}
 
     UIView *details = itemView.superview;
+    // ★ v0.9.228：归纳后 summaries 里是 CHRecentCall 对象（不是 occurrence 字典），
+    //   优先按它匹配；只有拿不到时才退回 callOccurrences（原生单通）。
     id occs = nil;
-    @try { occs = [details valueForKey:@"callOccurrences"]; } @catch (NSException *e) {}
-    if (![occs isKindOfClass:[NSArray class]]) occs = nil;
-    if (!occs) @try { occs = [details valueForKey:@"summaries"]; } @catch (NSException *e) {}
+    @try { occs = [details valueForKey:@"summaries"]; } @catch (NSException *e) {}
+    if (![occs isKindOfClass:[NSArray class]] || [(NSArray *)occs count] == 0) {
+        occs = nil;
+        @try { occs = [details valueForKey:@"callOccurrences"]; } @catch (NSException *e) {}
+    }
     if (![occs isKindOfClass:[NSArray class]]) occs = nil;
 
     id exact = nil;
@@ -1091,6 +1314,7 @@ static id RBCallForItemView(UIView *itemView) {
         }
     }
 
+    if (exact && !RBClaimObject(details, exact, itemView)) exact = nil;   // 两行 UUID 相同时退到按序
     NSString *how = exact ? @"UUID" : @"-";
 
     // 兜底：UUID 键名对不上时，按「第几行 ↔ 第几个 occurrence」取，绝不回退到父视图的同一个 recentCall
@@ -1123,14 +1347,310 @@ static id RBCallForItemView(UIView *itemView) {
     return exact;
 }
 
+#pragma mark - 来电/去电彩色 tag
+
+typedef NS_ENUM(NSInteger, RBDirection) {
+    RBDirectionUnknown = 0,
+    RBDirectionIncoming,
+    RBDirectionOutgoing,
+    RBDirectionMissed,
+    RBDirectionDeclined,
+};
+
+static NSArray<NSString *> *RBTypeKeys(void) {
+    // ★ v0.9.241：这里以前把 `callType` 放在第一位，是方向判反的根因。
+    //   CHRecentCall.callType 是「业务类型」（1=电话 2=FaceTime 音频 3=FaceTime 视频），
+    //   不是方向；映射表把 1 当「来电」，于是**所有普通电话都被标成来电**——
+    //   用户截图里 15:44 拨 10086 未接通，被画成蓝色「来电 已通话」就是这个。
+    //   方向只认 originated / callCategory，绝不碰 callType。
+    return @[ @"callOccurrenceType", @"kCHCallOccurrenceTypeKey",
+              @"kCHRecentCallTypeKey", @"callCategory" ];
+}
+
+/// 安全读 BOOL（KVC 取不到就返回 NO，不抛异常）
+static BOOL RBReadBoolValue(id obj, NSString *key, BOOL *out) {
+    if (!obj || !key.length) return NO;
+    id v = nil;
+    @try { v = [obj valueForKey:key]; } @catch (NSException *e) { return NO; }
+    if (![v isKindOfClass:[NSNumber class]]) return NO;
+    if (out) *out = [(NSNumber *)v boolValue];
+    return YES;
+}
+
+static RBDirection RBDirectionOfTypeValue(id v) {
+    if (!v || [v isKindOfClass:[NSNull class]]) return RBDirectionUnknown;
+    if ([v isKindOfClass:[NSString class]]) {
+        NSString *s = [(NSString *)v lowercaseString];
+        if ([s containsString:@"out"] || [s containsString:@"去电"] || [s containsString:@"拨出"]) return RBDirectionOutgoing;
+        if ([s containsString:@"miss"] || [s containsString:@"未接"]) return RBDirectionMissed;
+        if ([s containsString:@"declin"] || [s containsString:@"cancel"] || [s containsString:@"取消"]) return RBDirectionDeclined;
+        if ([s containsString:@"in"] || [s containsString:@"来电"]) return RBDirectionIncoming;
+        return RBDirectionUnknown;
+    }
+    NSInteger n = [v respondsToSelector:@selector(integerValue)] ? [v integerValue] : -1;
+    // CHRecentCallType / CHCallOccurrenceType：
+    // 1=来电 2=去电 3=未接 4=已取消
+    switch (n) {
+        case 1: return RBDirectionIncoming;
+        case 2: return RBDirectionOutgoing;
+        case 3: return RBDirectionMissed;
+        case 4: return RBDirectionDeclined;
+        default: break;
+    }
+    return RBDirectionUnknown;
+}
+
+static RBDirection RBDirectionOfCall(id call) {
+    if (!call) return RBDirectionUnknown;
+
+    // ① 最可靠：originated（CHRecentCall 真实字段，对应数据库 ZORIGINATED）。
+    //    TUCall 一侧叫 isOutgoing / outgoing，三个都试。
+    BOOL out = NO, got = NO;
+    // ★ v0.9.242：CHRecentCall 真正暴露的是 `mobileOriginated`（KVC
+    //   `originated` 在真机上会抛「未定义键」被吞掉），先读它。
+    got = RBReadBoolValue(call, @"mobileOriginated", &out);
+    if (!got) got = RBReadBoolValue(call, @"originated", &out);
+    if (!got) got = RBReadBoolValue(call, @"isOutgoing", &out);
+    if (!got) got = RBReadBoolValue(call, @"outgoing", &out);
+
+    if (got) {
+        BOOL answered = YES, aGot = NO;
+        aGot = RBReadBoolValue(call, @"answered", &answered);
+        if (!aGot) aGot = RBReadBoolValue(call, @"hasConnected", &answered);
+
+        // ★ v0.9.242：真机 CHRecentCall 在「呼出且已接通」时 answered 仍可能是 0，
+        //   只看 answered 会把所有打通的电话都判成「已取消」，彩色 tag 直接消失。
+        //   时长 > 0.5s 一定是接通了。
+        if (aGot && !answered) {
+            id dv = nil;
+            @try { dv = [call valueForKey:@"duration"]; } @catch (NSException *e) {}
+            if ([dv respondsToSelector:@selector(doubleValue)] && [dv doubleValue] > 0.5)
+                answered = YES;
+        }
+        if (!out) {
+            // 来电：没接通 = 未接（原生文案「未接来电」，不加彩色 tag）
+            if (aGot && !answered) return RBDirectionMissed;
+            return RBDirectionIncoming;
+        }
+        // 呼出：未接通 = 已取消，同样交给原生文案，不加彩色 tag
+        if (aGot && !answered) return RBDirectionDeclined;
+        return RBDirectionOutgoing;
+    }
+
+    // ② occurrence 字典 / 类型枚举
+    id v = RBFirstRespondingValue(call, RBTypeKeys());
+    RBDirection d = RBDirectionOfTypeValue(v);
+    if (d != RBDirectionUnknown) return d;
+
+    // ③ 分组通话：看 callOccurrences 里有没有方向信息
+    id occs = nil;
+    @try { occs = [call valueForKey:@"callOccurrences"]; } @catch (NSException *e) {}
+    if ([occs isKindOfClass:[NSArray class]] && [(NSArray *)occs count]) {
+        for (id occ in (NSArray *)occs) {
+            d = RBDirectionOfTypeValue(RBFirstRespondingValue(occ, RBTypeKeys()));
+            if (d != RBDirectionUnknown) return d;
+        }
+    }
+    return RBDirectionUnknown;
+}
+
+/// 在详情卡这一行里找「今天 20:24 / 昨天 18:52」这类日期标签。
+static UILabel *RBFindDateLabel(UIView *root, UIView *itemView) {
+    if (!root) return nil;
+    if ([root isKindOfClass:[UILabel class]]) {
+        UILabel *l = (UILabel *)root;
+        NSString *t = l.text;
+        if (t.length &&
+            ([t containsString:@"今天"] || [t containsString:@"昨天"] ||
+             [t containsString:@"星期"] || [t containsString:@"上午"] ||
+             [t containsString:@"下午"] || [t containsString:@":"])) {
+            CGRect r = [l convertRect:l.bounds toView:itemView];
+            if (CGRectGetMidY(r) < CGRectGetHeight(itemView.bounds) * 0.62) return l;
+        }
+    }
+    for (UIView *v in root.subviews) {
+        UILabel *l = RBFindDateLabel(v, itemView);
+        if (l) return l;
+    }
+    return nil;
+}
+
+static UILabel *RBTypeTagLabel(UIView *itemView) {
+    for (UIView *v in itemView.subviews) {
+        if (v.tag == 0xCA7A && [v isKindOfClass:[UILabel class]]) return (UILabel *)v;
+    }
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectZero];
+    l.tag = 0xCA7A;
+    l.font = [UIFont systemFontOfSize:9 weight:UIFontWeightSemibold];
+    l.textColor = [UIColor whiteColor];
+    l.textAlignment = NSTextAlignmentCenter;
+    l.layer.cornerRadius = 3.0;
+    l.clipsToBounds = YES;
+    l.userInteractionEnabled = NO;
+    [itemView addSubview:l];
+    return l;
+}
+
+/// 方向字段全拿不到时的兜底：扫描这行已有的原生 label，
+/// 找「去电/来电/未接/已取消」这类方向文案。有些 iOS 版本 itemView 拿到的
+/// call 对象不暴露 isOutgoing / callType，但原生 label 已经写好了方向，
+/// 读它就能确定 tag 颜色（绿=去电 / 蓝=来电）。
+static RBDirection RBDirectionFromNativeLabels(UIView *view) {
+    if (!view) return RBDirectionUnknown;
+    for (UIView *sub in view.subviews) {
+        if (sub.tag == 0xCA7A) continue;   // 跳过我们自己的 tag label
+        if ([sub isKindOfClass:[UILabel class]]) {
+            NSString *t = ((UILabel *)sub).text;
+            if (!t.length) continue;
+            if ([t containsString:@"去电"] || [t containsString:@"拨出"] || [t containsString:@"呼出"])
+                return RBDirectionOutgoing;
+            if ([t containsString:@"未接"]) return RBDirectionMissed;
+            if ([t containsString:@"已取消"] || [t containsString:@"拒接"]) return RBDirectionDeclined;
+            if ([t containsString:@"来电"] || [t containsString:@"呼入"]) return RBDirectionIncoming;
+        }
+        RBDirection d = RBDirectionFromNativeLabels(sub);
+        if (d != RBDirectionUnknown) return d;
+    }
+    return RBDirectionUnknown;
+}
+
+/// 原生状态文案（去电/来电/已取消通话）。我们显示自己的彩色 tag 时把它藏掉，
+/// 避免同一行出现「去电 去电」两份；tag 不显示的行再还原回去。
+static void RBSetNativeStatusHidden(UIView *itemView, BOOL hidden) {
+    @try {
+        id sl = [itemView valueForKey:@"_statusLabel"];
+        if ([sl isKindOfClass:[UILabel class]]) ((UILabel *)sl).hidden = hidden;
+    } @catch (NSException *e) {}
+}
+
+static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
+    UILabel *tag = RBTypeTagLabel(itemView);
+    RBDirection d = RBDirectionOfCall(call);
+    // ★ v0.9.244：详情里的「数据库独有行」没有 CHRecentCall，方向只能靠
+    //   这一行的 DB 状态：2=去电已接通 4=来电已接通 8=未接 16=已取消。
+    //   以前这类行走「读原生 label」兜底，一旦原生文案还没布局就整行没 tag。
+    if (d == RBDirectionUnknown && [dbRec isKindOfClass:[NSDictionary class]]) {
+        NSInteger st = [dbRec[@"status"] integerValue];
+        if (st == 2) d = RBDirectionOutgoing;
+        else if (st == 4) d = RBDirectionIncoming;
+        else if (st == 8) d = RBDirectionMissed;
+        else if (st == 16) d = RBDirectionDeclined;
+    }
+    if (d == RBDirectionUnknown) {
+        // 兜底：call 对象不暴露方向字段时，从这行原生 label（“去电/来电…”）读
+        d = RBDirectionFromNativeLabels(itemView);
+    }
+    if (d == RBDirectionUnknown) {
+        tag.hidden = YES;
+        RBSetNativeStatusHidden(itemView, NO);
+        for (NSString *k in @[ @"_callTypeIconView", @"_callTypeImageView", @"_typeIconView" ]) {
+            UIView *v = nil;
+            @try { v = [itemView valueForKey:k]; } @catch (NSException *e) {}
+            if ([v isKindOfClass:[UIView class]]) v.hidden = NO;
+        }
+        return;
+    }
+
+    NSString *text = nil;
+    UIColor *bg = nil;
+    switch (d) {
+        case RBDirectionOutgoing: text = @"去电"; bg = [UIColor systemGreenColor]; break;
+        case RBDirectionIncoming: text = @"来电"; bg = [UIColor systemBlueColor]; break;
+        case RBDirectionMissed:
+        case RBDirectionDeclined:
+            // 参考图里未接/已取消行是原生文案（“已取消通话”），不额外加 tag。
+            tag.hidden = YES;
+            RBSetNativeStatusHidden(itemView, NO);
+            for (NSString *k in @[ @"_callTypeIconView", @"_callTypeImageView", @"_typeIconView" ]) {
+                UIView *v = nil;
+                @try { v = [itemView valueForKey:k]; } @catch (NSException *e) {}
+                if ([v isKindOfClass:[UIView class]]) v.hidden = NO;
+            }
+            return;
+        default: tag.hidden = YES; RBSetNativeStatusHidden(itemView, NO); return;
+    }
+
+    // ★ v0.9.245：用户要的是「白字绿底」的去电 tag。0.9.242 为了躲原生文案
+    //   把 tag 整块藏掉，结果 tag 直接消失（「去电的 tag 白色绿底不见了」）。
+    //   现在反过来：tag 照常显示，把原生同义文案藏掉，既不重复也不重叠。
+    tag.hidden = NO;
+    RBSetNativeStatusHidden(itemView, YES);
+    tag.text = text;
+    tag.backgroundColor = bg;
+    CGSize ts = [text sizeWithAttributes:@{ NSFontAttributeName: tag.font }];
+    CGFloat w = ceil(ts.width) + 8.0, h = 16.0;
+
+    CGFloat x = 96.0, y = 6.0;
+    UILabel *date = RBFindDateLabel(itemView, itemView);
+    if (date) {
+        CGRect r = [date convertRect:date.bounds toView:itemView];
+        // 原生日期 label 的 frame 常常是整行宽，按文字实际宽度算 tag 位置，
+        // 否则 tag 会被推到很靠右的地方。
+        UIFont *df = date.font ?: [UIFont systemFontOfSize:12];
+        NSString *dtext = date.text ?: date.attributedText.string;
+        CGFloat tw = [dtext sizeWithAttributes:@{ NSFontAttributeName: df }].width;
+        CGFloat tx = CGRectGetMinX(r);
+        if (date.textAlignment == NSTextAlignmentCenter)
+            tx += (CGRectGetWidth(r) - tw) / 2.0;
+        else if (date.textAlignment == NSTextAlignmentRight)
+            tx += CGRectGetWidth(r) - tw;
+        x = tx + tw + 5.0;
+        y = CGRectGetMidY(r) - h / 2.0;
+    }
+
+    // 不压到右侧播放器
+    CGFloat playerX = floor(CGRectGetWidth(itemView.bounds) * 0.52);
+    if (x + w > playerX - 4.0) x = MAX(8.0, playerX - 4.0 - w);
+    if (x + w > CGRectGetWidth(itemView.bounds) - 8.0)
+        x = MAX(8.0, CGRectGetWidth(itemView.bounds) - 8.0 - w);
+
+    tag.frame = CGRectMake(round(x), round(y), w, h);
+
+    // 原生那把小电话图标和 tag 重复，能拿到就藏掉
+    for (NSString *k in @[ @"_callTypeIconView", @"_callTypeImageView", @"_typeIconView" ]) {
+        UIView *v = nil;
+        @try { v = [itemView valueForKey:k]; } @catch (NSException *e) {}
+        if ([v isKindOfClass:[UIView class]] && v != tag) v.hidden = YES;
+    }
+}
+
+/// 分享按钮移到最左后，原生「9秒钟」如果也在 x=0 就会被压住，帮它让开。
+__attribute__((unused))
+static void RBAvoidNativeDurationOverlap(UIView *root, UIView *itemView) {
+    for (UIView *v in root.subviews) {
+        if ([v isKindOfClass:[UILabel class]] && v.tag != 0xCA7A) {
+            UILabel *l = (UILabel *)v;
+            NSString *t = l.text ?: l.attributedText.string;
+            if ([t containsString:@"秒"] || [t containsString:@"分钟"]) {
+                CGRect r = [l convertRect:l.bounds toView:itemView];
+                if (CGRectGetMinX(r) < 50.0) {
+                    CGRect f = l.frame;
+                    f.origin.x += (52.0 - CGRectGetMinX(r));
+                    l.frame = f;
+                }
+                return;
+            }
+        }
+        RBAvoidNativeDurationOverlap(v, itemView);
+    }
+}
+
 #pragma mark - 挂到每一行
 
 static void RBConfigureItemView(UIView *itemView) {
     id call = RBCallForItemView(itemView);
 
+    // ★ v0.9.242：详情里「数据库独有的老记录」没有 CHRecentCall 对象，
+    //   按 itemView.callUUID 取回 DB 记录（date/duration/number），
+    //   行内播放条才能照常按时间窗匹配到录音。
+    NSDictionary *dbRec = nil;
+    NSString *rowUUID = nil;
+    @try { rowUUID = RBStringOf([itemView valueForKey:@"callUUID"]); } @catch (NSException *e) {}
+    if (rowUUID.length) dbRec = CACMRRecordForUUID(rowUUID);
+
     // 只有详情区里确实只有一行时，才允许退到父视图的 recentCall；
     // 多行共用同一个 recentCall 会让每一行都显示同一条录音（实测踩过）。
-    if (!call) {
+    if (!call && !dbRec) {
         NSUInteger rows = 0;
         for (UIView *v in itemView.superview.subviews)
             if ([v isKindOfClass:NSClassFromString(@"PHRecentCallDetailsItemView")]) rows++;
@@ -1139,9 +1659,18 @@ static void RBConfigureItemView(UIView *itemView) {
         }
     }
 
+    // ★ v0.9.235：无论有没有录音，都按通话方向给这一行加彩色 tag：
+    //   去电=绿色，来电=蓝色，未接/已取消=灰色。没有录音时只保留原生记录。
+    @try { RBUpdateTypeTag(itemView, call, dbRec); } @catch (NSException *e) {}
+    // v0.9.239：分享按钮已移到右侧播放器组，原生时长不再需要让位
+    (void)0;
+
     NSString *path = nil;
-    if (call) {
-        NSDictionary *info = RBCallInfoFromObject(call);
+    NSDictionary *info = nil;
+    if (call || dbRec) {
+        // v0.9.244：DB 记录就是这一行自己的数据（uuid 一一对应），
+        // 时间/时长优先用它；拿不到才退回 CHRecentCall。
+        info = dbRec ?: RBCallInfoFromObject(call);
         // occurrence 是字典、时间取不到时，退回这一行自己的 date
         if (![info[@"date"] isKindOfClass:[NSDate class]]) {
             id d = RBFirstRespondingValue(itemView, RBDateKeys());
@@ -1151,18 +1680,55 @@ static void RBConfigureItemView(UIView *itemView) {
                 info = m;
             }
         }
-        path = RBFindRecordingPath(info, itemView);
+        // ★ v0.9.227：合并后的详情里「未接来电」行（时长 0）不能挂播放条。
+        //   否则时间窗兜底会把同号码接通那通的录音匹配过来，三行看起来一模一样。
+        // 0.9.227 用「已经布局出来的行数」判断，首行配置时其它行还没加进来，
+        // 于是未接来电（时长 0）也被挂上播放条。这里改看数据源条数。
+        NSUInteger detailRows = 0;
+        id sums = nil;
+        @try { sums = [itemView.superview valueForKey:@"summaries"]; } @catch (NSException *e) {}
+        if ([sums isKindOfClass:[NSArray class]]) detailRows = [(NSArray *)sums count];
+        if (detailRows <= 1) {
+            @try { sums = [itemView.superview valueForKey:@"callOccurrences"]; } @catch (NSException *e) {}
+            if ([sums isKindOfClass:[NSArray class]]) detailRows = [(NSArray *)sums count];
+        }
+        double durSec = [info[@"duration"] doubleValue];
+        if (detailRows > 1 && durSec <= 0.5) {
+            static int missRows = 0;
+            if (missRows < 8) {
+                missRows++;
+                RBLog(@"[Item] 未接来电行不挂播放条 date=%@ dur=%.1f", info[@"date"], durSec);
+            }
+        } else {
+            path = RBFindRecordingPath(info, itemView, itemView);
+        }
     }
 
-    if (call && !path) {
+    // 索引里有、文件被删了：按「没有录音」处理，只保留原生记录。
+    if (path.length && ![[NSFileManager defaultManager] fileExistsAtPath:path]) path = nil;
+
+    if ((call || dbRec) && !path) {
         static int missLog = 0;
         if (missLog < 8) {
             missLog++;
-            NSDictionary *info = RBCallInfoFromObject(call);
+            NSDictionary *logInfo = call ? RBCallInfoFromObject(call) : dbRec;
             RBLog(@"[Item] 有通话但无录音匹配 date=%@ dur=%@ num=%@",
-                  info[@"date"], info[@"duration"], info[@"number"]);
+                  logInfo[@"date"], logInfo[@"duration"], logInfo[@"number"]);
         }
     }
+
+    // ★ v0.9.241：时间只认「这一行自己被 uuid 匹配到的那一通」（call 就是
+    //   RBCallForItemView 的精确结果）。以前从父视图的 _recentCall 取，
+    //   同一个分组里所有行都会显示同一时间，用户看到的「对不上」就是这个。
+    NSDate *rowDate = nil;
+    if ([dbRec[@"date"] isKindOfClass:[NSDate class]]) rowDate = dbRec[@"date"];
+    id dv0 = RBFirstRespondingValue(call, RBDateKeys());
+    if ([dv0 isKindOfClass:[NSDate class]]) rowDate = dv0;
+    if (!rowDate) {
+        id dv1 = RBFirstRespondingValue(itemView, RBDateKeys());
+        if ([dv1 isKindOfClass:[NSDate class]]) rowDate = dv1;
+    }
+    NSString *stamp = RBStampTextOfDate(rowDate);
 
     CACRecMiniBar *bar = objc_getAssociatedObject(itemView, kRBMiniKey);
     if (!path) {
@@ -1173,16 +1739,35 @@ static void RBConfigureItemView(UIView *itemView) {
         }
         return;
     }
-    if (bar && [bar.path isEqualToString:path]) return;
+    if (bar && [bar.path isEqualToString:path]) {
+        bar.stampText = stamp;   // 复用已有播放条也要把时间刷成本行的
+        // ★ v0.9.246：系统重建详情行子视图时会把我们的播放条一起摘掉，
+        //   但关联对象还留着。以前这里直接 return → 条永远回不来，
+        //   用户看到的就是「同一行有时有录音、有时没有」。
+        if (bar.superview != itemView) {
+            [bar removeFromSuperview];
+            CGFloat h2 = CGRectGetHeight(itemView.bounds);
+            CGFloat barH2 = 26.0;
+            bar.frame = CGRectMake(0, MAX(4.0, h2 - barH2 - 6.0),
+                                   CGRectGetWidth(itemView.bounds), barH2);
+            bar.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                                   UIViewAutoresizingFlexibleTopMargin;
+            [itemView addSubview:bar];
+            RBLog(@"播放条重新挂回 %@", path.lastPathComponent);
+        }
+        return;
+    }
     if (bar) { [bar stopPlayback]; [bar removeFromSuperview]; }
 
     CACRecMiniBar *nb = [[CACRecMiniBar alloc] initWithPath:path];
+    nb.stampText = stamp;
     CGFloat h = CGRectGetHeight(itemView.bounds);
-    CGFloat w = MIN(274.0, CGRectGetWidth(itemView.bounds) - 98.0);
-    nb.frame = CGRectMake(CGRectGetWidth(itemView.bounds) - w - 6, (h - 26) / 2.0, w, 26);
-    nb.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
-                          UIViewAutoresizingFlexibleTopMargin |
-                          UIViewAutoresizingFlexibleBottomMargin;
+    CGFloat barH = 26.0;
+    // ★ v0.9.235：参考图是「整行一条」——分享在最左，播放器在右；
+    //   原来只占右侧 274pt，分享按钮跑到右边，和示例图不一致。
+    CGFloat y = MAX(4.0, h - barH - 6.0);
+    nb.frame = CGRectMake(0, y, CGRectGetWidth(itemView.bounds), barH);
+    nb.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     [itemView addSubview:nb];
     objc_setAssociatedObject(itemView, kRBMiniKey, nb, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     RBLog(@"✅ 行内播放条 %@ 行宽=%.0f", path.lastPathComponent, CGRectGetWidth(itemView.bounds));
@@ -1190,6 +1775,8 @@ static void RBConfigureItemView(UIView *itemView) {
 
 static void RBItemLayout(id self, SEL _cmd) {
     if (gRBOrigItemLayout) gRBOrigItemLayout(self, _cmd);
+    static BOOL dumpedItem = NO;
+    if (!dumpedItem) { dumpedItem = YES; RBDumpClassInfo([self class], "ItemView"); }
     @try { RBConfigureItemView((UIView *)self); }
     @catch (NSException *e) { RBLog(@"ItemView 配置异常: %@", e.reason); }
 }

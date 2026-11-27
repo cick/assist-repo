@@ -744,9 +744,15 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
     if (!path.length) return NO;
     NSDictionary *cmd = @{ @"action": @"delete", @"path": path,
                            @"ts": @([[NSDate date] timeIntervalSince1970]) };
-    // 设置 App 也在沙盒里：共享目录写不了、偏好会被重定向到自己的容器，
-    // 所以指令写进自己的 tmp，由 daemon 进容器取。
-    NSString *f = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_filecmd.plist"];
+    // ★ v0.9.207：一条指令一个文件。之前共用一个 cac_filecmd.plist，
+    //   全选删除时后面的把前面的覆盖掉，实际只删掉一条。
+    static NSInteger seq = 0;
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac_filecmd.d"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *f = [dir stringByAppendingPathComponent:
+                   [NSString stringWithFormat:@"%.6f-%d-%ld.plist",
+                    [[NSDate date] timeIntervalSince1970], getpid(), (long)(++seq)]];
     BOOL ok = [cmd writeToFile:f atomically:YES];
     if (ok)
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -2248,7 +2254,18 @@ static NSDictionary *CACRecItem(NSString *name) {
 @property (nonatomic, strong) UIButton *barPlay;
 @property (nonatomic, strong) UISlider *barSlider;
 @property (nonatomic, strong) UIToolbar *bottomBar;
+- (void)cacReload;
 @end
+
+/// ★ v0.9.203：daemon 真删完 / 移进 .Trash 后会发 recdone，
+/// 列表收到就重扫 —— 用户不用退出重进才能看到删除结果。
+static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef name,
+                           const void *obj, CFDictionaryRef info) {
+    CACRecordListController *vc = (__bridge CACRecordListController *)obs;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [vc cacReload]; } @catch (NSException *e) {}
+    });
+}
 
 @implementation CACRecordListController
 
@@ -2268,6 +2285,11 @@ static NSDictionary *CACRecItem(NSString *name) {
     [self cacBuildBar];
     [self cacBuildBottomBar];
     [self cacSetSelecting:NO];
+    // ★ v0.9.203：daemon 删完立刻重扫
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    (__bridge const void *)(self), CACRecListDone,
+                                    CFSTR("com.dev.callassiststatusbar.recdone"), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
     [self cacReload];
 
     // 弹窗进来时没有返回按钮，给个关闭（push 进来就不用）
@@ -2276,6 +2298,12 @@ static NSDictionary *CACRecItem(NSString *name) {
             [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                                                           target:self action:@selector(cacDone)];
     }
+}
+
+- (void)dealloc {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                       (__bridge const void *)(self), NULL, NULL);
+    [self.tick invalidate];
 }
 
 - (void)cacDone {
@@ -2318,7 +2346,7 @@ static NSDictionary *CACRecItem(NSString *name) {
     for (NSDictionary *d in items) [alive addObject:d[@"path"]];
     [self.picked intersectSet:alive];
 
-    self.title = [NSString stringWithFormat:@"录音列表共%lu条", (unsigned long)items.count];
+    self.title = [NSString stringWithFormat:@"录音文件（%lu 条）", (unsigned long)items.count];
     [self.tableView reloadData];
     [self cacRefreshBar];
 }
@@ -2646,12 +2674,26 @@ static NSDictionary *CACRecItem(NSString *name) {
 
 /// 删除不是真删：交给 daemon 挪进 `.Trash`，误删还能捞
 - (void)cacTrashItems:(NSArray<NSDictionary *> *)items {
+    NSMutableSet<NSString *> *paths = [NSMutableSet set];
     for (NSDictionary *d in items) {
         if ([d[@"path"] isEqualToString:self.playingPath]) [self cacStop];
-        CACTrashFileViaDaemon(d[@"path"]);
+        if ([d[@"path"] isKindOfClass:[NSString class]]) {
+            [paths addObject:d[@"path"]];
+            CACTrashFileViaDaemon(d[@"path"]);
+        }
     }
-    // 立刻重扫会把还没删掉的文件又读回来（daemon 是异步删），稍等一下
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+    // ★ v0.9.203：先乐观移除 —— 点「删除」立刻从列表消失（以前要等 daemon，
+    //   0.6s 内没删完就重扫回来，看起来像「删不掉」）。
+    NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
+    for (NSDictionary *d in self.items)
+        if (![paths containsObject:d[@"path"]]) [kept addObject:d];
+    self.items = kept;
+    [self.tableView reloadData];
+    [self cacRefreshBar];
+    // daemon 真删完还会发 recdone 再刷一次；这里只是兜底（删失败时文件会重新出现）。
+    // ★ v0.9.208：兜底时间从 0.9s 放宽到 2.5s —— 全选十几条时 daemon 要逐条处理，
+    //   0.9s 就重扫会把还没删完的文件又列回来，看起来像「删不掉」。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ [self cacReload]; });
 }
 

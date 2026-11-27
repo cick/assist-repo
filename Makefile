@@ -65,10 +65,18 @@ CallAssistStatusBar_FILES = src/Tweak.x \
                             src/CACCallRecord.m \
                             src/CACRecPlayback.m \
                             src/CACRecordingsTab.m \
+                            src/CACContacts.m \
+                            src/CACCallerName.m \
+                            src/CACAudioRoute.m \
+                            src/CACHandsFree.m \
+                            src/CACWeChatRec.m \
+                            src/CACVideoRing.m \
+                            src/CACRecentsMerge.xm \
                             src/CACController.m \
                             src/CACFloatTime.m
 
-CallAssistStatusBar_FRAMEWORKS = UIKit CoreGraphics Foundation IOKit CoreLocation Contacts CoreTelephony AVFoundation
+CallAssistStatusBar_FRAMEWORKS = UIKit CoreGraphics Foundation IOKit CoreLocation Contacts CoreTelephony AVFoundation AudioToolbox
+CallAssistStatusBar_LIBRARIES = sqlite3
 CallAssistStatusBar_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-nullability-completeness -Wno-undeclared-selector -DCAC_VERSION='"$(CAC_VERSION)"'
 
 BUNDLE_NAME = CACPrefs

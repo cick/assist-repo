@@ -90,6 +90,7 @@ static void T9Log(const char *fmt, ...) {
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) NSString *area;     // ★ v0.9.136 归属地（"江苏 南京 移动"）
 @property (nonatomic, assign) NSInteger score;
+@property (nonatomic, assign) BOOL service;   // ★ v0.9.198：内置服务号码行（显示「号码 名称」，第二行不再重复号码）
 @end
 @implementation CACT9Hit
 @end
@@ -355,6 +356,42 @@ static BOOL CACT9IsDigits(NSString *digits) {
 
 NSString *CACPhoneAreaForNumber(NSString *number); // ★ v0.9.144 导出给 CACCallArea 模块复用（定义见下）
 
+/// ★ v0.9.199：没有内置名称的号码，按号段给一个中性标签（只描述号段属性，不猜具体企业）。
+static NSString *CACT9NumberTag(NSString *digits) {
+    if (digits.length < 5) return nil;
+    if ([digits hasPrefix:@"400"] || [digits hasPrefix:@"800"]) return @"企业热线";
+    if ([digits hasPrefix:@"95"] && digits.length == 5)          return @"服务热线";
+    if ([digits hasPrefix:@"0"])                                 return @"固话";
+    return nil;
+}
+
+/// ★ v0.9.198：内置常见服务号码 → 名称。
+///   目的：拨 10086 这种号码时，不该被「通讯录里某个人号码恰好包含 10086」抢走。
+static NSString *CACT9ServiceName(NSString *digits) {
+    static NSDictionary<NSString *, NSString *> *map = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        map = @{
+            @"10086": @"中国移动", @"1008611": @"移动话费查询", @"10080": @"移动投诉",
+            @"10010": @"中国联通", @"10019": @"联通查询", @"10015": @"联通投诉",
+            @"10000": @"中国电信", @"10001": @"电信百事通", @"10005": @"电信投诉",
+            @"12306": @"铁路客服", @"95306": @"铁路货运",
+            @"95588": @"工商银行", @"95533": @"建设银行", @"95555": @"招商银行",
+            @"95566": @"中国银行", @"95559": @"交通银行", @"95599": @"农业银行",
+            @"95561": @"兴业银行", @"95568": @"民生银行", @"95508": @"广发银行",
+            @"95528": @"浦发银行", @"95558": @"中信银行", @"95577": @"华夏银行",
+            @"95595": @"光大银行", @"95580": @"邮储银行", @"95516": @"中国银联",
+            @"95511": @"平安保险", @"95518": @"人保财险", @"95519": @"中国人寿",
+            @"11185": @"中国邮政", @"95598": @"国家电网", @"12345": @"市民热线",
+            @"12315": @"消费者投诉", @"12321": @"垃圾信息举报", @"96110": @"反诈专线",
+            @"12110": @"短信报警", @"12308": @"外交部领保", @"12328": @"交通服务",
+            @"110": @"报警", @"119": @"火警", @"120": @"急救", @"122": @"交通事故",
+            @"114": @"号码查询", @"112": @"紧急呼叫",
+        };
+    });
+    return map[digits];
+}
+
 /// 返回按匹配度排序的候选（联系人 × 号码）。空数组 = 没有命中。
 static NSArray<CACT9Hit *> *CACT9Hits(NSString *digits) {
     if (!CACT9IsDigits(digits)) return @[];
@@ -413,7 +450,26 @@ static NSArray<CACT9Hit *> *CACT9Hits(NSString *digits) {
 
         [scored addObject:@[ @(score), e ]];
     }
-    if (scored.count == 0) return @[];
+    // ★ v0.9.199：没有任何联系人命中时，号码本身也要能作为候选出现
+    //   （400 企业热线、未存过的外地号码都走这条路，否则列表是空的）
+    if (scored.count == 0) {
+        if (digits.length >= 4) {
+            CACT9Hit *h = [CACT9Hit new];
+            NSString *svc = CACT9ServiceName(digits);
+            if (svc.length) {
+                h.name = [NSString stringWithFormat:@"%@ %@", digits, svc];
+            } else {
+                h.name = digits;
+                NSString *tag = CACT9NumberTag(digits);
+                if (tag.length) h.name = [NSString stringWithFormat:@"%@ %@", digits, tag];
+            }
+            h.number = digits;
+            h.service = YES;
+            h.score = 999;
+            return @[ h ];
+        }
+        return @[];
+    }
 
     [scored sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
         NSInteger sa = [a[0] integerValue], sb = [b[0] integerValue];
@@ -445,6 +501,46 @@ static NSArray<CACT9Hit *> *CACT9Hits(NSString *digits) {
             [out addObject:h];
             if ((NSInteger)out.count >= maxCnt) return out;
         }
+    }
+
+    // ★ v0.9.199 修正排序规则（0.9.198 的「号码永远置顶」把姓名匹配挤下去了，输全拼只见数字）：
+    //   ① 服务号（10086/10010/…）：号码行置顶，并剔掉「号码只是包含这串数字」的弱匹配联系人
+    //      —— 这正是拨 10086 却打给通讯录好友的原因（58 分那条）；
+    //   ② 姓名命中（全拼/首字母/包含，score ≥ 70）：联系人优先，**不插号码行**；
+    //   ③ 只有号码匹配、没人名：号码行置顶，避免按后缀误拨到别人；
+    //   ④ 通讯录里正好有这个号（完全相等）：显示人名即可，拨打对象是同一个号。
+    NSString *svcName = CACT9ServiceName(digits);
+    if (svcName.length) {
+        NSMutableArray<CACT9Hit *> *keep = [NSMutableArray array];
+        for (CACT9Hit *h in out) {
+            BOOL weakNumber = (h.score < 70) &&
+                              !([CACT9NumberDigits(h.number) isEqualToString:digits]);
+            if (!weakNumber) [keep addObject:h];
+        }
+        CACT9Hit *sh = [CACT9Hit new];
+        sh.name    = [NSString stringWithFormat:@"%@ %@", digits, svcName];
+        sh.number  = digits;
+        sh.service = YES;
+        sh.score   = 999;
+        [keep insertObject:sh atIndex:0];
+        while ((NSInteger)keep.count > maxCnt) [keep removeLastObject];
+        return keep;
+    }
+
+    BOOL nameHit = NO, exact = NO;
+    for (CACT9Hit *h in out) {
+        if (h.score >= 70) nameHit = YES;
+        if ([CACT9NumberDigits(h.number) isEqualToString:digits]) exact = YES;
+    }
+    if (digits.length >= 4 && !nameHit && !exact) {
+        CACT9Hit *sh = [CACT9Hit new];
+        NSString *tag = CACT9NumberTag(digits);
+        sh.name    = tag.length ? [NSString stringWithFormat:@"%@ %@", digits, tag] : digits;
+        sh.number  = digits;
+        sh.service = YES;
+        sh.score   = 999;
+        [out insertObject:sh atIndex:0];
+        if ((NSInteger)out.count > maxCnt) [out removeLastObject];
     }
     return out;
 }
@@ -714,6 +810,7 @@ static UIColor *CACT9HighlightColor(void) {
     _nameLabel.hidden = (_nameLabel.text.length == 0);
 
     NSString *num = (showNumber && hasName) ? pretty : @"";
+    if (hit.service) num = @"";          // ★ v0.9.198：服务号码行第一行已是「10086 中国移动」，不再重复
     if (!hasName) {
         // 没有姓名时号码已经顶在第一行，第二行让给「手机 / 工作」这类标签
         num = (showNumber && hit.label.length) ? hit.label : @"";
@@ -829,7 +926,7 @@ static UIColor *CACT9HighlightColor(void) {
     CACT9Hit *h = self.hits[(NSUInteger)indexPath.row];
     cell.textLabel.text = h.name ?: @"";
     cell.textLabel.textColor = CACT9HighlightColor();
-    if (self.showNumber && h.number.length) {
+    if (self.showNumber && h.number.length && !h.service) {
         NSMutableArray *parts = [NSMutableArray array];
         [parts addObject:CACT9PrettyNumber(h.number)];
         if (h.label.length) [parts addObject:h.label];

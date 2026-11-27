@@ -22,24 +22,6 @@
 			<key>label</key>
 			<string>状态栏通用（外观 / 位置）</string>
 		</dict>
-		<dict>
-			<key>Title</key>
-			<string>通话录音</string>
-			<key>Type</key>
-			<string>PSChildPaneSpecifier</string>
-			<key>File</key>
-			<string>CACCallRecord</string>
-			<key>cacIcon</key>
-			<string>record.circle</string>
-			<key>cacTint</key>
-			<string>red</string>
-			<key>cellClass</key>
-			<string>CACIconCell</string>
-			<key>height</key>
-			<integer>96</integer>
-			<key>label</key>
-			<string>通话录音</string>
-		</dict>
 	</array>
 	<key>Title</key>
 	<string>其他增强设置</string>
@@ -62,24 +44,6 @@
 			<true/>
 			<key>label</key>
 			<string>状态栏通用（外观 / 位置）</string>
-		</dict>
-		<dict>
-			<key>cacIcon</key>
-			<string>record.circle</string>
-			<key>cacTint</key>
-			<string>red</string>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>cellClass</key>
-			<string>CACIconCell</string>
-			<key>detail</key>
-			<string>CACCallRecord</string>
-			<key>height</key>
-			<integer>96</integer>
-			<key>isController</key>
-			<true/>
-			<key>label</key>
-			<string>通话录音</string>
 		</dict>
 	</array>
 	<key>title</key>
