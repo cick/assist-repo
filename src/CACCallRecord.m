@@ -92,6 +92,14 @@ static NSString        *gCurrentUUID = nil;   // 当前通话 UUID
 //   TUCallCenter.currentCall 在这个进程恒为 nil（真实通话在 InCallService）。
 static id                gCurrentCXCall = nil;
 
+// ★ v0.9.251：微信「去电」（从微信里拨打）根本不进 CallKit —— SB 里既没有 CXCall，
+//   系统也不会往 CallHistoryDB 写记录。所以录音只能靠微信进程通知触发，
+//   通话记录也只能由我们自己补一条进库，否则「最近通话」永远看不到。
+static BOOL             gWXCallActive   = NO;
+static BOOL             gWXCallOutgoing = NO;
+static NSString        *gWXCallWho      = nil;
+static NSTimeInterval   gWXCallStart    = 0;
+
 
 static id                gObserver  = nil;   // CXCallObserver
 static id                gDelegate  = nil;   // CACRecCallDelegate
@@ -1305,9 +1313,21 @@ static void CACWXRecStartCallback(CFNotificationCenterRef center, void *observer
             //   如果此时还在响铃阶段就 start，守护进程会立刻 setActive:YES，
             //   把微信自己的来电音频/界面顶掉（锁屏和解锁都不弹提示）。
             //   所以必须确认当前 CXCall 已经接通才允许走旧通道。
+            // ★ v0.9.250：微信「去电」（从微信里拨打语音/视频）不会在 CallKit 里
+            //   留下 CXCall，gCurrentCXCall 恒为 nil。旧代码在这里一律判「未接通」
+            //   直接 return → 去电永远不录音，只有别人打进来的微信电话能录。
+            //   微信进程只在 AVAudioSession 进入 PlayAndRecord + VoiceChat/VideoChat
+            //   （也就是真正接通）时才发这条通知，响铃阶段 mode 还不是 VoiceChat，
+            //   所以「无 CXCall」可以安全地按已接通处理。
+            BOOL hasCX = (gCurrentCXCall != nil);
             BOOL connected = NO;
-            @try { connected = [[gCurrentCXCall valueForKey:@"hasConnected"] boolValue]; }
-            @catch (NSException *e) {}
+            if (hasCX) {
+                @try { connected = [[gCurrentCXCall valueForKey:@"hasConnected"] boolValue]; }
+                @catch (NSException *e) {}
+            } else {
+                connected = YES;
+                CACRecLog(@"[wxrec] 无 CXCall（微信去电）→ 按已接通处理");
+            }
             if (!connected) {
                 CACRecLog(@"[wxrec] START 忽略：通话尚未接通（不抢响铃阶段音频会话）");
                 return;
@@ -1315,8 +1335,21 @@ static void CACWXRecStartCallback(CFNotificationCenterRef center, void *observer
             NSString *uuid = [[NSUUID UUID] UUIDString];
             gCurrentUUID = uuid;
             gCurrentCXCall = nil;
-            CACRecSendCmd(@"start", @"微信视频", uuid,
-                          @{ @"direction": @"微信视频" });
+            // 对端名字：微信进程写在共享目录（它自己容器里的 tmp 这里读不到）
+            NSString *who = @"微信通话";
+            gWXCallActive = YES;
+            gWXCallOutgoing = !hasCX;
+            gWXCallStart = [[NSDate date] timeIntervalSince1970];
+            @try {
+                NSString *nm = [NSString stringWithContentsOfFile:@"/var/mobile/Media/cac-wxname.txt"
+                                                        encoding:NSUTF8StringEncoding error:NULL];
+                nm = [nm stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (nm.length && nm.length <= 32) who = nm;
+            } @catch (NSException *e) {}
+            gWXCallWho = [who copy];
+            CACRecSendCmd(@"start", who, uuid,
+                          @{ @"direction": @"微信语音", @"provider": @"com.tencent.xin" });
             gRecording = YES;
             gPrepared = NO;
             gStartDate = [NSDate date];
@@ -1339,8 +1372,50 @@ static void CACWXRecStopCallback(CFNotificationCenterRef center, void *observer,
                 return;
             }
             CACRecLog(@"[wxrec] STOP 微信视频");
+            BOOL wasWX = gWXCallActive;
+            BOOL outgoing = gWXCallOutgoing;
+            NSTimeInterval st = gWXCallStart;
+            NSString *savedWho = gWXCallWho;
+            gWXCallActive = NO;
+            gWXCallOutgoing = NO;
+            gWXCallWho = nil;
+            gWXCallStart = 0;
+
             CACRecStop(YES);
             CACRecUpdateButton();
+
+            if (wasWX && outgoing) {
+                // ★ 补记录：微信去电系统压根不写 CallHistoryDB。
+                //   daemon 处理 stop 要收尾混流，2 秒后再发写入指令，避免把它覆盖掉。
+                NSTimeInterval dur = st > 0 ? ([[NSDate date] timeIntervalSince1970] - st) : 0;
+                NSString *kind = @"微信语音";
+                @try {
+                    NSString *m = [NSString stringWithContentsOfFile:@"/var/mobile/Media/cac-wxmode.txt"
+                                                            encoding:NSUTF8StringEncoding error:NULL];
+                    if ([[m stringByTrimmingCharactersInSet:
+                          [NSCharacterSet whitespaceAndNewlineCharacterSet]] isEqualToString:@"video"])
+                        kind = @"微信视频";
+                } @catch (NSException *e) {}
+                NSString *nm = savedWho;
+                @try {
+                    NSString *f = [NSString stringWithContentsOfFile:@"/var/mobile/Media/cac-wxname.txt"
+                                                            encoding:NSUTF8StringEncoding error:NULL];
+                    f = [f stringByTrimmingCharactersInSet:
+                         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (f.length && f.length <= 32) nm = f;
+                } @catch (NSException *e) {}
+                if (!nm.length) nm = @"微信通话";
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    CACRecSendCmd(@"wxrecord", nm, nil,
+                                  @{ @"start": @(st),
+                                     @"duration": @(dur),
+                                     @"direction": kind,
+                                     @"provider": @"com.tencent.xin",
+                                     @"originated": @(1) });
+                    CACRecLog(@"[wxrec] 补写通话记录 who=%@ dur=%.1fs kind=%@", nm, dur, kind);
+                });
+            }
         } @catch (NSException *e) {
             CACRecLog(@"[wxrec] stop EXCEPTION %@", e.reason ?: @"?");
         }

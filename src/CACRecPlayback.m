@@ -565,6 +565,7 @@ static UIViewController *RBViewControllerFor(UIView *v) {
 }
 
 static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec);
+static void RBUpdateTypeTagIn(UIView *itemView, id call, NSDictionary *dbRec, BOOL compact);
 
 /// 同一个 cell 类也被「最近通话」列表页复用，那里行右侧是 info 按钮。
 /// 只有详情页（tableHeaderView 是联系人卡片）才接管 accessoryView，避免把 info 按钮顶掉。
@@ -609,7 +610,29 @@ static void RBConfigureCell(UITableViewCell *cell) {
     }
     if (!inDetail) {
         if (existing) { RBDetachBar(cell); RBRestoreAccessoryIfNeeded(cell); }
-        return;   // 列表页不接管
+        // ★ v0.9.250：列表页也要「去电 / 来电」彩色标记。
+        //   微信语音/视频记录在列表里只有系统的小箭头图标，用户分不清方向；
+        //   这里复用详情页那套 tag，但位置改成「名字右侧」（列表行比详情行矮、右侧还有时间）。
+        {
+            id item0 = RBFirstRespondingValue(cell, @[ @"_item", @"item" ]);
+            id call0 = RBCallObjectFrom(item0) ?: item0;
+            NSDictionary *dbRec0 = nil;
+            NSString *u0 = nil;
+            @try {
+                id uv = [item0 valueForKey:@"callUUID"];
+                if ([uv isKindOfClass:[NSString class]]) u0 = uv;
+                else if ([uv respondsToSelector:@selector(description)]) u0 = [uv description];
+            } @catch (NSException *e) {}
+            if (!u0.length) {
+                @try {
+                    id uv = [cell valueForKey:@"callUUID"];
+                    if ([uv isKindOfClass:[NSString class]]) u0 = uv;
+                } @catch (NSException *e) {}
+            }
+            if (u0.length) dbRec0 = CACMRRecordForUUID(u0);
+            @try { RBUpdateTypeTagIn(cell.contentView, call0, dbRec0, YES); } @catch (NSException *e) {}
+        }
+        return;   // 列表页不接管播放条
     }
 
     NSDictionary *info = RBCallInfoFromObject(cell);
@@ -1523,7 +1546,31 @@ static void RBSetNativeStatusHidden(UIView *itemView, BOOL hidden) {
     } @catch (NSException *e) {}
 }
 
-static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
+/// 列表行里找「联系人名字」label：字号大、位置靠左。
+static UILabel *RBTypeTagPrimaryLabel(UIView *root) {
+    UILabel *best = nil;
+    CGFloat bestScore = -1e18;
+    for (UIView *v in root.subviews) {
+        if ([v isKindOfClass:[UILabel class]] && v.tag != 0xCA7A) {
+            UILabel *l = (UILabel *)v;
+            NSString *t = l.text ?: l.attributedText.string;
+            if (t.length) {
+                CGRect r = [l convertRect:l.bounds toView:root];
+                CGFloat sc = l.font.pointSize * 10.0 - CGRectGetMinX(r);
+                if (sc > bestScore) { bestScore = sc; best = l; }
+            }
+        }
+        UILabel *sub = RBTypeTagPrimaryLabel(v);
+        if (sub) {
+            CGRect r = [sub convertRect:sub.bounds toView:root];
+            CGFloat sc = sub.font.pointSize * 10.0 - CGRectGetMinX(r);
+            if (sc > bestScore) { bestScore = sc; best = sub; }
+        }
+    }
+    return best;
+}
+
+static void RBUpdateTypeTagIn(UIView *itemView, id call, NSDictionary *dbRec, BOOL compact) {
     UILabel *tag = RBTypeTagLabel(itemView);
     RBDirection d = RBDirectionOfCall(call);
     // ★ v0.9.244：详情里的「数据库独有行」没有 CHRecentCall，方向只能靠
@@ -1581,8 +1628,21 @@ static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
     CGFloat w = ceil(ts.width) + 8.0, h = 16.0;
 
     CGFloat x = 96.0, y = 6.0;
-    UILabel *date = RBFindDateLabel(itemView, itemView);
-    if (date) {
+    UILabel *date = compact ? nil : RBFindDateLabel(itemView, itemView);
+    if (compact) {
+        // 列表行：tag 紧跟名字，纵向与名字居中
+        UILabel *name = RBTypeTagPrimaryLabel(itemView);
+        if (name) {
+            CGRect r = [name convertRect:name.bounds toView:itemView];
+            x = CGRectGetMaxX(r) + 6.0;
+            y = CGRectGetMidY(r) - h / 2.0;
+        } else {
+            x = 12.0;
+            y = 6.0;
+        }
+        CGFloat maxX = CGRectGetWidth(itemView.bounds) - w - 8.0;
+        if (x > maxX) x = MAX(8.0, maxX);
+    } else if (date) {
         CGRect r = [date convertRect:date.bounds toView:itemView];
         // 原生日期 label 的 frame 常常是整行宽，按文字实际宽度算 tag 位置，
         // 否则 tag 会被推到很靠右的地方。
@@ -1598,9 +1658,11 @@ static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
         y = CGRectGetMidY(r) - h / 2.0;
     }
 
-    // 不压到右侧播放器
-    CGFloat playerX = floor(CGRectGetWidth(itemView.bounds) * 0.52);
-    if (x + w > playerX - 4.0) x = MAX(8.0, playerX - 4.0 - w);
+    // 不压到右侧播放器（列表行没有播放条，跳过）
+    if (!compact) {
+        CGFloat playerX = floor(CGRectGetWidth(itemView.bounds) * 0.52);
+        if (x + w > playerX - 4.0) x = MAX(8.0, playerX - 4.0 - w);
+    }
     if (x + w > CGRectGetWidth(itemView.bounds) - 8.0)
         x = MAX(8.0, CGRectGetWidth(itemView.bounds) - 8.0 - w);
 
@@ -1612,6 +1674,10 @@ static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
         @try { v = [itemView valueForKey:k]; } @catch (NSException *e) {}
         if ([v isKindOfClass:[UIView class]] && v != tag) v.hidden = YES;
     }
+}
+
+static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
+    RBUpdateTypeTagIn(itemView, call, dbRec, NO);
 }
 
 /// 分享按钮移到最左后，原生「9秒钟」如果也在 x=0 就会被压住，帮它让开。

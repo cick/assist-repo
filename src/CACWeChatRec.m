@@ -168,6 +168,12 @@ static void CACWXDumpTreeOnce(void) {
 static void CACWXSaveName(NSString *name) {
     NSString *p = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac-wxname.txt"];
     [name writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    // ★ v0.9.250：微信去电时 SpringBoard 里没有 CXCall，拿不到对端信息；
+    //   录音文件名只能靠这个共享文件（SB 读不到微信容器的 tmp 路径）。
+    @try {
+        [name writeToFile:@"/var/mobile/Media/cac-wxname.txt"
+               atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    } @catch (NSException *e) {}
     CACWXLog(@"★ 存对端名字 %@ score=%ld -> %@", name, (long)gWXBestScore, p);
 }
 
@@ -251,6 +257,14 @@ static void CACWXOnAudioChange(NSNotification *n) {
                     NSString *p = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cac-wxname.txt"];
                     [[NSFileManager defaultManager] removeItemAtPath:p error:NULL];
                 } @catch (NSException *e) {}
+                // ★ v0.9.251：把「语音 / 视频」写到共享文件，SpringBoard 侧补通话记录时要用
+                //   （它拿不到微信进程的 AVAudioSession，无法自己判断）。
+                @try {
+                    NSString *kind = [mode isEqualToString:AVAudioSessionModeVideoChat]
+                                     ? @"video" : @"voice";
+                    [kind writeToFile:@"/var/mobile/Media/cac-wxmode.txt"
+                           atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+                } @catch (NSException *e) {}
                 CACWXPost(YES);
                 CACWXLog(@"★ START 发出 wxrec.start（cat=%@ mode=%@）", cat, mode);
                 // 0.9.225：三连采样 + 诊断 dump。daemon 在 MEDIA 落盘时会再读一次，
@@ -289,13 +303,7 @@ static void CACWXOnAudioChange(NSNotification *n) {
 
 #pragma mark - 安装
 
-void CACWeChatRecInstall(void) {
-    if (gWXInstalled) return;
-    NSString *pn = [[NSProcessInfo processInfo] processName] ?: @"";
-    if (![pn isEqualToString:@"WeChat"]) return;
-    gWXInstalled = YES;
-
-    CACWXLog(@"install process=%@", pn);
+static void CACWXStartPolling(void) {
     @try {
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         NSOperationQueue *q = [NSOperationQueue mainQueue];
@@ -332,5 +340,29 @@ void CACWeChatRecInstall(void) {
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     } @catch (NSException *e) {
         CACWXLog(@"install exception=%@", e.reason ?: @"?");
+    }
+}
+
+void CACWeChatRecInstall(void) {
+    if (gWXInstalled) return;
+    NSString *pn = [[NSProcessInfo processInfo] processName] ?: @"";
+    if (![pn isEqualToString:@"WeChat"]) return;
+    gWXInstalled = YES;
+
+    // ★ v0.9.251：微信进程被 VoIP push 冷启动时，不能在头几秒就开始 0.5s 轮询
+    //   （0.9.226 的「锁屏视频来电只震动、不弹界面」就是冷启动阶段抢了主线程）。
+    //   去电场景微信早就在前台，这里立即装；后台被唤醒则延后 4 秒。
+    BOOL active = NO;
+    @try {
+        active = ([UIApplication sharedApplication].applicationState == UIApplicationStateActive);
+    } @catch (NSException *e) {}
+    NSTimeInterval delay = active ? 0.4 : 4.0;
+    CACWXLog(@"install process=%@ state=%d delay=%.1fs", pn, (int)active, delay);
+
+    if (delay <= 0.0) {
+        CACWXStartPolling();
+    } else {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ CACWXStartPolling(); });
     }
 }

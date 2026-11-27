@@ -499,6 +499,92 @@ static BOOL CACDBReadable(void) {
     return NO;
 }
 
+/// ★ v0.9.251：微信「去电」根本不进 CallKit，系统也就不会写通话记录 ——
+///   「最近通话」里永远看不到它。录音结束后 SpringBoard 发 wxrecord 指令，
+///   这里往 CallHistoryDB 补一条真实记录（字段与微信来电的记录同构），
+///   这样列表、详情、录音条走的都是原生那条路径，不需要任何假数据。
+static BOOL CACInsertWXCallRecord(NSDictionary *info) {
+    if (!CACDBReadable()) {
+        RLog(@"[wxrec] 补记录跳过：库不可读（锁屏数据保护）");
+        return NO;
+    }
+    NSString *who = info[@"phone"];
+    if (![who isKindOfClass:[NSString class]] || !who.length) who = @"微信通话";
+    double start = [info[@"start"] doubleValue];
+    if (!(start > 0)) start = [[NSDate date] timeIntervalSince1970];
+    double dur = [info[@"duration"] doubleValue];
+    if (!(dur > 0)) dur = 0;
+    NSString *provider = info[@"provider"];
+    if (![provider isKindOfClass:[NSString class]] || !provider.length)
+        provider = @"532LCLCWL8.com.tencent.xin";
+    BOOL originated = [info[@"originated"] boolValue];
+    NSString *uuid = [[NSUUID UUID] UUIDString];
+
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(kCallHistoryDB.fileSystemRepresentation, &db,
+                        SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
+        RLog(@"[wxrec] 打开库（读写）失败 rc=%d", db ? sqlite3_errcode(db) : -1);
+        if (db) sqlite3_close(db);
+        return NO;
+    }
+    sqlite3_busy_timeout(db, 1500);
+
+    sqlite3_int64 maxPk = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT Z_MAX FROM Z_PRIMARYKEY WHERE Z_ENT=2", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_step(st) == SQLITE_ROW) maxPk = sqlite3_column_int64(st, 0);
+        sqlite3_finalize(st);
+        st = NULL;
+    }
+    sqlite3_int64 pk = maxPk + 1;
+
+    const char *ins =
+        "INSERT INTO ZCALLRECORD (Z_PK,Z_ENT,Z_OPT,ZANSWERED,ZCALL_CATEGORY,ZCALLTYPE,"
+        "ZDISCONNECTED_CAUSE,ZFILTERED_OUT_REASON,ZHANDLE_TYPE,ZJUNKCONFIDENCE,"
+        "ZNUMBER_AVAILABILITY,ZORIGINATED,ZREAD,ZVERIFICATIONSTATUS,ZDATE,ZDURATION,"
+        "ZADDRESS,ZISO_COUNTRY_CODE,ZLOCATION,ZNAME,ZSERVICE_PROVIDER,ZUNIQUE_ID,ZIMAGEURL) "
+        "VALUES (?1,2,1,1,1,0,6,0,1,0,0,?2,1,0,?3,?4,?5,'','',?6,?7,?8,'')";
+
+    BOOL ok = NO;
+    if (sqlite3_prepare_v2(db, ins, -1, &st, NULL) == SQLITE_OK) {
+        double zdate = start - 978307200.0;      // Core Data 纪元（2001-01-01）
+        sqlite3_bind_int64(st, 1, pk);
+        sqlite3_bind_int(st, 2, originated ? 1 : 0);
+        sqlite3_bind_double(st, 3, zdate);
+        sqlite3_bind_double(st, 4, dur);
+        sqlite3_bind_text(st, 5, who.UTF8String, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 6, who.UTF8String, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 7, provider.UTF8String, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 8, uuid.UTF8String, -1, SQLITE_TRANSIENT);
+        ok = (sqlite3_step(st) == SQLITE_DONE);
+        if (!ok) RLog(@"[wxrec] INSERT 失败 rc=%d %s", sqlite3_errcode(db), sqlite3_errmsg(db));
+        sqlite3_finalize(st);
+        st = NULL;
+    } else {
+        RLog(@"[wxrec] INSERT prepare 失败 %s", sqlite3_errmsg(db));
+    }
+
+    if (ok) {
+        char upd[256];
+        snprintf(upd, sizeof(upd), "UPDATE Z_PRIMARYKEY SET Z_MAX=%lld WHERE Z_ENT=2", (long long)pk);
+        if (sqlite3_exec(db, upd, NULL, NULL, NULL) != SQLITE_OK)
+            RLog(@"[wxrec] Z_PRIMARYKEY 更新失败 %s", sqlite3_errmsg(db));
+        sqlite3_close(db);
+        // ★ daemon 是 root，新建的 -wal/-shm 会变成 root:wheel，
+        //   mobile 的 CallHistory 进程之后就写不动了 —— 必须交还 mobile:mobile。
+        for (NSString *suffix in @[@"", @"-wal", @"-shm"]) {
+            NSString *p = [kCallHistoryDB stringByAppendingString:suffix];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:p])
+                chown(p.fileSystemRepresentation, 501, 501);
+        }
+        RLog(@"[wxrec] 已补通话记录 pk=%lld who=%@ dur=%.1f orig=%d",
+             (long long)pk, who, dur, (int)originated);
+        return YES;
+    }
+    sqlite3_close(db);
+    return NO;
+}
+
 static NSDictionary *CACLookupCallRecord(NSDate *when) {
     if (![[NSFileManager defaultManager] fileExistsAtPath:kCallHistoryDB]) {
         RLog(@"[fix] 通话记录库不可读（锁屏数据保护）：%@", kCallHistoryDB);
@@ -1228,6 +1314,9 @@ static void CACNotifyCallback(CFNotificationCenterRef center, void *observer, CF
             CACMarkConnected();
         } else if ([act isEqualToString:@"stop"]) {
             CACStopRecording();
+        } else if ([act isEqualToString:@"wxrecord"]) {
+            // ★ v0.9.251：微信去电补记录（stop 收尾之后才发来，互不干扰）
+            CACInsertWXCallRecord(info);
         }
     });
 }
