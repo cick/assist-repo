@@ -241,6 +241,23 @@ static void CACHFDumpAPIs(void) {
         CACHFLog(@"[api] %@ 命中方法=[%@]", n,
                  m.count ? [m componentsJoinedByString:@", "] : @"(无)");
     }
+
+    // 把所有跟「静音」有关的私有方法列出来 —— 真机上调不到的要靠这个找替代入口
+    for (NSString *n in @[@"TUCall", @"TUCallCenter", @"TUCallServicesInterface", @"TUAudioSystemController"]) {
+        Class c = NSClassFromString(n);
+        if (!c) continue;
+        NSMutableArray<NSString *> *m = [NSMutableArray array];
+        unsigned int cnt = 0;
+        Method *ms = class_copyMethodList(c, &cnt);
+        for (unsigned int i = 0; i < cnt; i++) {
+            NSString *sel = NSStringFromSelector(method_getName(ms[i])).lowercaseString;
+            if ([sel containsString:@"mut"] || [sel containsString:@"audio"])
+                [m addObject:NSStringFromSelector(method_getName(ms[i]))];
+        }
+        if (ms) free(ms);
+        CACHFLog(@"[api] %@ 静音/音频方法=[%@]", n,
+                 m.count ? [m componentsJoinedByString:@", "] : @"(无)");
+    }
 }
 
 #pragma mark - 原生接听：模拟点击（最可靠，走 Apple 自己的路径）
@@ -499,7 +516,8 @@ static id CACHFCallUUID(id call) {
 /// 直接改 TUCall 的静音状态。
 /// ★ 参数是 BOOL，必须按方法签名走 NSInvocation —— 标量参数不能走 performSelector:。
 static BOOL CACHFMuteViaTUCall(id call, BOOL muted) {
-    for (NSString *sn in @[@"setMuted:", @"setMuted:reason:"]) {
+    // ★ 先试带 reason 的那条：系统自己的静音按钮很可能走它（会把动作带到 call services）
+    for (NSString *sn in @[@"setMuted:reason:", @"setMutedWithReason:", @"setMuted:"]) {
         SEL sel = NSSelectorFromString(sn);
         if (![call respondsToSelector:sel]) continue;
         @try {
@@ -519,6 +537,108 @@ static BOOL CACHFMuteViaTUCall(id call, BOOL muted) {
             return YES;
         } @catch (NSException *e) {
             CACHFLog(@"[mute] TUCall %@ 异常 %@", sn, e.reason ?: @"?");
+        }
+    }
+    return NO;
+}
+
+/// 读上行（麦克风）静音状态
+static BOOL CACHFCallUplinkMuted(id call) {
+    @try {
+        SEL sel = NSSelectorFromString(@"isUplinkMuted");
+        if ([call respondsToSelector:sel]) {
+            BOOL (*fp)(id, SEL) = (BOOL (*)(id, SEL))[call methodForSelector:sel];
+            return fp(call, sel);
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+/// ★★ 真正的麦克风开关：`TUCall setUplinkMuted:`。
+/// 真机 API 探测（0.9.266 的 [api] 日志）显示 TUCall 同时有
+///   setMuted:/isMuted（CallKit 那套“静音标志”，只影响系统 UI 状态）
+///   setUplinkMuted:/isUplinkMuted（上行音频 = 麦克风，这才是关麦）
+/// 之前一直调 setMuted:，所以日志永远是 nowMuted=1、对方却照样听得见。
+static BOOL CACHFMuteViaUplink(id call, BOOL muted) {
+    SEL sel = NSSelectorFromString(@"setUplinkMuted:");
+    if (![call respondsToSelector:sel]) return NO;
+    @try {
+        NSMethodSignature *sig = [call methodSignatureForSelector:sel];
+        if (!sig) return NO;
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        [inv setTarget:call];
+        [inv setSelector:sel];
+        BOOL v = muted;
+        [inv setArgument:&v atIndex:2];
+        [inv invoke];
+        CACHFLog(@"[mute] TUCall setUplinkMuted: -> %d", (int)muted);
+        return YES;
+    } @catch (NSException *e) {
+        CACHFLog(@"[mute] setUplinkMuted: 异常 %@", e.reason ?: @"?");
+        return NO;
+    }
+}
+
+/// 同一条链路的更底层入口：TUCallServicesInterface 按 uniqueProxyIdentifier 设上行静音
+static BOOL CACHFMuteViaServices(id call, BOOL muted) {
+    Class c = NSClassFromString(@"TUCallServicesInterface");
+    if (!c) return NO;
+    id svc = nil;
+    SEL sh = NSSelectorFromString(@"sharedInstance");
+    if ([c respondsToSelector:sh])
+        svc = ((id (*)(id, SEL))[c methodForSelector:sh])(c, sh);
+    if (!svc) return NO;
+    id ident = nil;
+    @try { ident = [call valueForKey:@"uniqueProxyIdentifier"]; } @catch (NSException *e) {}
+    if (!ident) return NO;
+    SEL sel = NSSelectorFromString(@"setUplinkMuted:forCallWithUniqueProxyIdentifier:");
+    if (![svc respondsToSelector:sel]) return NO;
+    @try {
+        NSMethodSignature *sig = [svc methodSignatureForSelector:sel];
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        [inv setTarget:svc];
+        [inv setSelector:sel];
+        BOOL v = muted;
+        [inv setArgument:&v atIndex:2];
+        [inv setArgument:&ident atIndex:3];
+        [inv invoke];
+        CACHFLog(@"[mute] Services setUplinkMuted:forCall -> %d (%@)", (int)muted, ident);
+        return YES;
+    } @catch (NSException *e) {
+        CACHFLog(@"[mute] Services 异常 %@", e.reason ?: @"?");
+        return NO;
+    }
+}
+
+/// 走 TUCallCenter 的 `setMuted:forCall:`（系统 UI 侧常用的写法，可能才是真到 provider 的那条）
+static BOOL CACHFMuteViaCenter(id call, BOOL muted) {
+    Class cc = NSClassFromString(@"TUCallCenter");
+    if (!cc) return NO;
+    SEL sh = NSSelectorFromString(@"sharedInstance");
+    if (![cc respondsToSelector:sh]) return NO;
+    id center = ((id (*)(id, SEL))[cc methodForSelector:sh])(cc, sh);
+    if (!center) return NO;
+    for (NSString *sn in @[@"setMuted:forCall:", @"setMuted:forCall:reason:"]) {
+        SEL sel = NSSelectorFromString(sn);
+        if (![center respondsToSelector:sel]) continue;
+        @try {
+            NSMethodSignature *sig = [center methodSignatureForSelector:sel];
+            if (!sig) continue;
+            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+            [inv setTarget:center];
+            [inv setSelector:sel];
+            BOOL v = muted;
+            [inv setArgument:&v atIndex:2];
+            [inv setArgument:&call atIndex:3];
+            if (sig.numberOfArguments > 4) {
+                NSString *reason = @"callassist";
+                [inv setArgument:&reason atIndex:4];
+            }
+            [inv invoke];
+            CACHFLog(@"[mute] TUCallCenter %@ -> %d", sn, (int)muted);
+            return YES;
+        } @catch (NSException *e) {
+            CACHFLog(@"[mute] TUCallCenter %@ 异常 %@", sn, e.reason ?: @"?");
         }
     }
     return NO;
@@ -573,6 +693,71 @@ static BOOL CACHFCallConnected(id call) {
     return NO;
 }
 
+/// 递归收集所有 UIControl
+static void CACHFCollectControls(UIView *root, NSMutableArray<UIView *> *out, int depth) {
+    if (!root || depth > 40 || out.count >= 200) return;
+    if ([root isKindOfClass:[UIControl class]]) [out addObject:root];
+    for (UIView *v in root.subviews) CACHFCollectControls(v, out, depth + 1);
+}
+
+/// 找原生通话界面里的「静音」键（排除我们自己的控件）
+static UIView *CACHFFindNativeMuteControl(UIWindow **winOut) {
+    for (UIWindow *w in CACHFWindows()) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        NSMutableArray<UIView *> *cs = [NSMutableArray array];
+        CACHFCollectControls(w, cs, 0);
+        for (UIView *v in cs) {
+            if (v.tag == kHFTagMute || v.tag == kHFTagButton || v.tag == kHFTagSlider) continue;
+            if (!CACHFOnScreen(v, w)) continue;
+            NSString *l = [CACHFViewText(v) lowercaseString];
+            if ([l containsString:@"静音"] || [l containsString:@"mute"]) {
+                if (winOut) *winOut = w;
+                return v;
+            }
+        }
+    }
+    return nil;
+}
+
+static BOOL gCallUIDumped = NO;
+
+/// 诊断用：接起后把通话界面的所有 UIControl 打一遍，确认「静音」键到底叫什么
+static void CACHFDumpCallControls(void) {
+    int n = 0;
+    for (UIWindow *w in CACHFWindows()) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        NSMutableArray<UIView *> *cs = [NSMutableArray array];
+        CACHFCollectControls(w, cs, 0);
+        for (UIView *v in cs) {
+            if (n++ > 60) return;
+            CGRect f = [v convertRect:v.bounds toView:w];
+            if (f.size.width < 8 || f.size.height < 8) continue;
+            CACHFLog(@"[callui] %@ f=%@ %@", NSStringFromClass([v class]),
+                     NSStringFromCGRect(f), CACHFViewText(v));
+        }
+    }
+}
+
+/// 模拟点原生「静音」键 —— 这是系统 UI 自己用的那条链路，provider（微信/电话）一定认。
+/// setMuted:/CX 动作在这台机器上都不通（前者只改状态位，后者报“无法与帮助程序通信”）。
+static int gNativeMuteTaps = 0;
+static BOOL CACHFTapNativeMute(void) {
+    UIWindow *w = nil;
+    UIView *v = CACHFFindNativeMuteControl(&w);
+    if (!v) return NO;
+    BOOL sel = NO;
+    @try { sel = [(id)v isSelected]; } @catch (NSException *e) {}
+    CACHFLog(@"[mute] 原生静音键 %@ f=%@ selected=%d text=%@",
+             NSStringFromClass([v class]),
+             NSStringFromCGRect([v convertRect:v.bounds toView:w]), (int)sel, CACHFViewText(v));
+    if (sel) return YES;                 // 已经是静音态，别重复点（会把静音点掉）
+    if (gNativeMuteTaps >= 2) return NO;
+    gNativeMuteTaps++;
+    [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
+    CACHFLog(@"[mute] 已模拟点击原生静音键（第 %d 次）", gNativeMuteTaps);
+    return YES;
+}
+
 /// 静音执行：**以 `TUCall setMuted:` 为主**（0.9.262 起实测这条是真能让麦克风闭嘴的），
 /// CallKit 的 `CXSetMutedCallAction` 只作为“顺带通知 provider”的补充。
 /// ★ 0.9.264 的教训：当时为了“更正规”改成「等接通 + 只发 CX 动作」，
@@ -590,13 +775,22 @@ static void CACHFAttemptMute(int attempt) {
             return;
         }
 
-        BOOL viaTU = CACHFMuteViaTUCall(call, YES);      // 主路径：真的关麦
-        BOOL viaCX = CACHFMuteViaCallKit(call, YES);     // 辅助：同步 provider 的静音状态
+        BOOL viaUI  = CACHFTapNativeMute();              // ① 原生静音键（真到 provider）
+        BOOL viaUp  = CACHFMuteViaUplink(call, YES);     // ② ★ 麦克风（上行）静音
+        BOOL viaSvc = CACHFMuteViaServices(call, YES);   // ③ 底层服务按 callID 设上行静音
+        BOOL viaCtr = CACHFMuteViaCenter(call, YES);     // ④ TUCallCenter setMuted:forCall:
+        BOOL viaTU  = CACHFMuteViaTUCall(call, YES);     // ⑤ setMuted:(:reason:) 系统 UI 状态位
+        BOOL viaCX  = CACHFMuteViaCallKit(call, YES);    // ⑥ provider 事务（本机报“无法通信”，留档）
         BOOL nowMuted = CACHFCallMuted(call);
-        CACHFLog(@"[mute] 第 %d 次 TU=%d CX=%d connected=%d nowMuted=%d",
-                 attempt, (int)viaTU, (int)viaCX,
-                 (int)CACHFCallConnected(call), (int)nowMuted);
+        BOOL upMuted  = CACHFCallUplinkMuted(call);
+        CACHFLog(@"[mute] 第 %d 次 UI=%d Up=%d Svc=%d Ctr=%d TU=%d CX=%d connected=%d muted=%d uplinkMuted=%d",
+                 attempt, (int)viaUI, (int)viaUp, (int)viaSvc, (int)viaCtr,
+                 (int)viaTU, (int)viaCX,
+                 (int)CACHFCallConnected(call), (int)nowMuted, (int)upMuted);
 
+        if (upMuted || nowMuted) {
+            CACHFLog(@"[mute] ✅ 静音状态已置上（第 %d 次）", attempt);
+        }
         if (attempt < 6) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
@@ -1213,6 +1407,20 @@ static void CACHFTick(void) {
                 CACHFPlaceMuteUnlock(answerBtn, declineBtn);
             } else {
                 CACHFRemoveMuteUnlock();
+            }
+
+            // 通话界面（已接起、没有来电键）：dump 一次控件表，方便定位原生「静音」键
+            if (!nativeSlider && !answerBtn && !gCallUIDumped) {
+                id cur = CACHFCurrentCall();
+                if (cur && CACHFCallConnected(cur)) {
+                    gCallUIDumped = YES;
+                    CACHFLog(@"[callui] === 通话界面控件表 ===");
+                    CACHFDumpCallControls();
+                }
+            }
+            if (!nativeSlider && !answerBtn && !CACHFCurrentCall()) {
+                gNativeMuteTaps = 0;     // 本通结束，下一次重新计数
+                gCallUIDumped = NO;
             }
 
             // 来电界面消失 → 本通结束，复位触发计数
