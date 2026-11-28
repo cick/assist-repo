@@ -360,7 +360,7 @@ static id CACHFCallUUID(id call);
 static BOOL CACHFOnScreen(UIView *v, UIWindow *win);
 static void CACHFFindAnswerPair(UIWindow *win, UIView **answer, UIView **decline);
 
-/// ★ 0.9.263：CallKit 标准接听。
+/// ★ CallKit 标准接听（0.9.263 起）。
 /// 为什么需要它：系统电话走「模拟点原生按钮 / slider delegate」都能接起来，
 /// 但**第三方 VoIP（微信语音/视频）不吃这套** —— delegate 调完 CallKit 界面收掉、
 /// 微信侧却没接通，几秒后又弹回来继续响（用户反馈「点免提静音就如图」）。
@@ -557,28 +557,61 @@ static BOOL CACHFMuteViaCallKit(id call, BOOL muted) {
     }
 }
 
-/// 接通瞬间 provider 可能还没准备好，失败就隔 0.8s 再试，最多 4 次。
+/// 读通话的静音状态 / 是否已接通
+static BOOL CACHFCallMuted(id call) {
+    @try { return [[call valueForKey:@"muted"] boolValue]; } @catch (NSException *e) { return NO; }
+}
+
+static BOOL CACHFCallConnected(id call) {
+    @try {
+        SEL sel = NSSelectorFromString(@"isConnected");
+        if ([call respondsToSelector:sel]) {
+            BOOL (*fp)(id, SEL) = (BOOL (*)(id, SEL))[call methodForSelector:sel];
+            if (fp(call, sel)) return YES;
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+/// ★ 真正让麦克风静音的唯一正确姿势：CXSetMutedCallAction。
+/// 它是由系统转给 **provider**（微信 / 电话）执行的，provider 才会真的关麦。
+/// 0.9.263 及以前先调 `TUCall setMuted:` —— 那只是把 CallKit 这一侧的状态位改了，
+/// 日志 nowMuted=1 但对方照样听得见，就是用户反馈的「点了没静音」。
+/// 所以现在：CallKit 动作为主，`setMuted:` 只在动作根本发不出去时兜底改 UI 状态。
 static void CACHFAttemptMute(int attempt) {
     @autoreleasepool {
+        if (attempt > 10) { CACHFLog(@"[mute] 放弃（重试 10 次仍未静音）"); return; }
         id call = CACHFCurrentCall();
         if (!call) {
             CACHFLog(@"[mute] 第 %d 次：还拿不到通话对象", attempt);
-            if (attempt < 5) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
-            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
             return;
         }
-        BOOL ok = CACHFMuteViaTUCall(call, YES);
-        if (!ok) ok = CACHFMuteViaCallKit(call, YES);
+        if (CACHFCallMuted(call)) {
+            CACHFLog(@"[mute] 已确认静音 muted=1（第 %d 次检查）", attempt);
+            return;
+        }
+        BOOL connected = CACHFCallConnected(call);
+        if (!connected && attempt < 9) {
+            // 未接通时 provider 会忽略静音动作，等接起来再发
+            CACHFLog(@"[mute] 第 %d 次：通话未接通，0.6s 后再静音", attempt);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
+            return;
+        }
 
-        BOOL nowMuted = NO;
-        @try { nowMuted = [[call valueForKey:@"muted"] boolValue]; } @catch (NSException *e) {}
-        CACHFLog(@"[mute] 第 %d 次 结果 ok=%d nowMuted=%d", attempt, (int)ok, (int)nowMuted);
+        BOOL sent = CACHFMuteViaCallKit(call, YES);
+        if (!sent) CACHFMuteViaTUCall(call, YES);   // 动作发不出去时至少把状态置上
+        BOOL nowMuted = CACHFCallMuted(call);
+        CACHFLog(@"[mute] 第 %d 次 下发CX=%d connected=%d nowMuted=%d",
+                 attempt, (int)sent, (int)connected, (int)nowMuted);
 
-        if (!nowMuted && attempt < 4) {
+        if (!nowMuted) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
+        } else {
+            CACHFLog(@"[mute] ✅ 静音生效 muted=1");
         }
     }
 }
@@ -715,13 +748,14 @@ static UIColor *CACHFRedFill(void) {
     return [UIColor colorWithRed:0.93 green:0.29 blue:0.25 alpha:1.0];
 }
 
-/// 红色圆钮 + 白色两行文字（每行两个字），文字居中。
-/// 锁屏「免提静音」、banner「免提静音 / 接听免提」统一用这个样式。
-static UIButton *CACHFMakeRoundTextButton(NSString *text, CGRect frame) {
+/// 圆形按钮 + 两行文字（每行两个字），文字居中。
+/// 免提静音 = 红底白字；接听免提 = 黄底黑字（保持原来那颗黄色键的样子）。
+static UIButton *CACHFMakeRoundTextButton(NSString *text, CGRect frame,
+                                          UIColor *bg, UIColor *fg) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.frame = frame;
     CGFloat side = MIN(frame.size.width, frame.size.height);
-    b.backgroundColor = CACHFRedFill();
+    b.backgroundColor = bg;
     b.layer.cornerRadius = side / 2.0;
     b.clipsToBounds = NO;
     b.layer.shadowColor = [UIColor blackColor].CGColor;
@@ -730,10 +764,11 @@ static UIButton *CACHFMakeRoundTextButton(NSString *text, CGRect frame) {
     b.layer.shadowOffset = CGSizeMake(0, MAX(2.0, side * 0.05));
     // 用 UILabel 而不是 setTitle：UIButton 的多行 title 在小尺寸圆钮里行高不稳，
     // 两行「每行两个字」会被压成一行或裁掉。
-    CGFloat fs = MAX(10.0, MIN(18.0, side * 0.23));
+    CGFloat fs = MAX(11.0, MIN(19.0, side * 0.26));
     UILabel *lab = [[UILabel alloc] initWithFrame:b.bounds];
     lab.text = text;
     lab.textColor = [UIColor whiteColor];
+    lab.textColor = fg;
     lab.font = [UIFont boldSystemFontOfSize:fs];
     lab.textAlignment = NSTextAlignmentCenter;
     lab.numberOfLines = 2;
@@ -747,7 +782,9 @@ static UIButton *CACHFMakeRoundTextButton(NSString *text, CGRect frame) {
 }
 
 static UIButton *CACHFMakeUnlockButtonFixed(CGRect frame) {
-    UIButton *b = CACHFMakeRoundTextButton(@"接听\n免提", frame);
+    UIButton *b = CACHFMakeRoundTextButton(@"接听\n免提", frame,
+                                           [UIColor colorWithRed:1.0 green:0.84 blue:0.0 alpha:1.0],
+                                           [UIColor blackColor]);
     b.tag = kHFTagButton;
     b.accessibilityLabel = @"接听免提";
     [b addTarget:[CACHFButtonTarget shared]
@@ -826,17 +863,18 @@ static BOOL CACHFBannerFrames(UIView *decline, UIView **hostOut,
     if (!decline || !decline.window) return NO;
     UIWindow *win = decline.window;
     CGRect dr0 = [decline convertRect:decline.bounds toView:win];
-    CGFloat side = MIN(dr0.size.width, dr0.size.height);
-    if (side < 28.0 || side > 96.0) {
+    CGFloat native = MIN(dr0.size.width, dr0.size.height);
+    if (native < 28.0 || native > 96.0) {
         if (!gBannerBailLogged) {
             gBannerBailLogged = YES;
-            CACHFLog(@"[ui] banner 拒绝键尺寸 %.0f 不在 28~96，暂不排红圆钮 frame=%@",
-                     side, NSStringFromCGRect(dr0));
+            CACHFLog(@"[ui] banner 拒绝键尺寸 %.0f 不在 28~96，暂不排圆钮 frame=%@",
+                     native, NSStringFromCGRect(dr0));
         }
         return NO;   // 只处理 banner 那套小圆键
     }
-    side = MAX(40.0, MIN(84.0, side));
-    CGFloat gap  = MAX(7.0, side * 0.2);
+    // ★ 用户要求「按钮大一点 + 两颗之间留间距」：自绘键 48pt（原生 40），间距 12pt。
+    CGFloat side = MAX(48.0, MIN(84.0, native));
+    CGFloat gap  = MAX(12.0, side * 0.22);
     CGFloat needX = dr0.origin.x - 2.0 * (side + gap);
 
     UIView *host = win;
@@ -1023,7 +1061,8 @@ static void CACHFPlaceMuteLock(void) {
     BOOL needNew = !gMuteLockBtn || gMuteLockBtn.superview != host;
     if (needNew) {
         [gMuteLockBtn removeFromSuperview];
-        UIButton *b = CACHFMakeRoundTextButton(@"免提\n静音", f);
+        UIButton *b = CACHFMakeRoundTextButton(@"免提\n静音", f,
+                                               CACHFRedFill(), [UIColor whiteColor]);
         b.tag = kHFTagMute;
         b.accessibilityLabel = @"免提静音";
         [b addTarget:[CACHFButtonTarget shared]
@@ -1050,7 +1089,8 @@ static void CACHFPlaceMuteUnlock(UIView *answer, UIView *decline) {
     BOOL needNew = !gMuteUnlockBtn || gMuteUnlockBtn.superview != host;
     if (needNew) {
         [gMuteUnlockBtn removeFromSuperview];
-        UIButton *b = CACHFMakeRoundTextButton(@"免提\n静音", mf);
+        UIButton *b = CACHFMakeRoundTextButton(@"免提\n静音", mf,
+                                               CACHFRedFill(), [UIColor whiteColor]);
         b.tag = kHFTagMute;
         b.accessibilityLabel = @"免提静音";
         [b addTarget:[CACHFButtonTarget shared]
