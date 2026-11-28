@@ -5,953 +5,985 @@
 	<key>PreferenceSpecifiers</key>
 	<array>
 		<dict>
-			<key>label</key>
-			<string>通话录音详细设置</string>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
+			<key>label</key>
+			<string>通话录音详细设置</string>
 		</dict>
 		<dict>
-			<key>subtitle</key>
-			<string>原生去电 / 来电 / 小窗口 / 微信通话使用通话录音功能。如果您是首次安装激活，建议您激活后重新安装下助手以彻底激活生效</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>启用通话录音</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>recEnable</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
+			<key>label</key>
+			<string>启用通话录音</string>
+			<key>subtitle</key>
+			<string>原生去电 / 来电 / 小窗口 / 微信通话使用通话录音功能。如果您是首次安装激活，建议您激活后重新安装下助手以彻底激活生效</string>
 		</dict>
 		<dict>
-			<key>subtitle</key>
-			<string>默认开启。开启后电话 App 底部的「语音留言」自动换成「录音文件」，可播放、左滑分享或删除；关掉即还原系统语音留言。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>集成录音管理（替换语音留言）</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>recManage</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
+			<key>label</key>
+			<string>集成录音管理（替换语音留言）</string>
+			<key>subtitle</key>
+			<string>默认开启。开启后电话 App 底部的「语音留言」自动换成「录音文件」，可播放、左滑分享或删除；关掉即还原系统语音留言。</string>
 		</dict>
 		<dict>
-			<key>subtitle</key>
-			<string>同一号码跨时间的多次通话在「最近通话」里只显示最新一行（显示层归纳，不删系统记录）；点进详情按时间倒序查看全部通话，有录音的每条都能播放。关掉立即恢复原生列表。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>最近通话归纳（同号码合并）</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>recentsMerge</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
+			<key>label</key>
+			<string>最近通话归纳（同号码合并）</string>
+			<key>subtitle</key>
+			<string>同一号码跨时间的多次通话在「最近通话」里只显示最新一行（显示层归纳，不删系统记录）；点进详情按时间倒序查看全部通话，有录音的每条都能播放。关掉立即恢复原生列表。</string>
 		</dict>
 		<dict>
-			<key>subtitle</key>
-			<string>开启后电话 App 底部的「个人收藏」标签页会被隐藏；关掉立即恢复。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>隐藏个人收藏</string>
-			<key>key</key>
-			<string>recHideFavorites</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
 			<key>default</key>
 			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recHideFavorites</string>
+			<key>label</key>
+			<string>隐藏个人收藏</string>
+			<key>subtitle</key>
+			<string>开启后电话 App 底部的「个人收藏」标签页会被隐藏；关掉立即恢复。</string>
 		</dict>
 		<dict>
-			<key>label</key>
-			<string>通话音频输出</string>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
 			<key>footerText</key>
 			<string>来电和拨出可以分别设置。选「听筒」或「免提」后，蓝牙设备（例如手表）不再接管通话音；选「跟随系统」则恢复 iOS 默认行为——连着蓝牙设备时通话走蓝牙，没连蓝牙时来电/拨出用系统默认音路。通话中可以随时在通话界面上手动切换，不会被强行改回。</string>
+			<key>label</key>
+			<string>通话音频输出</string>
 		</dict>
 		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>跟随系统</string>
-				<string>听筒</string>
-				<string>免提</string>
-			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACRouteCell</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>来电</string>
+			<key>cellClass</key>
+			<string>CACRouteCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>audioRouteIn</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-			</array>
+			<key>label</key>
+			<string>来电</string>
 			<key>validTitles</key>
 			<array>
 				<string>跟随系统</string>
 				<string>听筒</string>
 				<string>免提</string>
 			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACRouteCell</string>
-			<key>Type</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>拨出</string>
-			<key>key</key>
-			<string>audioRouteOut</string>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSButtonCell</string>
+			<key>cellClass</key>
+			<string>CACRouteCell</string>
 			<key>default</key>
 			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>audioRouteOut</string>
+			<key>label</key>
+			<string>拨出</string>
+			<key>validTitles</key>
+			<array>
+				<string>跟随系统</string>
+				<string>听筒</string>
+				<string>免提</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
 		</dict>
 		<dict>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
-			<key>label</key>
-			<string>免提接听</string>
 			<key>footerText</key>
 			<string>来电界面新增免提接听入口：锁屏时在原「滑动来接听」下方多一条「免提接听」滑块，滑到底直接免提接听；解锁时在挂断键左侧多一颗黄色圆形「接听免提」键。点/滑它们只影响这一通电话，且始终以免提接通；拨出电话不受影响，通话中手动切换音路仍然有效。关掉开关即刻还原系统原生界面。</string>
+			<key>label</key>
+			<string>免提接听</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeLock</string>
 			<key>label</key>
 			<string>锁屏开启免提接听</string>
 			<key>subtitle</key>
 			<string>开启后，锁屏来电界面在原「滑动来接听」下方多一条绿色「免提接听」滑块，滑到底直接免提接听。关掉立即还原原生界面。</string>
-			<key>key</key>
-			<string>handsFreeLock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeUnlock</string>
 			<key>label</key>
 			<string>解锁开启免提接听</string>
 			<key>subtitle</key>
 			<string>开启后，解锁来电横幅在挂断键左侧显示一颗黄色圆形「接听免提」键（文字分两行），点它直接免提接听。关掉立即还原原生界面。</string>
-			<key>key</key>
-			<string>handsFreeUnlock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
-
 		<dict>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
-			<key>label</key>
-			<string>免提静音</string>
 			<key>footerText</key>
 			<string>来电界面新增「免提静音」入口：点一下同时完成三件事——接听、切到外放、把自己的麦克风静音（只听不说，适合开车、开会或环境嘈杂时）。锁屏时是红色圆形按钮（文字「免提」「静音」两行）插在「提醒我 / 信息」中间；解锁后是横幅最左侧那颗红圆钮。与上面的「免提接听」可以同时开启，互不影响；点它只作用于这一通电话。</string>
+			<key>label</key>
+			<string>免提静音</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeMuteLock</string>
 			<key>label</key>
 			<string>锁屏显示免提静音</string>
 			<key>subtitle</key>
 			<string>锁屏来电时，在「提醒我 / 信息」中间显示一颗红色圆形「免提静音」按钮（文字分两行）。关掉立即从界面移除。</string>
-			<key>key</key>
-			<string>handsFreeMuteLock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>解锁显示免提静音</string>
-			<key>subtitle</key>
-			<string>解锁来电（顶部横幅）时，在最左侧显示红色圆形「免提静音」按钮（挂断键左侧依次是「接听免提」「免提静音」）。关掉立即从界面移除。</string>
-			<key>key</key>
-			<string>handsFreeMuteUnlock</string>
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeMuteUnlock</string>
+			<key>label</key>
+			<string>解锁显示免提静音</string>
+			<key>subtitle</key>
+			<string>解锁来电（顶部横幅）时，在最左侧显示红色圆形「免提静音」按钮（挂断键左侧依次是「接听免提」「免提静音」）。关掉立即从界面移除。</string>
+		</dict>
+		<dict>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
-		</dict>
-
-		<dict>
-			<key>subtitle</key>
-			<string>录音列表里「周一」这类文字的颜色，点这一行选色，立即生效。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACWeekColorCell</string>
 			<key>Type</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>录音日期星期颜色</string>
-			<key>key</key>
-			<string>recWeekColor</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cellClass</key>
+			<string>CACWeekColorCell</string>
 			<key>default</key>
 			<string>#ff9f0a</string>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recWeekColor</string>
+			<key>label</key>
+			<string>录音日期星期颜色</string>
+			<key>subtitle</key>
+			<string>录音列表里「周一」这类文字的颜色，点这一行选色，立即生效。</string>
 		</dict>
 		<dict>
-			<key>label</key>
-			<string>通话录音模式</string>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
 			<key>footerText</key>
 			<string>自动录音：将不会显示录音按钮（除非开启「显示录音状态」）
 手动录音：点击顶部联系人姓名或顶部显示的号码可切换录音 / 停止录音</string>
+			<key>label</key>
+			<string>通话录音模式</string>
 		</dict>
 		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-			</array>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recMode</string>
+			<key>label</key>
+			<string>选择录音模式</string>
 			<key>validTitles</key>
 			<array>
 				<string>自动录音</string>
 				<string>手动录音</string>
 			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSegmentCell</string>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>label</key>
-			<string>选择录音模式</string>
-			<key>key</key>
-			<string>recMode</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
 		</dict>
 		<dict>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
 		</dict>
 		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-			</array>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recFormat</string>
+			<key>label</key>
+			<string>录音保存格式</string>
+			<key>subtitle</key>
+			<string>立体声-Mp3 体积最小，WAV 无损但体积大</string>
 			<key>validTitles</key>
 			<array>
 				<string>立体声-Mp3</string>
 				<string>单声道-Mp3</string>
 				<string>立体声-WAV</string>
 			</array>
-			<key>subtitle</key>
-			<string>立体声-Mp3 体积最小，WAV 无损但体积大</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSegmentCell</string>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>label</key>
-			<string>录音保存格式</string>
-			<key>key</key>
-			<string>recFormat</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>原生去电 / 来电 / 小窗口显示录音状态</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>显示录音状态</string>
-			<key>key</key>
-			<string>recShowStatus</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>开启后，将通话界面中的 FaceTime 操作按钮替换为录音按钮，手动录音模式可直接点击该按钮进行录音功能操作</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>集成录音按钮</string>
-			<key>key</key>
-			<string>recButton</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>开启后，可在通话记录详细页面里显示通话录音条目，并可直接在原生页面播放 / 分享录音文件操作</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>关联通话记录</string>
-			<key>key</key>
-			<string>recLinkRecords</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
 			<key>validValues</key>
 			<array>
 				<integer>0</integer>
 				<integer>1</integer>
+				<integer>2</integer>
 			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recShowStatus</string>
+			<key>label</key>
+			<string>显示录音状态</string>
+			<key>subtitle</key>
+			<string>原生去电 / 来电 / 小窗口显示录音状态</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recButton</string>
+			<key>label</key>
+			<string>集成录音按钮</string>
+			<key>subtitle</key>
+			<string>开启后，将通话界面中的 FaceTime 操作按钮替换为录音按钮，手动录音模式可直接点击该按钮进行录音功能操作</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recLinkRecords</string>
+			<key>label</key>
+			<string>关联通话记录</string>
+			<key>subtitle</key>
+			<string>开启后，可在通话记录详细页面里显示通话录音条目，并可直接在原生页面播放 / 分享录音文件操作</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recDateGroup</string>
+			<key>label</key>
+			<string>最近通话按日期分组</string>
+			<key>subtitle</key>
+			<string>开启后，最近通话详情按天分组：日期居中显示，同一天的记录归到一组，最新的一天在最上面</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recStatusIcon</string>
+			<key>label</key>
+			<string>录音状态图标</string>
 			<key>validTitles</key>
 			<array>
 				<string>小圆点</string>
 				<string>小话筒</string>
 			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSegmentCell</string>
-			<key>Type</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>label</key>
-			<string>录音状态图标</string>
-			<key>key</key>
-			<string>recStatusIcon</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
 		</dict>
 		<dict>
-			<key>footerText</key>
-			<string>温馨提示：请不要使用其他工具屏蔽系统进程越狱环境</string>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
+			<key>footerText</key>
+			<string>温馨提示：请不要使用其他工具屏蔽系统进程越狱环境</string>
 		</dict>
 		<dict>
-			<key>label</key>
-			<string>微信通话录音</string>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
 			<key>footerText</key>
 			<string>注意：请不要使用其他工具屏蔽微信越狱，否则可能导致越狱失效
 微信必须至少保持 8.0.50 以上或更新版本</string>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>微信语音通话自动录音，目前仅支持自动录音</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
 			<key>label</key>
 			<string>微信通话录音</string>
-			<key>key</key>
-			<string>recWeChat</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
 		</dict>
 		<dict>
-			<key>subtitle</key>
-			<string>微信视频通话自动录音，目前仅支持自动录音</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>微信视频录音</string>
-			<key>key</key>
-			<string>recWeChatVideo</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
 			<key>default</key>
 			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recWeChat</string>
+			<key>label</key>
+			<string>微信通话录音</string>
+			<key>subtitle</key>
+			<string>微信语音通话自动录音，目前仅支持自动录音</string>
 		</dict>
 		<dict>
-			<key>footerText</key>
-			<string>提示：转到储存目录需要单独安装 Filza 文件管理器</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recWeChatVideo</string>
+			<key>label</key>
+			<string>微信视频录音</string>
+			<key>subtitle</key>
+			<string>微信视频通话自动录音，目前仅支持自动录音</string>
+		</dict>
+		<dict>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
+			<key>footerText</key>
+			<string>提示：转到储存目录需要单独安装 Filza 文件管理器</string>
 		</dict>
 		<dict>
-			<key>label</key>
-			<string>查看录音文件</string>
 			<key>Type</key>
 			<string>PSButtonCell</string>
 			<key>action</key>
 			<string>recOpenFolder</string>
-		</dict>
-		<dict>
-			<key>label</key>
-			<string>转到 Filza 目录</string>
-			<key>Type</key>
-			<string>PSButtonCell</string>
-			<key>action</key>
-			<string>recOpenFilza</string>
-		</dict>
-		<dict>
-			<key>label</key>
-			<string>分享所有录音</string>
-			<key>Type</key>
-			<string>PSButtonCell</string>
-			<key>action</key>
-			<string>recShareAll</string>
-		</dict>
-	</array>
-	<key>items</key>
-	<array>
-		<dict>
-			<key>label</key>
-			<string>通话录音详细设置</string>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>原生去电 / 来电 / 小窗口 / 微信通话使用通话录音功能。如果您是首次安装激活，建议您激活后重新安装下助手以彻底激活生效</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>启用通话录音</string>
-			<key>key</key>
-			<string>recEnable</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>默认开启。开启后电话 App 底部的「语音留言」自动换成「录音文件」，可播放、左滑分享或删除；关掉即还原系统语音留言。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>集成录音管理（替换语音留言）</string>
-			<key>key</key>
-			<string>recManage</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>开启后电话 App 底部的「个人收藏」标签页会被隐藏；关掉立即恢复。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>label</key>
-			<string>隐藏个人收藏</string>
-			<key>key</key>
-			<string>recHideFavorites</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>label</key>
-			<string>通话音频输出</string>
-			<key>Type</key>
-			<string>PSGroupSpecifier</string>
-			<key>footerText</key>
-			<string>来电和拨出可以分别设置。选「听筒」或「免提」后，蓝牙设备（例如手表）不再接管通话音；选「跟随系统」则恢复 iOS 默认行为——连着蓝牙设备时通话走蓝牙，没连蓝牙时来电/拨出用系统默认音路。通话中可以随时在通话界面上手动切换，不会被强行改回。</string>
-		</dict>
-		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>跟随系统</string>
-				<string>听筒</string>
-				<string>免提</string>
-			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACRouteCell</string>
-			<key>Type</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>来电</string>
-			<key>key</key>
-			<string>audioRouteIn</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>跟随系统</string>
-				<string>听筒</string>
-				<string>免提</string>
-			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cellClass</key>
-			<string>CACRouteCell</string>
-			<key>Type</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>拨出</string>
-			<key>key</key>
-			<string>audioRouteOut</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>免提接听</string>
-			<key>footerText</key>
-			<string>来电界面新增免提接听入口：锁屏时在原「滑动来接听」下方多一条「免提接听」滑块，滑到底直接免提接听；解锁时在挂断键左侧多一颗黄色圆形「接听免提」键。点/滑它们只影响这一通电话，且始终以免提接通；拨出电话不受影响，通话中手动切换音路仍然有效。关掉开关即刻还原系统原生界面。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>锁屏开启免提接听</string>
-			<key>subtitle</key>
-			<string>开启后，锁屏来电界面在原「滑动来接听」下方多一条绿色「免提接听」滑块，滑到底直接免提接听。关掉立即还原原生界面。</string>
-			<key>key</key>
-			<string>handsFreeLock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>解锁开启免提接听</string>
-			<key>subtitle</key>
-			<string>开启后，解锁来电横幅在挂断键左侧显示一颗黄色圆形「接听免提」键（文字分两行），点它直接免提接听。关掉立即还原原生界面。</string>
-			<key>key</key>
-			<string>handsFreeUnlock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-		</dict>
-
-		<dict>
-			<key>Type</key>
-			<string>PSGroupSpecifier</string>
-			<key>label</key>
-			<string>免提静音</string>
-			<key>footerText</key>
-			<string>来电界面新增「免提静音」入口：点一下同时完成三件事——接听、切到外放、把自己的麦克风静音（只听不说，适合开车、开会或环境嘈杂时）。锁屏时是红色圆形按钮（文字「免提」「静音」两行）插在「提醒我 / 信息」中间；解锁后是横幅最左侧那颗红圆钮。与上面的「免提接听」可以同时开启，互不影响；点它只作用于这一通电话。</string>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>锁屏显示免提静音</string>
-			<key>subtitle</key>
-			<string>锁屏来电时，在「提醒我 / 信息」中间显示一颗红色圆形「免提静音」按钮（文字分两行）。关掉立即从界面移除。</string>
-			<key>key</key>
-			<string>handsFreeMuteLock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>解锁显示免提静音</string>
-			<key>subtitle</key>
-			<string>解锁来电（顶部横幅）时，在最左侧显示红色圆形「免提静音」按钮（挂断键左侧依次是「接听免提」「免提静音」）。关掉立即从界面移除。</string>
-			<key>key</key>
-			<string>handsFreeMuteUnlock</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-		</dict>
-
-		<dict>
-			<key>subtitle</key>
-			<string>录音列表里「周一」这类文字的颜色，点这一行选色，立即生效。</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>cellClass</key>
-			<string>CACWeekColorCell</string>
-			<key>label</key>
-			<string>录音日期星期颜色</string>
-			<key>key</key>
-			<string>recWeekColor</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<string>#ff9f0a</string>
-		</dict>
-		<dict>
-			<key>label</key>
-			<string>通话录音模式</string>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>自动录音：将不会显示录音按钮（除非开启「显示录音状态」）
-手动录音：点击顶部联系人姓名或顶部显示的号码可切换录音 / 停止录音</string>
-		</dict>
-		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>自动录音</string>
-				<string>手动录音</string>
-			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSegmentCell</string>
-			<key>cellClass</key>
-			<string>CACSegmentCell</string>
-			<key>label</key>
-			<string>选择录音模式</string>
-			<key>key</key>
-			<string>recMode</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-		</dict>
-		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>立体声-Mp3</string>
-				<string>单声道-Mp3</string>
-				<string>立体声-WAV</string>
-			</array>
-			<key>subtitle</key>
-			<string>立体声-Mp3 体积最小，WAV 无损但体积大</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSegmentCell</string>
-			<key>cellClass</key>
-			<string>CACSegmentCell</string>
-			<key>label</key>
-			<string>录音保存格式</string>
-			<key>key</key>
-			<string>recFormat</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>原生去电 / 来电 / 小窗口显示录音状态</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>显示录音状态</string>
-			<key>key</key>
-			<string>recShowStatus</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>开启后，将通话界面中的 FaceTime 操作按钮替换为录音按钮，手动录音模式可直接点击该按钮进行录音功能操作</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>集成录音按钮</string>
-			<key>key</key>
-			<string>recButton</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>开启后，可在通话记录详细页面里显示通话录音条目，并可直接在原生页面播放 / 分享录音文件操作</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>关联通话记录</string>
-			<key>key</key>
-			<string>recLinkRecords</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>小圆点</string>
-				<string>小话筒</string>
-			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSegmentCell</string>
-			<key>cellClass</key>
-			<string>CACSegmentCell</string>
-			<key>label</key>
-			<string>录音状态图标</string>
-			<key>key</key>
-			<string>recStatusIcon</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>footerText</key>
-			<string>温馨提示：请不要使用其他工具屏蔽系统进程越狱环境</string>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-		</dict>
-		<dict>
-			<key>label</key>
-			<string>微信通话录音</string>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>注意：请不要使用其他工具屏蔽微信越狱，否则可能导致越狱失效
-微信必须至少保持 8.0.50 以上或更新版本</string>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>微信语音通话自动录音，目前仅支持自动录音</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>微信通话录音</string>
-			<key>key</key>
-			<string>recWeChat</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>subtitle</key>
-			<string>微信视频通话自动录音，目前仅支持自动录音</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>cellClass</key>
-			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>微信视频录音</string>
-			<key>key</key>
-			<string>recWeChatVideo</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>default</key>
-			<false/>
-		</dict>
-		<dict>
-			<key>footerText</key>
-			<string>提示：转到储存目录需要单独安装 Filza 文件管理器</string>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-		</dict>
-		<dict>
 			<key>label</key>
 			<string>查看录音文件</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>action</key>
-			<string>recOpenFolder</string>
 		</dict>
 		<dict>
-			<key>label</key>
-			<string>转到 Filza 目录</string>
-			<key>cell</key>
+			<key>Type</key>
 			<string>PSButtonCell</string>
 			<key>action</key>
 			<string>recOpenFilza</string>
+			<key>label</key>
+			<string>转到 Filza 目录</string>
 		</dict>
 		<dict>
-			<key>label</key>
-			<string>分享所有录音</string>
-			<key>cell</key>
+			<key>Type</key>
 			<string>PSButtonCell</string>
 			<key>action</key>
 			<string>recShareAll</string>
+			<key>label</key>
+			<string>分享所有录音</string>
 		</dict>
 	</array>
 	<key>Title</key>
 	<string>通话录音设置</string>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>通话录音详细设置</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recEnable</string>
+			<key>label</key>
+			<string>启用通话录音</string>
+			<key>subtitle</key>
+			<string>原生去电 / 来电 / 小窗口 / 微信通话使用通话录音功能。如果您是首次安装激活，建议您激活后重新安装下助手以彻底激活生效</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recManage</string>
+			<key>label</key>
+			<string>集成录音管理（替换语音留言）</string>
+			<key>subtitle</key>
+			<string>默认开启。开启后电话 App 底部的「语音留言」自动换成「录音文件」，可播放、左滑分享或删除；关掉即还原系统语音留言。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recHideFavorites</string>
+			<key>label</key>
+			<string>隐藏个人收藏</string>
+			<key>subtitle</key>
+			<string>开启后电话 App 底部的「个人收藏」标签页会被隐藏；关掉立即恢复。</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>footerText</key>
+			<string>来电和拨出可以分别设置。选「听筒」或「免提」后，蓝牙设备（例如手表）不再接管通话音；选「跟随系统」则恢复 iOS 默认行为——连着蓝牙设备时通话走蓝牙，没连蓝牙时来电/拨出用系统默认音路。通话中可以随时在通话界面上手动切换，不会被强行改回。</string>
+			<key>label</key>
+			<string>通话音频输出</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSButtonCell</string>
+			<key>cellClass</key>
+			<string>CACRouteCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>audioRouteIn</string>
+			<key>label</key>
+			<string>来电</string>
+			<key>validTitles</key>
+			<array>
+				<string>跟随系统</string>
+				<string>听筒</string>
+				<string>免提</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSButtonCell</string>
+			<key>cellClass</key>
+			<string>CACRouteCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>audioRouteOut</string>
+			<key>label</key>
+			<string>拨出</string>
+			<key>validTitles</key>
+			<array>
+				<string>跟随系统</string>
+				<string>听筒</string>
+				<string>免提</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>来电界面新增免提接听入口：锁屏时在原「滑动来接听」下方多一条「免提接听」滑块，滑到底直接免提接听；解锁时在挂断键左侧多一颗黄色圆形「接听免提」键。点/滑它们只影响这一通电话，且始终以免提接通；拨出电话不受影响，通话中手动切换音路仍然有效。关掉开关即刻还原系统原生界面。</string>
+			<key>label</key>
+			<string>免提接听</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeLock</string>
+			<key>label</key>
+			<string>锁屏开启免提接听</string>
+			<key>subtitle</key>
+			<string>开启后，锁屏来电界面在原「滑动来接听」下方多一条绿色「免提接听」滑块，滑到底直接免提接听。关掉立即还原原生界面。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeUnlock</string>
+			<key>label</key>
+			<string>解锁开启免提接听</string>
+			<key>subtitle</key>
+			<string>开启后，解锁来电横幅在挂断键左侧显示一颗黄色圆形「接听免提」键（文字分两行），点它直接免提接听。关掉立即还原原生界面。</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>footerText</key>
+			<string>来电界面新增「免提静音」入口：点一下同时完成三件事——接听、切到外放、把自己的麦克风静音（只听不说，适合开车、开会或环境嘈杂时）。锁屏时是红色圆形按钮（文字「免提」「静音」两行）插在「提醒我 / 信息」中间；解锁后是横幅最左侧那颗红圆钮。与上面的「免提接听」可以同时开启，互不影响；点它只作用于这一通电话。</string>
+			<key>label</key>
+			<string>免提静音</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeMuteLock</string>
+			<key>label</key>
+			<string>锁屏显示免提静音</string>
+			<key>subtitle</key>
+			<string>锁屏来电时，在「提醒我 / 信息」中间显示一颗红色圆形「免提静音」按钮（文字分两行）。关掉立即从界面移除。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>handsFreeMuteUnlock</string>
+			<key>label</key>
+			<string>解锁显示免提静音</string>
+			<key>subtitle</key>
+			<string>解锁来电（顶部横幅）时，在最左侧显示红色圆形「免提静音」按钮（挂断键左侧依次是「接听免提」「免提静音」）。关掉立即从界面移除。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>cellClass</key>
+			<string>CACWeekColorCell</string>
+			<key>default</key>
+			<string>#ff9f0a</string>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recWeekColor</string>
+			<key>label</key>
+			<string>录音日期星期颜色</string>
+			<key>subtitle</key>
+			<string>录音列表里「周一」这类文字的颜色，点这一行选色，立即生效。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>自动录音：将不会显示录音按钮（除非开启「显示录音状态」）
+手动录音：点击顶部联系人姓名或顶部显示的号码可切换录音 / 停止录音</string>
+			<key>label</key>
+			<string>通话录音模式</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>cellClass</key>
+			<string>CACSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recMode</string>
+			<key>label</key>
+			<string>选择录音模式</string>
+			<key>validTitles</key>
+			<array>
+				<string>自动录音</string>
+				<string>手动录音</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>cellClass</key>
+			<string>CACSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recFormat</string>
+			<key>label</key>
+			<string>录音保存格式</string>
+			<key>subtitle</key>
+			<string>立体声-Mp3 体积最小，WAV 无损但体积大</string>
+			<key>validTitles</key>
+			<array>
+				<string>立体声-Mp3</string>
+				<string>单声道-Mp3</string>
+				<string>立体声-WAV</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recShowStatus</string>
+			<key>label</key>
+			<string>显示录音状态</string>
+			<key>subtitle</key>
+			<string>原生去电 / 来电 / 小窗口显示录音状态</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recButton</string>
+			<key>label</key>
+			<string>集成录音按钮</string>
+			<key>subtitle</key>
+			<string>开启后，将通话界面中的 FaceTime 操作按钮替换为录音按钮，手动录音模式可直接点击该按钮进行录音功能操作</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recLinkRecords</string>
+			<key>label</key>
+			<string>关联通话记录</string>
+			<key>subtitle</key>
+			<string>开启后，可在通话记录详细页面里显示通话录音条目，并可直接在原生页面播放 / 分享录音文件操作</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recDateGroup</string>
+			<key>label</key>
+			<string>最近通话按日期分组</string>
+			<key>subtitle</key>
+			<string>开启后，最近通话详情按天分组：日期居中显示，同一天的记录归到一组，最新的一天在最上面</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>cellClass</key>
+			<string>CACSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recStatusIcon</string>
+			<key>label</key>
+			<string>录音状态图标</string>
+			<key>validTitles</key>
+			<array>
+				<string>小圆点</string>
+				<string>小话筒</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>温馨提示：请不要使用其他工具屏蔽系统进程越狱环境</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>注意：请不要使用其他工具屏蔽微信越狱，否则可能导致越狱失效
+微信必须至少保持 8.0.50 以上或更新版本</string>
+			<key>label</key>
+			<string>微信通话录音</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recWeChat</string>
+			<key>label</key>
+			<string>微信通话录音</string>
+			<key>subtitle</key>
+			<string>微信语音通话自动录音，目前仅支持自动录音</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recWeChatVideo</string>
+			<key>label</key>
+			<string>微信视频录音</string>
+			<key>subtitle</key>
+			<string>微信视频通话自动录音，目前仅支持自动录音</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>提示：转到储存目录需要单独安装 Filza 文件管理器</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>recOpenFolder</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>查看录音文件</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>recOpenFilza</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>转到 Filza 目录</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>recShareAll</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>分享所有录音</string>
+		</dict>
+	</array>
 	<key>title</key>
 	<string>通话录音设置</string>
 </dict>

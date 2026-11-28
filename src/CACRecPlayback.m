@@ -32,6 +32,7 @@
 #import "CACRecPlayback.h"
 #import "CACCallRecord.h"
 #import "CACRecentsMerge.h"
+#import "CACPrefs.h"
 
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
@@ -1887,6 +1888,257 @@ static void RBConfigureItemView(UIView *itemView) {
 ///   超出父视图 bounds 的那 16pt，UIKit 的命中测试根本不会进来 —— 用户看到条在那儿，
 ///   手指按上去却没反应，这才是「播放键老是点不到」的真正原因（不只是按钮小）。
 ///   这里在 item 上补一层兜底：super 没命中时，把落在播放条可见区域内的点转给播放条。
+#pragma mark - 按日期分组（详情列表，0.9.269）
+
+// 原生行距 30.333、行高 14.333 是固定的；日期标题只能在两组之间**插一段**，
+// 因此整块视图必须长高（每多一天 +34pt），再让外层自适应 cell 重新量高。
+static const CGFloat kDGRowH      = 14.333333;
+static const CGFloat kDGRowPitch  = 30.333333;
+static const CGFloat kDGTopPad    = 50.0;
+static const CGFloat kDGHeaderH   = 38.0;
+static const CGFloat kDGBottomPad = 14.0;
+static const NSInteger kDGTagHeader = 0xCA7C;
+/// 增高失败（约束没压住原生）就不再做分组偏移，保证页面永远不被裁切
+static BOOL gDGNoGrowth = NO;
+
+static NSDateComponents *RBDGDayParts(NSDate *d) {
+    if (!d) return nil;
+    return [[NSCalendar currentCalendar] components:(NSCalendarUnitYear | NSCalendarUnitMonth |
+                                                      NSCalendarUnitDay | NSCalendarUnitWeekday) fromDate:d];
+}
+
+static NSString *RBDGDayKey(NSDate *d) {
+    NSDateComponents *c = RBDGDayParts(d);
+    if (!c) return nil;
+    return [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)c.year, (long)c.month, (long)c.day];
+}
+
+static NSString *RBDGDateText(NSDate *d) {
+    NSDateComponents *c = RBDGDayParts(d);
+    return c ? [NSString stringWithFormat:@"%ld年%ld月%ld日", (long)c.year, (long)c.month, (long)c.day] : @"";
+}
+
+static NSString *RBDGWeekText(NSDate *d) {
+    NSDateComponents *c = RBDGDayParts(d);
+    if (!c) return @"";
+    NSArray *names = @[ @"星期日", @"星期一", @"星期二", @"星期三", @"星期四", @"星期五", @"星期六" ];
+    NSInteger w = c.weekday;
+    if (w < 1 || w > 7) return @"";
+    return names[w - 1];
+}
+
+/// 副标题：今天 星期六 / 昨天 星期五 / 星期四
+static NSString *RBDGSubText(NSDate *d) {
+    NSString *key = RBDGDayKey(d);
+    if (!key) return @"";
+    NSString *today = RBDGDayKey([NSDate date]);
+    NSString *yest = RBDGDayKey([NSDate dateWithTimeIntervalSinceNow:-86400.0]);
+    NSString *week = RBDGWeekText(d);
+    if ([key isEqualToString:today]) return [NSString stringWithFormat:@"今天 %@", week];
+    if ([key isEqualToString:yest])  return [NSString stringWithFormat:@"昨天 %@", week];
+    return week;
+}
+
+/// 两行居中：第一行日期、第二行「今天 星期六」
+static void RBDGStyleHeader(UILabel *lab, NSDate *date) {
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    ps.alignment = NSTextAlignmentCenter;
+    ps.lineSpacing = 2.0;
+    NSMutableAttributedString *as =
+        [[NSMutableAttributedString alloc] initWithString:RBDGDateText(date) attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
+            NSForegroundColorAttributeName: [UIColor labelColor],
+            NSParagraphStyleAttributeName: ps
+        }];
+    NSString *sub = RBDGSubText(date);
+    if (sub.length) {
+        [as appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:sub]
+                                                                   attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightRegular],
+            NSForegroundColorAttributeName: [UIColor secondaryLabelColor],
+            NSParagraphStyleAttributeName: ps
+        }]];
+    }
+    lab.attributedText = as;
+    lab.numberOfLines = 2;
+    lab.textAlignment = NSTextAlignmentCenter;
+    lab.tag = kDGTagHeader;
+}
+
+/// 这一行自己的通话时间：优先查我们自己的数据库（uuid 一一对应），退回 KVC 日期键
+static NSDate *RBDGRowDate(UIView *item) {
+    NSString *uuid = nil;
+    @try { uuid = [item valueForKey:@"callUUID"]; } @catch (NSException *e) {}
+    if ([uuid isKindOfClass:[NSString class]] && uuid.length) {
+        NSDictionary *rec = CACMRRecordForUUID(uuid);
+        id d = rec[@"date"];
+        if ([d isKindOfClass:[NSDate class]]) return d;
+    }
+    id kd = RBFirstRespondingValue(item, RBDateKeys());
+    if ([kd isKindOfClass:[NSDate class]]) return kd;
+    return nil;
+}
+
+static void RBDGApply(UIView *details) {
+    if (!details) return;
+    static BOOL busy = NO;
+    if (busy) return;
+    busy = YES;
+    @try {
+        // 原生结构：UILabel(日期) 和 PHRecentCallDetailsItemView **交替**出现。
+        // 日期标签每行一个，但原生长度全堆在 (0,22) —— 这就是用户看到的“重叠”。
+        NSMutableArray *items = [NSMutableArray array];
+        NSMutableArray *labels = [NSMutableArray array];
+        UILabel *pending = nil;
+        for (UIView *v in details.subviews) {
+            if ([v isKindOfClass:[UILabel class]]) { pending = (UILabel *)v; continue; }
+            if ([NSStringFromClass([v class]) isEqualToString:@"PHRecentCallDetailsItemView"]) {
+                [items addObject:v];
+                [labels addObject:(pending ?: (id)[NSNull null])];
+                pending = nil;
+            }
+        }
+        NSUInteger n = items.count;
+        if (n == 0) return;
+
+        NSMutableArray *dates = [NSMutableArray arrayWithCapacity:n];
+        NSDate *last = nil;
+        for (UIView *it in items) {
+            NSDate *d = RBDGRowDate(it);
+            if (!d) d = last;
+            [dates addObject:(d ?: (id)[NSNull null])];
+            if (d) last = d;
+        }
+        NSDate *next = nil;
+        for (NSInteger i = (NSInteger)n - 1; i >= 0; i--) {
+            if (![dates[i] isKindOfClass:[NSDate class]]) {
+                if (next) dates[i] = next;
+            } else {
+                next = dates[i];
+            }
+        }
+
+        CGFloat w = CGRectGetWidth(details.bounds);
+        if (w < 100.0) w = 372.0;
+
+        // ① 先按「不加标题」算基准高度，再算需要的高度
+        CGFloat baseH = kDGTopPad + (CGFloat)n * kDGRowPitch - kDGRowPitch + kDGRowH + kDGBottomPad;
+        NSUInteger needGroups = 1;
+        {
+            NSString *prev = nil;
+            for (NSUInteger i = 0; i < n; i++) {
+                NSDate *d = [dates[i] isKindOfClass:[NSDate class]] ? dates[i] : nil;
+                NSString *k = RBDGDayKey(d) ?: @"?";
+                if (!prev || ![k isEqualToString:prev]) { if (prev) needGroups++; prev = k; }
+            }
+        }
+        CGFloat needH = baseH + (needGroups > 1 ? (CGFloat)(needGroups - 1) * (kDGHeaderH + 6.0) : 0.0);
+        CGFloat oldH = CGRectGetHeight(details.frame);
+        // 高度还没涨上去时先按「临时布局」摆（不加标题占位，避免最后几行被裁掉）
+        BOOL canOffset = !gDGNoGrowth && (oldH + 1.0 >= needH);
+
+        CGFloat cursor = kDGTopPad;
+        NSString *curKey = nil;
+        NSUInteger groups = 0;
+        CGFloat lastRowY = kDGTopPad;
+
+        for (NSUInteger i = 0; i < n; i++) {
+            NSDate *d = [dates[i] isKindOfClass:[NSDate class]] ? dates[i] : nil;
+            NSString *key = RBDGDayKey(d) ?: @"?";
+            id labObj = labels[i];
+            UILabel *lab = [labObj isKindOfClass:[UILabel class]] ? labObj : nil;
+
+            if (!curKey || ![key isEqualToString:curKey]) {
+                curKey = key;
+                BOOL isFirst = (groups == 0);
+                CGFloat hy = isFirst ? 6.0 : (cursor + 6.0);
+                if (!isFirst && canOffset) cursor += (kDGHeaderH + 6.0);
+                if (lab) {
+                    if (isFirst || canOffset) {
+                        RBDGStyleHeader(lab, d);
+                        lab.hidden = NO;
+                        lab.frame = CGRectMake(8.0, hy, w - 16.0, kDGHeaderH);
+                    } else {
+                        lab.hidden = YES;   // 高度还没到位，先不显示，等下一轮
+                    }
+                }
+                groups++;
+            } else if (lab) {
+                lab.hidden = YES;           // 同一天的行不再重复显示日期
+            }
+
+            UIView *iv = items[i];
+            iv.frame = CGRectMake(CGRectGetMinX(iv.frame), cursor,
+                                  CGRectGetWidth(iv.frame), kDGRowH);
+            lastRowY = cursor;
+            cursor += kDGRowPitch;
+        }
+
+        CGFloat newH = lastRowY + kDGRowH + kDGBottomPad;
+        if (needH > oldH + 1.0 && !gDGNoGrowth) {
+            // ② 只增高：用 required 约束钉住（原生直接赋 frame，autolayout 会在下一轮覆盖回来）
+            static __weak UIView *sConstrainedView = nil;
+            static NSLayoutConstraint *sHeightCon = nil;
+            if (sConstrainedView != details) {
+                if (sHeightCon && sHeightCon.isActive) sHeightCon.active = NO;
+                sConstrainedView = details;
+                sHeightCon = [details.heightAnchor constraintEqualToConstant:needH];
+                sHeightCon.priority = UILayoutPriorityRequired;
+                sHeightCon.active = YES;
+            } else if (sHeightCon) {
+                sHeightCon.constant = needH;
+            }
+            CGRect f = details.frame;
+            f.size.height = needH;
+            details.frame = f;
+            UIView *sup0 = details.superview;
+            CGRect wf = sup0.frame;
+            if (fabs(wf.size.height - needH) > 0.5) {
+                wf.size.height = needH;
+                sup0.frame = wf;
+            }
+
+            RBLog(@"[dg] 需要增高 行数=%lu 组数=%lu 当前=%.1f 目标=%.1f 可排版=%d",
+                  (unsigned long)n, (unsigned long)groups, oldH, needH, (int)canOffset);
+
+            UITableView *tv = nil;
+            for (UIView *p = details.superview; p; p = p.superview) {
+                if ([p isKindOfClass:[UITableView class]]) { tv = (UITableView *)p; break; }
+            }
+            if (tv) {
+                __weak UITableView *weakTV = tv;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UITableView *t = weakTV;
+                    if (!t) return;
+                    [UIView performWithoutAnimation:^{ [t beginUpdates]; [t endUpdates]; }];
+                });
+            }
+            __weak UIView *weakDetails = details;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                UIView *d = weakDetails;
+                if (!d) return;
+                CGFloat h = CGRectGetHeight(d.frame);
+                UIView *wp = d.superview;
+                UIView *cv = wp.superview;
+                UIView *cell = cv.superview;
+                RBLog(@"[dg] 1.2s 复核 details=%.1f wrapper=%.1f cell=%.1f 目标=%.1f 行末=%.1f",
+                      h, CGRectGetHeight(wp.frame), CGRectGetHeight(cell.frame), needH, newH);
+                if (h + 1.0 < needH) {
+                    // 原生把高度写回去了：放弃“分组占位”，改成紧凑排法，宁可没有组间标题也不能裁行
+                    gDGNoGrowth = YES;
+                    RBLog(@"[dg] ⚠️ 增高没生效，退回不偏移排法");
+                    [d setNeedsLayout];
+                }
+            });
+        }
+    } @catch (NSException *e) {
+        RBLog(@"[dg] 分组异常 %@", e.reason ?: @"?");
+    } @finally {
+        busy = NO;
+    }
+}
+
 static UIView *(*gRBOrigItemHit)(id, SEL, CGPoint, UIEvent *) = NULL;
 
 static UIView *RBItemHitTest(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
@@ -1916,9 +2168,16 @@ static void RBItemLayout(id self, SEL _cmd) {
 static void RBDetailsLayout(id self, SEL _cmd) {
     if (gRBOrigDetailsLayout) gRBOrigDetailsLayout(self, _cmd);
     static BOOL done = NO;
-    if (done) return;
-    done = YES;
-    RBDumpClassInfo([self class], "DetailsView");
+    if (!done) {
+        done = YES;
+        RBDumpClassInfo([self class], "DetailsView");
+    }
+    // 每次布局后都重新按日期分组（原生会重排子视图，必须自己再压一遍）
+    @try {
+        if ([CACPrefs boolForKey:@"recDateGroup" def:YES]) RBDGApply((UIView *)self);
+    } @catch (NSException *e) {
+        RBLog(@"[dg] 入口异常 %@", e.reason ?: @"?");
+    }
 }
 
 static void (*gRBOrigCNAppear)(id, SEL, BOOL) = NULL;
@@ -1928,6 +2187,8 @@ static void RBCNDisappear(id self, SEL _cmd, BOOL animated) {
     if (gRBOrigCNDisappear) gRBOrigCNDisappear(self, _cmd, animated);
     @try { if (gRBPlayingBar) [gRBPlayingBar stopPlayback]; } @catch (NSException *e) {}
 }
+static void RBDiagDetail(UIViewController *vc);
+
 static void (*gRBOrigHdrAppear)(id, SEL, BOOL) = NULL;
 
 static void RBCNAppear(id self, SEL _cmd, BOOL animated) {
@@ -1936,6 +2197,7 @@ static void RBCNAppear(id self, SEL _cmd, BOOL animated) {
     if (done) return;
     done = YES;
     RBDumpVC((UIViewController *)self, "CNContactContent");
+    RBDiagDetail((UIViewController *)self);
 }
 
 static void RBHdrAppear(id self, SEL _cmd, BOOL animated) {
@@ -1944,6 +2206,111 @@ static void RBHdrAppear(id self, SEL _cmd, BOOL animated) {
     if (done) return;
     done = YES;
     RBDumpVC((UIViewController *)self, "MPRecentsContactHeader");
+}
+
+#pragma mark - 0.9.268 诊断：详情列表真实结构（只读，不改布局）
+
+/// 不加任何类名过滤，把所有子视图连同 UILabel 文本一起打出来。
+/// 之前 `RBDumpTree` 只打类名含 Recent/Call/Cell 的，日期标题那行整个被过滤掉了。
+static void RBDiagDumpAll(UIView *v, int depth, NSMutableString *buf) {
+    if (!v || depth > 5) return;
+    for (int i = 0; i < depth; i++) [buf appendString:@"  "];
+    [buf appendFormat:@"%@ %@", NSStringFromClass([v class]), NSStringFromCGRect(v.frame)];
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *l = (UILabel *)v;
+        NSString *t = l.text;
+        if (!t.length) t = l.attributedText.string;
+        if (t.length) [buf appendFormat:@" 「%@」fs=%.1f al=%ld", t, l.font.pointSize, (long)l.textAlignment];
+    } else if ([v isKindOfClass:[UIButton class]]) {
+        NSString *t = [(UIButton *)v titleForState:UIControlStateNormal];
+        if (t.length) [buf appendFormat:@" 「%@」", t];
+    }
+    [buf appendFormat:@" hid=%d a=%.2f\n", (int)v.hidden, v.alpha];
+    for (UIView *s in v.subviews) RBDiagDumpAll(s, depth + 1, buf);
+}
+
+static UIView *RBDiagFindDetails(UIView *root) {
+    if (!root) return nil;
+    if ([NSStringFromClass([root class]) isEqualToString:@"PHRecentCallDetailsView"]) return root;
+    for (UIView *s in root.subviews) {
+        UIView *r = RBDiagFindDetails(s);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static void RBDiagDetail(UIViewController *vc) {
+    @try {
+        UIView *details = RBDiagFindDetails(vc.view);
+        NSMutableString *buf = [NSMutableString string];
+        [buf appendString:@"==== [diag] 详情列表真实结构 ====\n"];
+        if (!details) {
+            [buf appendString:@"没找到 PHRecentCallDetailsView\n"];
+            RBLog(@"%@", buf);
+            return;
+        }
+        [buf appendString:@"-- 全量子树 --\n"];
+        RBDiagDumpAll(details, 0, buf);
+
+        [buf appendString:@"-- summaries --\n"];
+        id sums = nil;
+        @try { sums = [details valueForKey:@"summaries"]; } @catch (NSException *e) {}
+        [buf appendFormat:@"summaries class=%@ count=%lu\n",
+             sums ? NSStringFromClass([sums class]) : @"(nil)",
+             (unsigned long)([sums isKindOfClass:[NSArray class]] ? [(NSArray *)sums count] : 0)];
+        if ([sums isKindOfClass:[NSArray class]]) {
+            NSArray *arr = (NSArray *)sums;
+            for (NSUInteger i = 0; i < arr.count && i < 40; i++) {
+                id o = arr[i];
+                [buf appendFormat:@"  #%lu %@", (unsigned long)i, NSStringFromClass([o class])];
+                for (NSString *k in @[@"date", @"callDate", @"startDate", @"time", @"dateText"]) {
+                    @try {
+                        id val = [o valueForKey:k];
+                        if (val) [buf appendFormat:@" %@=%@", k, val];
+                    } @catch (NSException *e) {}
+                }
+                @try {
+                    id occ = [o valueForKey:@"callOccurrences"];
+                    if (occ) [buf appendFormat:@" occs=%lu", (unsigned long)[occ count]];
+                } @catch (NSException *e) {}
+                [buf appendString:@"\n"];
+            }
+        }
+
+        [buf appendString:@"-- 每行归属日期 --\n"];
+        int idx = 0;
+        for (UIView *v in details.subviews) {
+            NSString *cn = NSStringFromClass([v class]);
+            if (![cn isEqualToString:@"PHRecentCallDetailsItemView"]) continue;
+            NSString *uuid = nil, *timeText = nil;
+            @try { uuid = [v valueForKey:@"callUUID"]; } @catch (NSException *e) {}
+            @try { timeText = [v valueForKey:@"timeText"]; } @catch (NSException *e) {}
+            id kvDate = RBFirstRespondingValue(v, RBDateKeys());
+            NSDictionary *dbRec = uuid.length ? CACMRRecordForUUID(uuid) : nil;
+            id dbDate = dbRec[@"date"];
+            [buf appendFormat:@"  [%d] y=%.1f uuid=%@ time=%@ kvcDate=%@ dbDate=%@\n",
+                 idx++, v.frame.origin.y, uuid ?: @"(空)", timeText ?: @"(空)",
+                 ([kvDate isKindOfClass:[NSDate class]] ? kvDate : @"-"),
+                 ([dbDate isKindOfClass:[NSDate class]] ? dbDate : @"-")];
+        }
+
+        [buf appendString:@"-- 祖先链 --\n"];
+        UIView *p = details;
+        for (int i = 0; i < 6 && p; i++) {
+            [buf appendFormat:@"%@ frame=%@ bounds=%@\n", NSStringFromClass([p class]),
+                 NSStringFromCGRect(p.frame), NSStringFromCGRect(p.bounds)];
+            if ([p isKindOfClass:[UITableView class]]) {
+                UITableView *tv = (UITableView *)p;
+                [buf appendFormat:@"   rowHeight=%.1f contentSize=%.0fx%.0f delegate=%@ 段数=%ld\n",
+                     tv.rowHeight, tv.contentSize.width, tv.contentSize.height,
+                     NSStringFromClass([tv.delegate class]), (long)[tv numberOfSections]];
+            }
+            p = p.superview;
+        }
+        RBLog(@"%@", buf);
+    } @catch (NSException *e) {
+        RBLog(@"[diag] 异常 %@", e.reason ?: @"?");
+    }
 }
 
 #pragma mark - 对外入口
