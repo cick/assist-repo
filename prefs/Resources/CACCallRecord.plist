@@ -192,6 +192,51 @@
 		</dict>
 
 		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>label</key>
+			<string>免提静音</string>
+			<key>footerText</key>
+			<string>来电界面新增「免提静音」入口：点一下同时完成三件事——接听、切到外放、把自己的麦克风静音（只听不说，适合开车、开会或环境嘈杂时）。锁屏时按钮出现在原本「提醒我 / 信息」那一排的中间；解锁后在挂断键左侧。与上面的「免提接听」可以同时开启，互不影响；点它只作用于这一通电话。</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>label</key>
+			<string>锁屏显示免提静音</string>
+			<key>subtitle</key>
+			<string>锁屏来电时，在「提醒我 / 信息」中间显示一颗「免提静音」按钮。关掉立即从界面移除。</string>
+			<key>key</key>
+			<string>handsFreeMuteLock</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>label</key>
+			<string>解锁显示免提静音</string>
+			<key>subtitle</key>
+			<string>解锁来电（顶部横幅）时，在挂断键左侧显示「免提静音」按钮。关掉立即从界面移除。</string>
+			<key>key</key>
+			<string>handsFreeMuteUnlock</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+		</dict>
+
+		<dict>
 			<key>subtitle</key>
 			<string>录音列表里「周一」这类文字的颜色，点这一行选色，立即生效。</string>
 			<key>defaults</key>
@@ -603,6 +648,51 @@
 			<string>开启后，解锁来电界面在绿色接听键左边多一颗黄色「接听免提」键，点它直接免提接听。关掉立即还原原生界面。</string>
 			<key>key</key>
 			<string>handsFreeUnlock</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+		</dict>
+
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>label</key>
+			<string>免提静音</string>
+			<key>footerText</key>
+			<string>来电界面新增「免提静音」入口：点一下同时完成三件事——接听、切到外放、把自己的麦克风静音（只听不说，适合开车、开会或环境嘈杂时）。锁屏时按钮出现在原本「提醒我 / 信息」那一排的中间；解锁后在挂断键左侧。与上面的「免提接听」可以同时开启，互不影响；点它只作用于这一通电话。</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>label</key>
+			<string>锁屏显示免提静音</string>
+			<key>subtitle</key>
+			<string>锁屏来电时，在「提醒我 / 信息」中间显示一颗「免提静音」按钮。关掉立即从界面移除。</string>
+			<key>key</key>
+			<string>handsFreeMuteLock</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>label</key>
+			<string>解锁显示免提静音</string>
+			<key>subtitle</key>
+			<string>解锁来电（顶部横幅）时，在挂断键左侧显示「免提静音」按钮。关掉立即从界面移除。</string>
+			<key>key</key>
+			<string>handsFreeMuteUnlock</string>
 			<key>default</key>
 			<true/>
 			<key>defaults</key>

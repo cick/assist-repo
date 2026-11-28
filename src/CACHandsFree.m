@@ -24,8 +24,17 @@
 // 私有/运行时选择器：ARC 无法静态判断返回值所有权，这条告警没有意义
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
 
+/// 编译期声明（运行期由 CallKit 提供）。Class 变量上直接 alloc/init 时，
+/// 编译器不知道这两个初始化方法的签名，必须显式告诉它。
+@interface NSObject (CACCallKitInitShim)
+- (instancetype)initWithCallUUID:(id)uuid muted:(BOOL)muted;
+- (instancetype)initWithActions:(NSArray *)actions;
+@end
+
 static NSString *const kHFLockKey   = @"handsFreeLock";    // 锁屏免提接听
 static NSString *const kHFUnlockKey = @"handsFreeUnlock";  // 解锁免提接听
+static NSString *const kHFMuteLockKey   = @"handsFreeMuteLock";    // 锁屏免提静音
+static NSString *const kHFMuteUnlockKey = @"handsFreeMuteUnlock";  // 解锁免提静音
 
 static NSTimer *gHFTimer       = nil;
 static BOOL     gHFInstalled   = NO;
@@ -39,6 +48,11 @@ static UIView *gLockSliderView  = nil;
 static UIView *gLockNativeRef   = nil;    // 原生 slider（用于判断是否需要重排）
 static UIView *gUnlockBtnView   = nil;
 static UIView *gUnlockNativeRef = nil;    // 原生按钮条
+
+// ★ 0.9.262 免提静音：锁屏顶部那排中间一颗 + banner 挂断键左侧一颗
+static UIView *gMuteLockBtn      = nil;
+static UIView *gMuteLockNativeRef = nil;
+static UIView *gMuteUnlockBtn    = nil;
 // banner 三键排版：挪动原生红/绿键腾出中间位置，记录原 frame 供还原
 static UIView *gUnlockOrigDeclineView  = nil;
 static UIView *gUnlockOrigAnswerView   = nil;
@@ -48,6 +62,7 @@ static CGRect  gUnlockOrigAnswerFrame;   // 零初始化
 // 我们加的视图 tag —— 扫视图树时靠它区分「我们的」和「系统的」
 static const NSInteger kHFTagSlider = 0x4C4B0001;  // LK
 static const NSInteger kHFTagButton = 0x4C4B0002;  // BT
+static const NSInteger kHFTagMute   = 0x4C4B0003;  // MT（免提静音）
 
 #pragma mark - 日志（多路径）
 
@@ -343,13 +358,9 @@ static BOOL CACHFAnswerByTUCall(void) {
     }
 }
 
-/// 总入口：先打强制免提标记，再按可靠性顺序尝试原生接听
-static void CACHFTriggerAnswer(NSString *from) {
-    gHFAnswerSeq++;
-    CACHFLog(@"[ans] ★ 触发免提接听 from=%@ seq=%ld", from, (long)gHFAnswerSeq);
-
-    // ① 打标记（必须在接听前）—— audio route 会在接通后强制切免提
-    CACAudioRouteForceSpeakerForCurrentCall();
+/// 真正执行接听：找窗口 → 按可靠性顺序尝试（免提标记由调用方先打）
+static void CACHFAnswerNow(NSString *from) {
+    (void)from;
 
     // ② 找窗口
     UIWindow *win = nil;
@@ -373,6 +384,150 @@ static void CACHFTriggerAnswer(NSString *from) {
     if (CACHFAnswerByBottomBar(win))         return;
     if (CACHFAnswerByTUCall())               return;
     CACHFLog(@"[ans] 所有接听路径都失败");
+}
+
+/// 总入口：先打强制免提标记，再按可靠性顺序尝试原生接听
+static void CACHFTriggerAnswer(NSString *from) {
+    gHFAnswerSeq++;
+    CACHFLog(@"[ans] ★ 触发免提接听 from=%@ seq=%ld", from, (long)gHFAnswerSeq);
+
+    // ① 打标记（必须在接听前）—— audio route 会在接通后强制切免提
+    CACAudioRouteForceSpeakerForCurrentCall();
+
+    CACHFAnswerNow(from);
+}
+
+#pragma mark - 免提静音：接听 + 强制外放 + 麦克风静音（v0.9.262）
+
+/// 取当前来电的 TUCall（只服务系统电话；微信不在此列）。
+static id CACHFCurrentCall(void) {
+    @try {
+        Class cc = NSClassFromString(@"TUCallCenter");
+        if (!cc) return nil;
+        SEL sh = NSSelectorFromString(@"sharedInstance");
+        if (![cc respondsToSelector:sh]) return nil;
+        id center = ((id (*)(id, SEL))[cc methodForSelector:sh])(cc, sh);
+        if (!center) return nil;
+
+        for (NSString *k in @[@"frontmostCall", @"currentCall"]) {
+            SEL sel = NSSelectorFromString(k);
+            if (![center respondsToSelector:sel]) continue;
+            id c = ((id (*)(id, SEL))[center methodForSelector:sel])(center, sel);
+            if (c) return c;
+        }
+        for (NSString *k in @[@"currentAudioAndVideoCalls", @"currentCalls"]) {
+            id arr = nil;
+            @try { arr = [center valueForKey:k]; } @catch (NSException *e) {}
+            if ([arr isKindOfClass:[NSArray class]] && [(NSArray *)arr count])
+                return [(NSArray *)arr firstObject];
+        }
+    } @catch (NSException *e) {
+        CACHFLog(@"[mute] 取当前通话异常 %@", e.reason ?: @"?");
+    }
+    return nil;
+}
+
+/// 直接改 TUCall 的静音状态。
+/// ★ 参数是 BOOL，必须按方法签名走 NSInvocation —— 标量参数不能走 performSelector:。
+static BOOL CACHFMuteViaTUCall(id call, BOOL muted) {
+    for (NSString *sn in @[@"setMuted:", @"setMuted:reason:"]) {
+        SEL sel = NSSelectorFromString(sn);
+        if (![call respondsToSelector:sel]) continue;
+        @try {
+            NSMethodSignature *sig = [call methodSignatureForSelector:sel];
+            if (!sig) continue;
+            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+            [inv setTarget:call];
+            [inv setSelector:sel];
+            BOOL v = muted;
+            [inv setArgument:&v atIndex:2];
+            if (sig.numberOfArguments > 3) {
+                NSString *reason = @"callassist";
+                [inv setArgument:&reason atIndex:3];
+            }
+            [inv invoke];
+            CACHFLog(@"[mute] TUCall %@ -> %d", sn, (int)muted);
+            return YES;
+        } @catch (NSException *e) {
+            CACHFLog(@"[mute] TUCall %@ 异常 %@", sn, e.reason ?: @"?");
+        }
+    }
+    return NO;
+}
+
+/// 兜底：CallKit 公开事务（CXSetMutedCallAction），由系统电话 provider 执行。
+static BOOL CACHFMuteViaCallKit(id call, BOOL muted) {
+    id uuid = nil;
+    for (NSString *k in @[@"callUUID", @"uniqueProxyIdentifierUUID", @"UUID"]) {
+        @try { id v = [call valueForKey:k]; if (v) { uuid = v; break; } } @catch (NSException *e) {}
+    }
+    if (!uuid) { CACHFLog(@"[mute] 拿不到 callUUID，CallKit 路径跳过"); return NO; }
+    Class ac = NSClassFromString(@"CXSetMutedCallAction");
+    Class tc = NSClassFromString(@"CXTransaction");
+    Class cc = NSClassFromString(@"CXCallController");
+    if (!ac || !tc || !cc) { CACHFLog(@"[mute] 缺少 CallKit 类"); return NO; }
+    @try {
+        id action = [[ac alloc] initWithCallUUID:uuid muted:muted];
+        if (!action) return NO;
+        id tx = [[tc alloc] initWithActions:@[action]];
+        id ctrl = [[cc alloc] init];
+        SEL sel = NSSelectorFromString(@"requestTransaction:completion:");
+        if (![ctrl respondsToSelector:sel]) return NO;
+        NSMethodSignature *sig = [ctrl methodSignatureForSelector:sel];
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        [inv setTarget:ctrl];
+        [inv setSelector:sel];
+        [inv setArgument:&tx atIndex:2];
+        void (^done)(NSError *) = ^(NSError *e) {
+            CACHFLog(@"[mute] CXSetMutedCallAction muted=%d err=%@",
+                     (int)muted, e.localizedDescription ?: @"nil");
+        };
+        [inv setArgument:&done atIndex:3];
+        [inv invoke];
+        return YES;
+    } @catch (NSException *e) {
+        CACHFLog(@"[mute] CallKit 异常 %@", e.reason ?: @"?");
+        return NO;
+    }
+}
+
+/// 接通瞬间 provider 可能还没准备好，失败就隔 0.8s 再试，最多 4 次。
+static void CACHFAttemptMute(int attempt) {
+    @autoreleasepool {
+        id call = CACHFCurrentCall();
+        if (!call) {
+            CACHFLog(@"[mute] 第 %d 次：还拿不到通话对象", attempt);
+            if (attempt < 5) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
+            }
+            return;
+        }
+        BOOL ok = CACHFMuteViaTUCall(call, YES);
+        if (!ok) ok = CACHFMuteViaCallKit(call, YES);
+
+        BOOL nowMuted = NO;
+        @try { nowMuted = [[call valueForKey:@"muted"] boolValue]; } @catch (NSException *e) {}
+        CACHFLog(@"[mute] 第 %d 次 结果 ok=%d nowMuted=%d", attempt, (int)ok, (int)nowMuted);
+
+        if (!nowMuted && attempt < 4) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
+        }
+    }
+}
+
+static void CACHFTriggerMuteAnswer(NSString *from) {
+    gHFAnswerSeq++;
+    CACHFLog(@"[mute] ★ 触发免提静音 from=%@ seq=%ld", from, (long)gHFAnswerSeq);
+
+    // ① 先打「本通强制免提」标记（必须在接听前）
+    CACAudioRouteForceSpeakerForCurrentCall();
+    // ② 走和免提接听完全相同的原生接听路径
+    CACHFAnswerNow(from);
+    // ③ 接通后再把麦克风静音
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ CACHFAttemptMute(1); });
 }
 
 #pragma mark - 自定义控件：锁屏「免提接听」滑块
@@ -477,6 +632,7 @@ static BOOL    gHFSliderDragging = NO;
 @interface CACHFButtonTarget : NSObject
 + (instancetype)shared;
 - (void)tap;
+- (void)tapMute;
 @end
 @implementation CACHFButtonTarget
 + (instancetype)shared {
@@ -485,6 +641,7 @@ static BOOL    gHFSliderDragging = NO;
     return o;
 }
 - (void)tap { CACHFTriggerAnswer(@"解锁免提按钮"); }
+- (void)tapMute { CACHFTriggerMuteAnswer(@"免提静音按钮"); }
 @end
 
 static UIButton *CACHFMakeUnlockButtonFixed(CGRect frame) {
@@ -674,6 +831,181 @@ static void CACHFFindAnswerPair(UIWindow *win, UIView **answer, UIView **decline
     *decline = CACHFPickSmallest(dec);
 }
 
+#pragma mark - 免提静音控件（v0.9.262）
+
+/// 锁屏来电顶部那排的样式：图标在上、单行文字在下，透明底，不挡壁纸。
+@interface CACHFMuteTile : UIControl
+@end
+
+@implementation CACHFMuteTile
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.tag = kHFTagMute;
+    self.backgroundColor = [UIColor clearColor];
+    self.accessibilityLabel = @"免提静音";
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    self.userInteractionEnabled = YES;
+
+    CGFloat w = frame.size.width;
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:26
+                                                        weight:UIImageSymbolWeightRegular];
+    UIImage *img = [UIImage systemImageNamed:@"speaker.wave.2.fill" withConfiguration:cfg];
+    UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+    iv.tintColor = [UIColor whiteColor];
+    iv.contentMode = UIViewContentModeScaleAspectFit;
+    iv.userInteractionEnabled = NO;
+    iv.frame = CGRectMake((w - 34.0) / 2.0, 12.0, 34.0, 30.0);
+    [self addSubview:iv];
+
+    UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(0, CGRectGetMaxY(iv.frame) + 2.0, w, 20.0)];
+    lab.text = @"免提静音";
+    lab.textColor = [UIColor whiteColor];
+    lab.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    lab.textAlignment = NSTextAlignmentCenter;
+    lab.userInteractionEnabled = NO;
+    [self addSubview:lab];
+
+    [self addTarget:[CACHFButtonTarget shared]
+             action:@selector(tapMute)
+   forControlEvents:UIControlEventTouchUpInside];
+    return self;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    self.alpha = 0.55;
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
+    self.alpha = 1.0;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+    self.alpha = 1.0;
+}
+
+@end
+
+static void CACHFRemoveMuteLock(void) {
+    if (gMuteLockBtn) {
+        [gMuteLockBtn removeFromSuperview];
+        gMuteLockBtn = nil;
+        CACHFLog(@"[ui] 移除锁屏免提静音");
+    }
+    gMuteLockNativeRef = nil;
+}
+
+static void CACHFRemoveMuteUnlock(void) {
+    if (gMuteUnlockBtn) {
+        [gMuteUnlockBtn removeFromSuperview];
+        gMuteUnlockBtn = nil;
+        CACHFLog(@"[ui] 移除解锁免提静音");
+    }
+}
+
+/// 锁屏：插在「提醒我 / 信息」两颗 84pt 圆钮正中间。
+/// 这两颗的 accessibilityLabel 是空的，只能靠类名 PHBottomBarSupplementalButton + 屏幕位置认。
+static void CACHFPlaceMuteLock(UIWindow *win) {
+    if (!win) { CACHFRemoveMuteLock(); return; }
+    NSMutableArray<UIView *> *all = [NSMutableArray array];
+    CACHFCollectByClass(win, @"PHBottomBarSupplementalButton", all, 0);
+
+    NSMutableArray<UIView *> *vis = [NSMutableArray array];
+    for (UIView *v in all) {
+        if (v.tag == kHFTagMute) continue;
+        if (v.hidden || v.alpha <= 0.05) continue;
+        if (!CACHFOnScreen(v, win)) continue;
+        [vis addObject:v];
+    }
+    if (vis.count < 2) { CACHFRemoveMuteLock(); return; }
+
+    [vis sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = [a convertRect:a.bounds toView:win].origin.x;
+        CGFloat bx = [b convertRect:b.bounds toView:win].origin.x;
+        if (ax < bx) return NSOrderedAscending;
+        if (ax > bx) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+
+    UIView *left  = vis.firstObject;
+    UIView *right = vis.lastObject;
+    CGRect lr = [left convertRect:left.bounds toView:win];
+    CGRect rr = [right convertRect:right.bounds toView:win];
+    CGFloat side = MIN(lr.size.width, rr.size.width);
+    if (side < 60) { CACHFRemoveMuteLock(); return; }
+
+    CGFloat midX = (CGRectGetMidX(lr) + CGRectGetMidX(rr)) / 2.0;
+    CGFloat free = CGRectGetMinX(rr) - CGRectGetMaxX(lr);
+    CGFloat s2 = side;
+    if (free > 12 && free < side) s2 = MAX(56.0, free - 8.0);
+    CGRect f = CGRectMake(midX - s2 / 2.0,
+                          lr.origin.y + (lr.size.height - s2) / 2.0, s2, s2);
+
+    BOOL needNew = !gMuteLockBtn || gMuteLockBtn.superview != win;
+    if (needNew) {
+        [gMuteLockBtn removeFromSuperview];
+        gMuteLockBtn = [[CACHFMuteTile alloc] initWithFrame:f];
+        [win addSubview:gMuteLockBtn];
+        [win bringSubviewToFront:gMuteLockBtn];
+        gMuteLockNativeRef = left;
+        CACHFLog(@"[ui] 放置锁屏免提静音 frame=%@ 左=%@ 右=%@",
+                 NSStringFromCGRect(f), NSStringFromCGRect(lr), NSStringFromCGRect(rr));
+    } else {
+        gMuteLockBtn.frame = f;
+        [win bringSubviewToFront:gMuteLockBtn];
+    }
+}
+
+static UIButton *CACHFMakeMuteBannerButton(CGRect frame) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.tag = kHFTagMute;
+    b.frame = frame;
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22];
+    b.layer.cornerRadius = frame.size.height / 2.0;
+    b.clipsToBounds = YES;
+    b.accessibilityLabel = @"免提静音";
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:19
+                                                        weight:UIImageSymbolWeightMedium];
+    UIImage *img = [UIImage systemImageNamed:@"speaker.wave.2.fill" withConfiguration:cfg];
+    [b setImage:img forState:UIControlStateNormal];
+    b.tintColor = [UIColor whiteColor];
+    [b addTarget:[CACHFButtonTarget shared]
+          action:@selector(tapMute)
+forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+/// 解锁横幅：挂在「拒绝」键左侧（用户要求的位置）。
+/// ★ 必须在 CACHFPlaceUnlockButton 之后调用 —— 那颗拒绝键会被前一步挪位置。
+static void CACHFPlaceMuteUnlock(UIView *answer, UIView *decline) {
+    UIView *parent = answer.superview;
+    if (!parent || !decline || decline.superview != parent) { CACHFRemoveMuteUnlock(); return; }
+
+    CGRect dr = [decline convertRect:decline.bounds toView:parent];
+    CGFloat side = MAX(30.0, MIN(44.0, MIN(dr.size.width, dr.size.height)));
+    CGFloat gap = 8.0;
+    CGRect f = CGRectMake(CGRectGetMinX(dr) - gap - side,
+                          CGRectGetMidY(dr) - side / 2.0, side, side);
+
+    BOOL needNew = !gMuteUnlockBtn || gMuteUnlockBtn.superview != parent;
+    if (needNew) {
+        [gMuteUnlockBtn removeFromSuperview];
+        gMuteUnlockBtn = CACHFMakeMuteBannerButton(f);
+        [parent addSubview:gMuteUnlockBtn];
+        [parent bringSubviewToFront:gMuteUnlockBtn];
+        CACHFLog(@"[ui] 放置banner免提静音 frame=%@ 拒绝=%@ parent=%@ bounds=%@",
+                 NSStringFromCGRect(f), NSStringFromCGRect(dr),
+                 NSStringFromClass([parent class]), NSStringFromCGRect(parent.bounds));
+    } else {
+        gMuteUnlockBtn.frame = f;
+        [parent bringSubviewToFront:gMuteUnlockBtn];
+    }
+}
+
 #pragma mark - 视图树 dump（每通一次，便于真机精调）
 
 static void CACHFDumpWalk(UIView *v, int d, NSMutableString *out) {
@@ -707,25 +1039,31 @@ static void CACHFDumpTreeOnce(UIWindow *win) {
 static void CACHFTick(void) {
     @autoreleasepool {
         @try {
-            BOOL lockOn   = [CACPrefs boolForKey:kHFLockKey def:YES];
-            BOOL unlockOn = [CACPrefs boolForKey:kHFUnlockKey def:YES];
+            BOOL lockOn       = [CACPrefs boolForKey:kHFLockKey def:YES];
+            BOOL unlockOn     = [CACPrefs boolForKey:kHFUnlockKey def:YES];
+            BOOL muteLockOn   = [CACPrefs boolForKey:kHFMuteLockKey def:YES];
+            BOOL muteUnlockOn = [CACPrefs boolForKey:kHFMuteUnlockKey def:YES];
 
             // ★ v0.9.231：视频通话（微信视频 / FaceTime 视频）整条链路都不参与。
             //   先把我们自己加的视图撤干净，再直接返回 —— 系统视频界面保持原样。
             if (CACHFAnyVideoCall()) {
                 if (!gHFVideoSkip) {
                     gHFVideoSkip = YES;
-                    CACHFLog(@"[ui] 视频通话 → 不插入任何免提控件（保持系统界面原样）");
+                    CACHFLog(@"[ui] 视频通话 → 不插入任何免提/静音控件（保持系统界面原样）");
                 }
                 CACHFRemoveLock();
                 CACHFRemoveUnlock();
+                CACHFRemoveMuteLock();
+                CACHFRemoveMuteUnlock();
                 return;
             }
             gHFVideoSkip = NO;
 
-            if (!lockOn)   CACHFRemoveLock();
-            if (!unlockOn) CACHFRemoveUnlock();
-            if (!lockOn && !unlockOn) return;
+            if (!lockOn)       CACHFRemoveLock();
+            if (!unlockOn)     CACHFRemoveUnlock();
+            if (!muteLockOn)   CACHFRemoveMuteLock();
+            if (!muteUnlockOn) CACHFRemoveMuteUnlock();
+            if (!lockOn && !unlockOn && !muteLockOn && !muteUnlockOn) return;
 
             NSArray<UIWindow *> *wins = CACHFWindows();
             UIView *nativeSlider = nil;
@@ -750,7 +1088,7 @@ static void CACHFTick(void) {
                 if (nativeSlider && answerBtn) break;
             }
 
-            // ★ 有 PHActionSlider = 锁屏全屏来电：只放免提滑块，绝不出现黄圆钮
+            // ★ 有 PHActionSlider = 锁屏全屏来电：只放锁屏那套，绝不出现 banner 键
             BOOL lockMode = (nativeSlider != nil);
 
             if (nativeSlider || answerBtn) {
@@ -765,10 +1103,25 @@ static void CACHFTick(void) {
                 CACHFRemoveLock();
             }
 
+            // ★ 0.9.262 锁屏「免提静音」：插在「提醒我 / 信息」中间
+            if (muteLockOn && lockMode) {
+                CACHFPlaceMuteLock(incomingWin);
+            } else {
+                CACHFRemoveMuteLock();
+            }
+
             if (unlockOn && !lockMode && answerBtn) {
                 CACHFPlaceUnlockButton(answerBtn, declineBtn);
             } else {
                 CACHFRemoveUnlock();
+            }
+
+            // ★ 0.9.262 解锁「免提静音」：挂在拒绝键左侧。
+            //   必须放在 CACHFPlaceUnlockButton 之后 —— 拒绝键会被上一步挪位置。
+            if (muteUnlockOn && !lockMode && answerBtn && declineBtn) {
+                CACHFPlaceMuteUnlock(answerBtn, declineBtn);
+            } else {
+                CACHFRemoveMuteUnlock();
             }
 
             // 来电界面消失 → 本通结束，复位触发计数
@@ -779,6 +1132,8 @@ static void CACHFTick(void) {
                 }
                 CACHFRemoveLock();
                 CACHFRemoveUnlock();
+                CACHFRemoveMuteLock();
+                CACHFRemoveMuteUnlock();
             }
         } @catch (NSException *e) {
             CACHFLog(@"[tick] 异常 %@", e.reason ?: @"?");
@@ -797,9 +1152,11 @@ void CACHandsFreeInstall(void) {
     gHFInstalled = YES;
 
     CACHFDumpAPIs();
-    CACHFLog(@"[install] 锁屏开关=%d 解锁开关=%d",
+    CACHFLog(@"[install] 免提接听 锁屏=%d 解锁=%d ｜ 免提静音 锁屏=%d 解锁=%d",
              (int)[CACPrefs boolForKey:kHFLockKey def:YES],
-             (int)[CACPrefs boolForKey:kHFUnlockKey def:YES]);
+             (int)[CACPrefs boolForKey:kHFUnlockKey def:YES],
+             (int)[CACPrefs boolForKey:kHFMuteLockKey def:YES],
+             (int)[CACPrefs boolForKey:kHFMuteUnlockKey def:YES]);
 
     gHFTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES
                                                block:^(NSTimer *t) { (void)t; CACHFTick(); }];
