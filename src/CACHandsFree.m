@@ -573,14 +573,15 @@ static BOOL CACHFCallConnected(id call) {
     return NO;
 }
 
-/// ★ 真正让麦克风静音的唯一正确姿势：CXSetMutedCallAction。
-/// 它是由系统转给 **provider**（微信 / 电话）执行的，provider 才会真的关麦。
-/// 0.9.263 及以前先调 `TUCall setMuted:` —— 那只是把 CallKit 这一侧的状态位改了，
-/// 日志 nowMuted=1 但对方照样听得见，就是用户反馈的「点了没静音」。
-/// 所以现在：CallKit 动作为主，`setMuted:` 只在动作根本发不出去时兜底改 UI 状态。
+/// 静音执行：**以 `TUCall setMuted:` 为主**（0.9.262 起实测这条是真能让麦克风闭嘴的），
+/// CallKit 的 `CXSetMutedCallAction` 只作为“顺带通知 provider”的补充。
+/// ★ 0.9.264 的教训：当时为了“更正规”改成「等接通 + 只发 CX 动作」，
+///   结果 CX 动作发得出去（sent=1）但 provider 不执行，而原来有效的 setMuted: 被跳过，
+///   表现就是「只有免提、没有静音」。所以两条都必须发，且不能因为 isConnected 为假就不发。
+/// ★ 微信/电话在**接通那一刻会重置**静音状态，所以接通后要补发几次（每 1s 一次，共 6 次）。
 static void CACHFAttemptMute(int attempt) {
     @autoreleasepool {
-        if (attempt > 10) { CACHFLog(@"[mute] 放弃（重试 10 次仍未静音）"); return; }
+        if (attempt > 6) { CACHFLog(@"[mute] 静音补发结束"); return; }
         id call = CACHFCurrentCall();
         if (!call) {
             CACHFLog(@"[mute] 第 %d 次：还拿不到通话对象", attempt);
@@ -588,30 +589,17 @@ static void CACHFAttemptMute(int attempt) {
                            dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
             return;
         }
-        if (CACHFCallMuted(call)) {
-            CACHFLog(@"[mute] 已确认静音 muted=1（第 %d 次检查）", attempt);
-            return;
-        }
-        BOOL connected = CACHFCallConnected(call);
-        if (!connected && attempt < 9) {
-            // 未接通时 provider 会忽略静音动作，等接起来再发
-            CACHFLog(@"[mute] 第 %d 次：通话未接通，0.6s 后再静音", attempt);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
-            return;
-        }
 
-        BOOL sent = CACHFMuteViaCallKit(call, YES);
-        if (!sent) CACHFMuteViaTUCall(call, YES);   // 动作发不出去时至少把状态置上
+        BOOL viaTU = CACHFMuteViaTUCall(call, YES);      // 主路径：真的关麦
+        BOOL viaCX = CACHFMuteViaCallKit(call, YES);     // 辅助：同步 provider 的静音状态
         BOOL nowMuted = CACHFCallMuted(call);
-        CACHFLog(@"[mute] 第 %d 次 下发CX=%d connected=%d nowMuted=%d",
-                 attempt, (int)sent, (int)connected, (int)nowMuted);
+        CACHFLog(@"[mute] 第 %d 次 TU=%d CX=%d connected=%d nowMuted=%d",
+                 attempt, (int)viaTU, (int)viaCX,
+                 (int)CACHFCallConnected(call), (int)nowMuted);
 
-        if (!nowMuted) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+        if (attempt < 6) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ CACHFAttemptMute(attempt + 1); });
-        } else {
-            CACHFLog(@"[mute] ✅ 静音生效 muted=1");
         }
     }
 }
@@ -764,7 +752,7 @@ static UIButton *CACHFMakeRoundTextButton(NSString *text, CGRect frame,
     b.layer.shadowOffset = CGSizeMake(0, MAX(2.0, side * 0.05));
     // 用 UILabel 而不是 setTitle：UIButton 的多行 title 在小尺寸圆钮里行高不稳，
     // 两行「每行两个字」会被压成一行或裁掉。
-    CGFloat fs = MAX(11.0, MIN(19.0, side * 0.26));
+    CGFloat fs = MAX(10.0, MIN(18.0, side * 0.23));
     UILabel *lab = [[UILabel alloc] initWithFrame:b.bounds];
     lab.text = text;
     lab.textColor = [UIColor whiteColor];
