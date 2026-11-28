@@ -28,6 +28,7 @@
 /// 编译器不知道这两个初始化方法的签名，必须显式告诉它。
 @interface NSObject (CACCallKitInitShim)
 - (instancetype)initWithCallUUID:(id)uuid muted:(BOOL)muted;
+- (instancetype)initWithCallUUID:(id)uuid;      // CXAnswerCallAction
 - (instancetype)initWithActions:(NSArray *)actions;
 @end
 
@@ -49,15 +50,11 @@ static UIView *gLockNativeRef   = nil;    // 原生 slider（用于判断是否�
 static UIView *gUnlockBtnView   = nil;
 static UIView *gUnlockNativeRef = nil;    // 原生按钮条
 
-// ★ 0.9.262 免提静音：锁屏顶部那排中间一颗 + banner 挂断键左侧一颗
+// ★ 免提静音：锁屏「提醒我/信息」中间一颗红圆钮；横幅最左侧两颗红圆钮
+//   （0.9.263：红色圆形 + 两行文字，原生拒绝/接听键不再挪位置）
 static UIView *gMuteLockBtn      = nil;
 static UIView *gMuteLockNativeRef = nil;
 static UIView *gMuteUnlockBtn    = nil;
-// banner 三键排版：挪动原生红/绿键腾出中间位置，记录原 frame 供还原
-static UIView *gUnlockOrigDeclineView  = nil;
-static UIView *gUnlockOrigAnswerView   = nil;
-static CGRect  gUnlockOrigDeclineFrame;  // 零初始化
-static CGRect  gUnlockOrigAnswerFrame;   // 零初始化
 
 // 我们加的视图 tag —— 扫视图树时靠它区分「我们的」和「系统的」
 static const NSInteger kHFTagSlider = 0x4C4B0001;  // LK
@@ -358,9 +355,70 @@ static BOOL CACHFAnswerByTUCall(void) {
     }
 }
 
+static id CACHFCurrentCall(void);        // 定义在下方「免提静音」段
+static id CACHFCallUUID(id call);
+static BOOL CACHFOnScreen(UIView *v, UIWindow *win);
+static void CACHFFindAnswerPair(UIWindow *win, UIView **answer, UIView **decline);
+
+/// ★ 0.9.263：CallKit 标准接听。
+/// 为什么需要它：系统电话走「模拟点原生按钮 / slider delegate」都能接起来，
+/// 但**第三方 VoIP（微信语音/视频）不吃这套** —— delegate 调完 CallKit 界面收掉、
+/// 微信侧却没接通，几秒后又弹回来继续响（用户反馈「点免提静音就如图」）。
+/// CXAnswerCallAction 是 Apple 给所有 provider 的标准入口，微信这类只有在
+/// CallKit 层提交 action 才会真正接起。
+static BOOL CACHFAnswerViaCallKit(void) {
+    id call = CACHFCurrentCall();
+    if (!call) { CACHFLog(@"[ans] CallKit 接听：拿不到当前通话"); return NO; }
+    id uuid = CACHFCallUUID(call);
+    Class ac = NSClassFromString(@"CXAnswerCallAction");
+    Class tc = NSClassFromString(@"CXTransaction");
+    Class cc = NSClassFromString(@"CXCallController");
+    if (!uuid || !ac || !tc || !cc) {
+        CACHFLog(@"[ans] CallKit 接听：缺类/缺 uuid (uuid=%@)", uuid ? @"有" : @"无");
+        return NO;
+    }
+    @try {
+        id action = [[ac alloc] initWithCallUUID:uuid];
+        if (!action) return NO;
+        id tx = [[tc alloc] initWithActions:@[action]];
+        id ctrl = [[cc alloc] init];
+        SEL sel = NSSelectorFromString(@"requestTransaction:completion:");
+        if (![ctrl respondsToSelector:sel]) return NO;
+        NSMethodSignature *sig = [ctrl methodSignatureForSelector:sel];
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        [inv setTarget:ctrl];
+        [inv setSelector:sel];
+        [inv setArgument:&tx atIndex:2];
+        void (^done)(NSError *) = ^(NSError *e) {
+            CACHFLog(@"[ans] CXAnswerCallAction 回调 err=%@",
+                     e.localizedDescription ?: @"nil");
+        };
+        [inv setArgument:&done atIndex:3];
+        [inv invoke];
+        return YES;
+    } @catch (NSException *e) {
+        CACHFLog(@"[ans] CallKit 接听异常 %@", e.reason ?: @"?");
+        return NO;
+    }
+}
+
+/// 接听结果复核：2s 后原生「接听键」还在屏幕上 = 这通根本没接起来，
+/// 换 CallKit 再走一次。用界面判断而不是查 status —— 各家 provider 的状态枚举不一致。
+static void CACHFScheduleAnswerVerify(UIWindow *win, NSString *from) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIView *a = nil, *d = nil;
+        if (!win) return;
+        CACHFFindAnswerPair(win, &a, &d);
+        if (!a || !CACHFOnScreen(a, win)) return;   // 界面已收 → 接起来了
+        CACHFLog(@"[ans] 2s 后接听键仍在（from=%@）→ 判定没接起，改走 CallKit", from);
+        BOOL ok = CACHFAnswerViaCallKit();
+        CACHFLog(@"[ans] CallKit 接听提交 ok=%d", (int)ok);
+    });
+}
+
 /// 真正执行接听：找窗口 → 按可靠性顺序尝试（免提标记由调用方先打）
 static void CACHFAnswerNow(NSString *from) {
-    (void)from;
 
     // ② 找窗口
     UIWindow *win = nil;
@@ -379,11 +437,13 @@ static void CACHFAnswerNow(NSString *from) {
     }
 
     // ③ 依次尝试，成功即停
-    if (CACHFAnswerByControl(win, 0, YES)) return;
-    if (CACHFAnswerBySliderDelegate(win))    return;
-    if (CACHFAnswerByBottomBar(win))         return;
-    if (CACHFAnswerByTUCall())               return;
-    CACHFLog(@"[ans] 所有接听路径都失败");
+    BOOL ok = CACHFAnswerByControl(win, 0, YES);
+    if (!ok) ok = CACHFAnswerBySliderDelegate(win);
+    if (!ok) ok = CACHFAnswerByBottomBar(win);
+    if (!ok) ok = CACHFAnswerByTUCall();
+    if (!ok) ok = CACHFAnswerViaCallKit();
+    CACHFLog(@"[ans] 接听路径 ok=%d from=%@", (int)ok, from);
+    if (ok) CACHFScheduleAnswerVerify(win, from);
 }
 
 /// 总入口：先打强制免提标记，再按可靠性顺序尝试原生接听
@@ -427,6 +487,15 @@ static id CACHFCurrentCall(void) {
     return nil;
 }
 
+/// 从 TUCall 上取 callUUID（不同系统版本属性名不一样，逐个试）
+static id CACHFCallUUID(id call) {
+    if (!call) return nil;
+    for (NSString *k in @[@"callUUID", @"uniqueProxyIdentifierUUID", @"UUID"]) {
+        @try { id v = [call valueForKey:k]; if (v) return v; } @catch (NSException *e) {}
+    }
+    return nil;
+}
+
 /// 直接改 TUCall 的静音状态。
 /// ★ 参数是 BOOL，必须按方法签名走 NSInvocation —— 标量参数不能走 performSelector:。
 static BOOL CACHFMuteViaTUCall(id call, BOOL muted) {
@@ -457,10 +526,7 @@ static BOOL CACHFMuteViaTUCall(id call, BOOL muted) {
 
 /// 兜底：CallKit 公开事务（CXSetMutedCallAction），由系统电话 provider 执行。
 static BOOL CACHFMuteViaCallKit(id call, BOOL muted) {
-    id uuid = nil;
-    for (NSString *k in @[@"callUUID", @"uniqueProxyIdentifierUUID", @"UUID"]) {
-        @try { id v = [call valueForKey:k]; if (v) { uuid = v; break; } } @catch (NSException *e) {}
-    }
+    id uuid = CACHFCallUUID(call);
     if (!uuid) { CACHFLog(@"[mute] 拿不到 callUUID，CallKit 路径跳过"); return NO; }
     Class ac = NSClassFromString(@"CXSetMutedCallAction");
     Class tc = NSClassFromString(@"CXTransaction");
@@ -644,18 +710,46 @@ static BOOL    gHFSliderDragging = NO;
 - (void)tapMute { CACHFTriggerMuteAnswer(@"免提静音按钮"); }
 @end
 
-static UIButton *CACHFMakeUnlockButtonFixed(CGRect frame) {
+/// 红色圆钮底色（与原生「拒绝」同一色系）
+static UIColor *CACHFRedFill(void) {
+    return [UIColor colorWithRed:0.93 green:0.29 blue:0.25 alpha:1.0];
+}
+
+/// 红色圆钮 + 白色两行文字（每行两个字），文字居中。
+/// 锁屏「免提静音」、banner「免提静音 / 接听免提」统一用这个样式。
+static UIButton *CACHFMakeRoundTextButton(NSString *text, CGRect frame) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.tag = kHFTagButton;
     b.frame = frame;
-    b.backgroundColor = [UIColor colorWithRed:1.0 green:0.84 blue:0.0 alpha:1.0];
-    b.layer.cornerRadius = frame.size.height / 2.0;
-    b.clipsToBounds = YES;
-    [b setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-    [b setTitle:@"接听\n免提" forState:UIControlStateNormal];
-    b.titleLabel.numberOfLines = 2;
-    b.titleLabel.textAlignment = NSTextAlignmentCenter;
-    b.titleLabel.font = [UIFont boldSystemFontOfSize:MAX(9, MIN(13, frame.size.height * 0.28))];
+    CGFloat side = MIN(frame.size.width, frame.size.height);
+    b.backgroundColor = CACHFRedFill();
+    b.layer.cornerRadius = side / 2.0;
+    b.clipsToBounds = NO;
+    b.layer.shadowColor = [UIColor blackColor].CGColor;
+    b.layer.shadowOpacity = 0.30;
+    b.layer.shadowRadius = MAX(4.0, side * 0.12);
+    b.layer.shadowOffset = CGSizeMake(0, MAX(2.0, side * 0.05));
+    // 用 UILabel 而不是 setTitle：UIButton 的多行 title 在小尺寸圆钮里行高不稳，
+    // 两行「每行两个字」会被压成一行或裁掉。
+    CGFloat fs = MAX(10.0, MIN(18.0, side * 0.23));
+    UILabel *lab = [[UILabel alloc] initWithFrame:b.bounds];
+    lab.text = text;
+    lab.textColor = [UIColor whiteColor];
+    lab.font = [UIFont boldSystemFontOfSize:fs];
+    lab.textAlignment = NSTextAlignmentCenter;
+    lab.numberOfLines = 2;
+    lab.lineBreakMode = NSLineBreakByClipping;
+    lab.userInteractionEnabled = NO;
+    lab.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [b addSubview:lab];
+    b.accessibilityLabel = [text stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+    b.exclusiveTouch = YES;
+    return b;
+}
+
+static UIButton *CACHFMakeUnlockButtonFixed(CGRect frame) {
+    UIButton *b = CACHFMakeRoundTextButton(@"接听\n免提", frame);
+    b.tag = kHFTagButton;
+    b.accessibilityLabel = @"接听免提";
     [b addTarget:[CACHFButtonTarget shared]
           action:@selector(tap)
         forControlEvents:UIControlEventTouchUpInside];
@@ -674,19 +768,10 @@ static void CACHFRemoveLock(void) {
 }
 
 static void CACHFRemoveUnlock(void) {
-    // 先还原被挪动过的系统原生按钮，界面立刻恢复原样
-    if (gUnlockOrigDeclineView) {
-        gUnlockOrigDeclineView.frame = gUnlockOrigDeclineFrame;
-        gUnlockOrigDeclineView = nil;
-    }
-    if (gUnlockOrigAnswerView) {
-        gUnlockOrigAnswerView.frame = gUnlockOrigAnswerFrame;
-        gUnlockOrigAnswerView = nil;
-    }
     if (gUnlockBtnView) {
         [gUnlockBtnView removeFromSuperview];
         gUnlockBtnView = nil;
-        CACHFLog(@"[ui] 移除解锁免提按钮（原生键已还原）");
+        CACHFLog(@"[ui] 移除解锁免提按钮");
     }
     gUnlockNativeRef = nil;
 }
@@ -728,62 +813,86 @@ static void CACHFPlaceLockSlider(UIView *native, UIWindow *win) {
     }
 }
 
-/// 解锁/banner：把原生「拒绝」「接听」两颗键排到左右，中间插黄色「接听免提」
-/// ★ 必须只认「当前可见」的键：系统还保留一套 84x84 大键在窗口外(y=-106)，
-///   之前误选了它们，黄键被放到 y=-100 完全看不见。
+/// 解锁/banner：原生「拒绝 / 接听」保持系统原位，我们只在它们左侧加红圆钮。
+/// ★ 0.9.263 修正 0.9.262 的两个坑：
+///   1) 以前把原生拒绝键挪到 x=-20 —— 落在 PHBannerButtonsView(96pt) 的 bounds 之外，
+///      不但黄键排在屏幕外，连「挂断」都变得很难点；现在一颗原生键都不动。
+///   2) 我们自己的键也不再挂 PHBannerButtonsView，而是找能容下它们的祖先当宿主，
+///      否则 -68 这种位置收不到触摸（点了完全没反应 = 用户说的「解锁后没实现」）。
+static BOOL gBannerBailLogged = NO;   // 放不下时只写一次日志，避免 0.5s 刷屏
+
+static BOOL CACHFBannerFrames(UIView *decline, UIView **hostOut,
+                              CGRect *muteF, CGRect *hfF) {
+    if (!decline || !decline.window) return NO;
+    UIWindow *win = decline.window;
+    CGRect dr0 = [decline convertRect:decline.bounds toView:win];
+    CGFloat side = MIN(dr0.size.width, dr0.size.height);
+    if (side < 28.0 || side > 96.0) {
+        if (!gBannerBailLogged) {
+            gBannerBailLogged = YES;
+            CACHFLog(@"[ui] banner 拒绝键尺寸 %.0f 不在 28~96，暂不排红圆钮 frame=%@",
+                     side, NSStringFromCGRect(dr0));
+        }
+        return NO;   // 只处理 banner 那套小圆键
+    }
+    side = MAX(40.0, MIN(84.0, side));
+    CGFloat gap  = MAX(7.0, side * 0.2);
+    CGFloat needX = dr0.origin.x - 2.0 * (side + gap);
+
+    UIView *host = win;
+    UIView *node = decline.superview;
+    while (node && node != win) {
+        CGRect nb = [node convertRect:node.bounds toView:win];
+        if (CGRectGetMinX(nb) <= needX + 0.5 &&
+            CGRectGetMaxX(nb) >= CGRectGetMaxX(dr0) - 0.5 &&
+            CGRectGetMinY(nb) <= CGRectGetMinY(dr0) + 0.5 &&
+            CGRectGetMaxY(nb) >= CGRectGetMaxY(dr0) - 0.5) {
+            host = node;
+            break;
+        }
+        node = node.superview;
+    }
+
+    CGRect dr = [decline convertRect:decline.bounds toView:host];
+    CGFloat y = CGRectGetMidY(dr) - side / 2.0;
+    CGRect hf   = CGRectMake(CGRectGetMinX(dr) - side - gap, y, side, side);
+    CGRect mute = CGRectMake(CGRectGetMinX(hf) - side - gap, y, side, side);
+    if (CGRectGetMinX(mute) < 2.0) {             // 左边放不下（锁屏全屏那套 84pt 大键）
+        if (!gBannerBailLogged) {
+            gBannerBailLogged = YES;
+            CACHFLog(@"[ui] banner 左侧放不下 muteX=%.0f 拒绝=%@ host=%@",
+                     CGRectGetMinX(mute), NSStringFromCGRect(dr0), NSStringFromClass([host class]));
+        }
+        return NO;
+    }
+    gBannerBailLogged = NO;
+
+    if (hostOut) *hostOut = host;
+    if (muteF)   *muteF   = mute;
+    if (hfF)     *hfF     = hf;
+    return YES;
+}
+
+/// 「接听免提」：拒绝键左边第一颗
 static void CACHFPlaceUnlockButton(UIView *answer, UIView *decline) {
-    UIView *parent = answer.superview;
-    if (!parent || !decline || decline.superview != parent) return;
+    (void)answer;
+    UIView *host = nil; CGRect mf = CGRectZero, hf = CGRectZero;
+    if (!CACHFBannerFrames(decline, &host, &mf, &hf)) { CACHFRemoveUnlock(); return; }
 
-    CGRect ar = [answer convertRect:answer.bounds toView:parent];
-    CGRect dr = [decline convertRect:decline.bounds toView:parent];
-
-    CGFloat side = MIN(MIN(ar.size.width, ar.size.height),
-                       MIN(dr.size.width, dr.size.height));
-    side = MAX(36.0, MIN(44.0, side));
-    CGFloat gap = 8.0;
-    CGFloat left   = MIN(CGRectGetMinX(ar), CGRectGetMinX(dr));
-    CGFloat right  = MAX(CGRectGetMaxX(ar), CGRectGetMaxX(dr));
-    CGFloat cy     = (CGRectGetMidY(ar) + CGRectGetMidY(dr)) / 2.0;
-    CGFloat total  = side * 3 + gap * 2;
-    CGFloat x0     = (left + right - total) / 2.0;
-    // ★ banner 的按钮实际挂在零尺寸 UILabel 下，bounds.width=0，不能按它钳制
-    if (parent.bounds.size.width >= total + 8.0) {
-        x0 = MAX(4.0, MIN(x0, parent.bounds.size.width - total - 4.0));
-    }
-
-    CGRect dFrame = CGRectMake(x0, cy - dr.size.height / 2.0,
-                               dr.size.width, dr.size.height);
-    CGRect yFrame = CGRectMake(x0 + side + gap, cy - side / 2.0, side, side);
-    CGRect aFrame = CGRectMake(x0 + 2 * (side + gap), cy - ar.size.height / 2.0,
-                               ar.size.width, ar.size.height);
-
-    // 记下原始 frame（只记第一次），供关开关/通话结束时还原
-    if (gUnlockOrigDeclineView != decline) {
-        gUnlockOrigDeclineView  = decline;
-        gUnlockOrigDeclineFrame = decline.frame;
-    }
-    if (gUnlockOrigAnswerView != answer) {
-        gUnlockOrigAnswerView  = answer;
-        gUnlockOrigAnswerFrame = answer.frame;
-    }
-    decline.frame = dFrame;
-    answer.frame  = aFrame;
-
-    BOOL needNew = !gUnlockBtnView ||
-                   gUnlockBtnView.superview != parent ||
-                   gUnlockNativeRef != answer;
+    BOOL needNew = !gUnlockBtnView || gUnlockBtnView.superview != host;
     if (needNew) {
         [gUnlockBtnView removeFromSuperview];
-        gUnlockBtnView = CACHFMakeUnlockButtonFixed(yFrame);
-        [parent insertSubview:gUnlockBtnView aboveSubview:answer];
-        gUnlockNativeRef = answer;
-        CACHFLog(@"[ui] 放置banner黄键 frame=%@ 红=%@ 绿=%@ parent=%@",
-                 NSStringFromCGRect(yFrame), NSStringFromCGRect(dFrame),
-                 NSStringFromCGRect(aFrame), NSStringFromClass([parent class]));
+        gUnlockBtnView = CACHFMakeUnlockButtonFixed(hf);
+        [host addSubview:gUnlockBtnView];
+        CACHFLog(@"[ui] 放置banner免提接听 frame=%@ 拒绝=%@ host=%@ bounds=%@",
+                 NSStringFromCGRect(hf),
+                 NSStringFromCGRect([decline convertRect:decline.bounds toView:host]),
+                 NSStringFromClass([host class]), NSStringFromCGRect(host.bounds));
     } else {
-        gUnlockBtnView.frame = yFrame;
+        gUnlockBtnView.frame = hf;
     }
+    [host bringSubviewToFront:gUnlockBtnView];
+    gUnlockNativeRef = decline;
 }
 
 /// 控件是否真的落在窗口可见区（排除系统留在窗口外的那一套大按钮）
@@ -831,63 +940,7 @@ static void CACHFFindAnswerPair(UIWindow *win, UIView **answer, UIView **decline
     *decline = CACHFPickSmallest(dec);
 }
 
-#pragma mark - 免提静音控件（v0.9.262）
-
-/// 锁屏来电顶部那排的样式：图标在上、单行文字在下，透明底，不挡壁纸。
-@interface CACHFMuteTile : UIControl
-@end
-
-@implementation CACHFMuteTile
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (!self) return nil;
-    self.tag = kHFTagMute;
-    self.backgroundColor = [UIColor clearColor];
-    self.accessibilityLabel = @"免提静音";
-    self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.userInteractionEnabled = YES;
-
-    CGFloat w = frame.size.width;
-    UIImageSymbolConfiguration *cfg =
-        [UIImageSymbolConfiguration configurationWithPointSize:26
-                                                        weight:UIImageSymbolWeightRegular];
-    UIImage *img = [UIImage systemImageNamed:@"speaker.wave.2.fill" withConfiguration:cfg];
-    UIImageView *iv = [[UIImageView alloc] initWithImage:img];
-    iv.tintColor = [UIColor whiteColor];
-    iv.contentMode = UIViewContentModeScaleAspectFit;
-    iv.userInteractionEnabled = NO;
-    iv.frame = CGRectMake((w - 34.0) / 2.0, 12.0, 34.0, 30.0);
-    [self addSubview:iv];
-
-    UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(0, CGRectGetMaxY(iv.frame) + 2.0, w, 20.0)];
-    lab.text = @"免提静音";
-    lab.textColor = [UIColor whiteColor];
-    lab.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
-    lab.textAlignment = NSTextAlignmentCenter;
-    lab.userInteractionEnabled = NO;
-    [self addSubview:lab];
-
-    [self addTarget:[CACHFButtonTarget shared]
-             action:@selector(tapMute)
-   forControlEvents:UIControlEventTouchUpInside];
-    return self;
-}
-
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [super touchesBegan:touches withEvent:event];
-    self.alpha = 0.55;
-}
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [super touchesEnded:touches withEvent:event];
-    self.alpha = 1.0;
-}
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [super touchesCancelled:touches withEvent:event];
-    self.alpha = 1.0;
-}
-
-@end
+#pragma mark - 免提静音控件（0.9.263 红色圆钮）
 
 static void CACHFRemoveMuteLock(void) {
     if (gMuteLockBtn) {
@@ -906,25 +959,45 @@ static void CACHFRemoveMuteUnlock(void) {
     }
 }
 
-/// 锁屏：插在「提醒我 / 信息」两颗 84pt 圆钮正中间。
-/// 这两颗的 accessibilityLabel 是空的，只能靠类名 PHBottomBarSupplementalButton + 屏幕位置认。
-static void CACHFPlaceMuteLock(UIWindow *win) {
-    if (!win) { CACHFRemoveMuteLock(); return; }
-    NSMutableArray<UIView *> *all = [NSMutableArray array];
-    CACHFCollectByClass(win, @"PHBottomBarSupplementalButton", all, 0);
-
-    NSMutableArray<UIView *> *vis = [NSMutableArray array];
-    for (UIView *v in all) {
-        if (v.tag == kHFTagMute) continue;
-        if (v.hidden || v.alpha <= 0.05) continue;
-        if (!CACHFOnScreen(v, win)) continue;
-        [vis addObject:v];
+/// 锁屏那排「提醒我 / 信息」是否在屏上 —— 用它判断「当前是锁屏全屏来电」。
+/// ★ 微信这类第三方 VoIP 的锁屏来电**没有** PHActionSlider，0.9.262 只认滑动条，
+///   于是整条免提静音链路一次都没上过锁屏（用户截图里锁屏根本没有这个按钮）。
+static BOOL CACHFSupplementalVisible(void) {
+    int n = 0;
+    for (UIWindow *w in CACHFWindows()) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        NSMutableArray<UIView *> *all = [NSMutableArray array];
+        CACHFCollectByClass(w, @"PHBottomBarSupplementalButton", all, 0);
+        for (UIView *v in all) {
+            if (v.tag == kHFTagMute || v.hidden || v.alpha <= 0.05) continue;
+            if (CACHFOnScreen(v, w)) n++;
+        }
     }
-    if (vis.count < 2) { CACHFRemoveMuteLock(); return; }
+    return n >= 2;
+}
+
+/// 锁屏：插在「提醒我 / 信息」两颗 84pt 圆钮正中间，红色圆形、两行文字。
+/// 这两颗的 accessibilityLabel 是空的，只能靠类名 PHBottomBarSupplementalButton + 屏幕位置认。
+static void CACHFPlaceMuteLock(void) {
+    NSMutableArray<UIView *> *vis = [NSMutableArray array];
+    UIWindow *host = nil;
+    for (UIWindow *w in CACHFWindows()) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        NSMutableArray<UIView *> *all = [NSMutableArray array];
+        CACHFCollectByClass(w, @"PHBottomBarSupplementalButton", all, 0);
+        NSMutableArray<UIView *> *on = [NSMutableArray array];
+        for (UIView *v in all) {
+            if (v.tag == kHFTagMute || v.hidden || v.alpha <= 0.05) continue;
+            if (!CACHFOnScreen(v, w)) continue;
+            [on addObject:v];
+        }
+        if (on.count >= 2) { vis = on; host = w; break; }
+    }
+    if (vis.count < 2 || !host) { CACHFRemoveMuteLock(); return; }
 
     [vis sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-        CGFloat ax = [a convertRect:a.bounds toView:win].origin.x;
-        CGFloat bx = [b convertRect:b.bounds toView:win].origin.x;
+        CGFloat ax = [a convertRect:a.bounds toView:host].origin.x;
+        CGFloat bx = [b convertRect:b.bounds toView:host].origin.x;
         if (ax < bx) return NSOrderedAscending;
         if (ax > bx) return NSOrderedDescending;
         return NSOrderedSame;
@@ -932,78 +1005,66 @@ static void CACHFPlaceMuteLock(UIWindow *win) {
 
     UIView *left  = vis.firstObject;
     UIView *right = vis.lastObject;
-    CGRect lr = [left convertRect:left.bounds toView:win];
-    CGRect rr = [right convertRect:right.bounds toView:win];
+    CGRect lr = [left convertRect:left.bounds toView:host];
+    CGRect rr = [right convertRect:right.bounds toView:host];
+    if (fabs(CGRectGetMidY(lr) - CGRectGetMidY(rr)) > 12.0) {
+        CACHFRemoveMuteLock(); return;             // 不在同一排，别乱插
+    }
     CGFloat side = MIN(lr.size.width, rr.size.width);
-    if (side < 60) { CACHFRemoveMuteLock(); return; }
+    if (side < 60.0) { CACHFRemoveMuteLock(); return; }
 
     CGFloat midX = (CGRectGetMidX(lr) + CGRectGetMidX(rr)) / 2.0;
     CGFloat free = CGRectGetMinX(rr) - CGRectGetMaxX(lr);
     CGFloat s2 = side;
-    if (free > 12 && free < side) s2 = MAX(56.0, free - 8.0);
+    if (free > 12.0 && free < side) s2 = MAX(56.0, free - 8.0);
     CGRect f = CGRectMake(midX - s2 / 2.0,
                           lr.origin.y + (lr.size.height - s2) / 2.0, s2, s2);
 
-    BOOL needNew = !gMuteLockBtn || gMuteLockBtn.superview != win;
+    BOOL needNew = !gMuteLockBtn || gMuteLockBtn.superview != host;
     if (needNew) {
         [gMuteLockBtn removeFromSuperview];
-        gMuteLockBtn = [[CACHFMuteTile alloc] initWithFrame:f];
-        [win addSubview:gMuteLockBtn];
-        [win bringSubviewToFront:gMuteLockBtn];
+        UIButton *b = CACHFMakeRoundTextButton(@"免提\n静音", f);
+        b.tag = kHFTagMute;
+        b.accessibilityLabel = @"免提静音";
+        [b addTarget:[CACHFButtonTarget shared]
+              action:@selector(tapMute)
+    forControlEvents:UIControlEventTouchUpInside];
+        gMuteLockBtn = b;
+        [host addSubview:gMuteLockBtn];
         gMuteLockNativeRef = left;
-        CACHFLog(@"[ui] 放置锁屏免提静音 frame=%@ 左=%@ 右=%@",
-                 NSStringFromCGRect(f), NSStringFromCGRect(lr), NSStringFromCGRect(rr));
+        CACHFLog(@"[ui] 放置锁屏免提静音 frame=%@ 左=%@ 右=%@ win=%@",
+                 NSStringFromCGRect(f), NSStringFromCGRect(lr), NSStringFromCGRect(rr),
+                 NSStringFromClass([host class]));
     } else {
         gMuteLockBtn.frame = f;
-        [win bringSubviewToFront:gMuteLockBtn];
     }
+    [host bringSubviewToFront:gMuteLockBtn];
 }
 
-static UIButton *CACHFMakeMuteBannerButton(CGRect frame) {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-    b.tag = kHFTagMute;
-    b.frame = frame;
-    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22];
-    b.layer.cornerRadius = frame.size.height / 2.0;
-    b.clipsToBounds = YES;
-    b.accessibilityLabel = @"免提静音";
-    UIImageSymbolConfiguration *cfg =
-        [UIImageSymbolConfiguration configurationWithPointSize:19
-                                                        weight:UIImageSymbolWeightMedium];
-    UIImage *img = [UIImage systemImageNamed:@"speaker.wave.2.fill" withConfiguration:cfg];
-    [b setImage:img forState:UIControlStateNormal];
-    b.tintColor = [UIColor whiteColor];
-    [b addTarget:[CACHFButtonTarget shared]
-          action:@selector(tapMute)
-forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
-
-/// 解锁横幅：挂在「拒绝」键左侧（用户要求的位置）。
-/// ★ 必须在 CACHFPlaceUnlockButton 之后调用 —— 那颗拒绝键会被前一步挪位置。
+/// 解锁横幅：最左侧一颗，位置由 CACHFBannerFrames 统一算（拒绝键左边第二颗）
 static void CACHFPlaceMuteUnlock(UIView *answer, UIView *decline) {
-    UIView *parent = answer.superview;
-    if (!parent || !decline || decline.superview != parent) { CACHFRemoveMuteUnlock(); return; }
+    (void)answer;
+    UIView *host = nil; CGRect mf = CGRectZero, hf = CGRectZero;
+    if (!CACHFBannerFrames(decline, &host, &mf, &hf)) { CACHFRemoveMuteUnlock(); return; }
 
-    CGRect dr = [decline convertRect:decline.bounds toView:parent];
-    CGFloat side = MAX(30.0, MIN(44.0, MIN(dr.size.width, dr.size.height)));
-    CGFloat gap = 8.0;
-    CGRect f = CGRectMake(CGRectGetMinX(dr) - gap - side,
-                          CGRectGetMidY(dr) - side / 2.0, side, side);
-
-    BOOL needNew = !gMuteUnlockBtn || gMuteUnlockBtn.superview != parent;
+    BOOL needNew = !gMuteUnlockBtn || gMuteUnlockBtn.superview != host;
     if (needNew) {
         [gMuteUnlockBtn removeFromSuperview];
-        gMuteUnlockBtn = CACHFMakeMuteBannerButton(f);
-        [parent addSubview:gMuteUnlockBtn];
-        [parent bringSubviewToFront:gMuteUnlockBtn];
-        CACHFLog(@"[ui] 放置banner免提静音 frame=%@ 拒绝=%@ parent=%@ bounds=%@",
-                 NSStringFromCGRect(f), NSStringFromCGRect(dr),
-                 NSStringFromClass([parent class]), NSStringFromCGRect(parent.bounds));
+        UIButton *b = CACHFMakeRoundTextButton(@"免提\n静音", mf);
+        b.tag = kHFTagMute;
+        b.accessibilityLabel = @"免提静音";
+        [b addTarget:[CACHFButtonTarget shared]
+              action:@selector(tapMute)
+    forControlEvents:UIControlEventTouchUpInside];
+        gMuteUnlockBtn = b;
+        [host addSubview:gMuteUnlockBtn];
+        CACHFLog(@"[ui] 放置banner免提静音 frame=%@ host=%@ bounds=%@",
+                 NSStringFromCGRect(mf), NSStringFromClass([host class]),
+                 NSStringFromCGRect(host.bounds));
     } else {
-        gMuteUnlockBtn.frame = f;
-        [parent bringSubviewToFront:gMuteUnlockBtn];
+        gMuteUnlockBtn.frame = mf;
     }
+    [host bringSubviewToFront:gMuteUnlockBtn];
 }
 
 #pragma mark - 视图树 dump（每通一次，便于真机精调）
@@ -1088,8 +1149,10 @@ static void CACHFTick(void) {
                 if (nativeSlider && answerBtn) break;
             }
 
-            // ★ 有 PHActionSlider = 锁屏全屏来电：只放锁屏那套，绝不出现 banner 键
-            BOOL lockMode = (nativeSlider != nil);
+            // ★ 锁屏全屏来电的判定：
+            //   系统电话 = 有 PHActionSlider；第三方 VoIP（微信）= 没有滑动条，
+            //   但在屏上有「提醒我 / 信息」那一排。两者都算锁屏，绝不出现 banner 键。
+            BOOL lockMode = (nativeSlider != nil) || CACHFSupplementalVisible();
 
             if (nativeSlider || answerBtn) {
                 CACHFDumpTreeOnce(incomingWin);
@@ -1103,9 +1166,9 @@ static void CACHFTick(void) {
                 CACHFRemoveLock();
             }
 
-            // ★ 0.9.262 锁屏「免提静音」：插在「提醒我 / 信息」中间
+            // ★ 锁屏「免提静音」：插在「提醒我 / 信息」中间
             if (muteLockOn && lockMode) {
-                CACHFPlaceMuteLock(incomingWin);
+                CACHFPlaceMuteLock();
             } else {
                 CACHFRemoveMuteLock();
             }
@@ -1116,8 +1179,8 @@ static void CACHFTick(void) {
                 CACHFRemoveUnlock();
             }
 
-            // ★ 0.9.262 解锁「免提静音」：挂在拒绝键左侧。
-            //   必须放在 CACHFPlaceUnlockButton 之后 —— 拒绝键会被上一步挪位置。
+            // ★ 解锁「免提静音」：横幅最左侧（挂断键左侧第二颗），与「接听免提」同一套几何。
+            //   0.9.263 起原生键不再挪位置，两颗都按原生拒绝键换算，顺序无所谓。
             if (muteUnlockOn && !lockMode && answerBtn && declineBtn) {
                 CACHFPlaceMuteUnlock(answerBtn, declineBtn);
             } else {
