@@ -28,6 +28,8 @@
 #import "CACCallRecord.h"          // ★ v0.9.170：通话录音（指令端；采集在 root 守护进程）
 #import "CACRecPlayback.h"        // ★ v0.9.174：通话记录详情页内嵌录音播放条
 #import "CACRecordingsTab.h"       // ★ v0.9.184：录音文件列表替换语音留言 Tab
+#import "CACSuspendBar.h"         // ★ v0.9.282：悬浮底栏（图标胶囊）+ Tab 显隐
+#import "CACDialerBG.h"          // ★ v0.9.282：拨号键盘页背景（图片/视频）
 #import "CACCallerName.h"        // ★ v0.9.206：来电/去电/最近通话的名字（通讯录优先）
 #import "CACHandsFree.h"         // ★ v0.9.219：免提接听（锁屏滑块 / 解锁黄色键）
 #import "CACWeChatRec.h"       // ★ v0.9.223：微信视频自动录音检测端
@@ -235,6 +237,9 @@ static void CACStep(const char *tag) {
         // ★ v0.9.226：最近通话同号码归纳（只在 MobilePhone 生效，开关关=原生）
         @try { CACRecentsMergeInstall(); } @catch (NSException *e) {}
         @try { CACRecordingsTabInstall(); } @catch (NSException *e) {}
+        // ★ v0.9.282：悬浮底栏（只在 MobilePhone 生效）
+        @try { CACSuspendBarInstall(); } @catch (NSException *e) {}
+        @try { CACDialerBGInstall(); } @catch (NSException *e) {}
         CACStep("12-rectab-installed");
 
 

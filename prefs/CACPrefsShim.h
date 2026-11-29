@@ -49,4 +49,6 @@
 - (void)reloadSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated;
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier;
 - (id)readPreferenceValue:(PSSpecifier *)specifier;
+- (PSSpecifier *)specifierAtIndexPath:(NSIndexPath *)indexPath;
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath;
 @end

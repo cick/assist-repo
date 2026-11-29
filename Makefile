@@ -65,6 +65,8 @@ CallAssistStatusBar_FILES = src/Tweak.x \
                             src/CACCallRecord.m \
                             src/CACRecPlayback.m \
                             src/CACRecordingsTab.m \
+                            src/CACSuspendBar.m \
+                            src/CACDialerBG.m \
                             src/CACContacts.m \
                             src/CACCallerName.m \
                             src/CACAudioRoute.m \
@@ -83,7 +85,7 @@ BUNDLE_NAME = CACPrefs
 CACPrefs_FILES = prefs/CACControllers.m prefs/CACCells.m prefs/CACFormatEditor.m prefs/CACAppSchemes.m
 CACPrefs_INSTALL_PATH = /Library/PreferenceBundles
 CACPrefs_RESOURCE_DIRS = prefs/Resources
-CACPrefs_FRAMEWORKS = UIKit AVFoundation
+CACPrefs_FRAMEWORKS = UIKit AVFoundation PhotosUI
 CACPrefs_CFLAGS = -fobjc-arc -Wno-undeclared-selector -Wno-nullability-completeness -DCAC_VERSION='"$(CAC_VERSION)"'
 CACPrefs_LDFLAGS = -Wl,-undefined,dynamic_lookup
 

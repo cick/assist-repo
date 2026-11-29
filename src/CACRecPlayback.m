@@ -1050,12 +1050,14 @@ static UIImage *RBPlayGlyph(BOOL playing) {
     // ★ v0.9.246：以前按行宽百分比（w*0.34）算起点，388pt 和 372pt 两种行宽
     //   会算出不同 x，同一屏两行「分享」就错开了。改成固定左边距，
     //   只有行太窄时才回退，保证所有行左右严格对齐。
-    CGFloat playerX = 132.0;
-    if (playerX > w - 250.0) playerX = MAX(0.0, w - 250.0);
+    // ★ 0.9.276：左列三行文字占 0~60，播放器从 66 起；行高 52 时灰底给到 40
+    CGFloat playerX = 66.0;
+    if (playerX > w - 200.0) playerX = MAX(0.0, w - 200.0);
 
     // 播放器这一组的浅灰圆角底（放在最底层，不挡任何控件）
-    _pill.frame = CGRectMake(playerX - 6.0, (h - 26.0) / 2.0,
-                             w - (playerX - 6.0) - 2.0, 26.0);
+    CGFloat pillH = MIN(40.0, h - 6.0);
+    _pill.frame = CGRectMake(playerX - 6.0, (h - pillH) / 2.0,
+                             w - (playerX - 6.0) - 2.0, pillH);
     _shareBtn.frame = CGRectMake(playerX, (h - 20.0) / 2.0, shareW, 20.0);
     _playBtn.frame = CGRectMake(w - playW - 4.0, (h - playW) / 2.0, playW, playW);
 
@@ -1649,16 +1651,11 @@ static void RBUpdateTypeTagIn(UIView *itemView, id call, NSDictionary *dbRec, BO
         case RBDirectionOutgoing: text = @"去电"; bg = [UIColor systemGreenColor]; break;
         case RBDirectionIncoming: text = @"来电"; bg = [UIColor systemBlueColor]; break;
         case RBDirectionMissed:
+            // 0.9.279：未接也给 tag（红），不再让原生「未接来电」和 23:13 叠在一行
+            text = @"未接来电"; bg = [UIColor systemRedColor]; break;
         case RBDirectionDeclined:
-            // 参考图里未接/已取消行是原生文案（“已取消通话”），不额外加 tag。
-            tag.hidden = YES;
-            RBSetNativeStatusHidden(itemView, NO);
-            for (NSString *k in @[ @"_callTypeIconView", @"_callTypeImageView", @"_typeIconView" ]) {
-                UIView *v = nil;
-                @try { v = [itemView valueForKey:k]; } @catch (NSException *e) {}
-                if ([v isKindOfClass:[UIView class]]) v.hidden = NO;
-            }
-            return;
+            // 「已取消通话」5 个字会把左列撑爆，用「已取消」（灰）
+            text = @"已取消"; bg = [UIColor systemGrayColor]; break;
         default: tag.hidden = YES; RBSetNativeStatusHidden(itemView, NO); return;
     }
 
@@ -1723,6 +1720,68 @@ static void RBUpdateTypeTagIn(UIView *itemView, id call, NSDictionary *dbRec, BO
 
 static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
     RBUpdateTypeTagIn(itemView, call, dbRec, NO);
+}
+
+static const void *kRBDurKey  = &kRBDurKey;
+static const void *kRBPathKey = &kRBPathKey;
+
+/// 微信 VoIP 通话系统不下发 duration，原生那一行「时长」是空的。
+/// 这些行都有录音文件，用文件实际时长兜底（AVAudioPlayer 读头，结果缓存在 item 上）。
+static double RBAudioDurationAtPath(NSString *path) {
+    if (!path.length) return 0;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return 0;
+    NSError *err = nil;
+    AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path]
+                                                             error:&err];
+    if (!p) return 0;
+    double s = p.duration;
+    return (s > 0 && isfinite(s)) ? s : 0;
+}
+
+static NSString *RBDurationText(double sec) {
+    if (sec <= 0) return nil;
+    NSInteger s = (NSInteger)llround(sec);
+    if (s < 60) return [NSString stringWithFormat:@"%ld秒钟", (long)s];
+    return [NSString stringWithFormat:@"%ld分%ld秒", (long)(s / 60), (long)(s % 60)];
+}
+
+/// 原生给的是「4秒钟 / 1分20秒」这类真实时长；微信 VoIP 行常是空、空格、或 "0:00" 占位，
+/// 这些都要用录音文件时长替换掉。
+static BOOL RBTextLooksLikeDuration(NSString *t) {
+    if (!t.length) return NO;
+    NSString *s0 = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!s0.length) return NO;
+    if ([s0 isEqualToString:@"0:00"] || [s0 isEqualToString:@"00:00"]) return NO;
+    if ([s0 containsString:@"秒"] || [s0 containsString:@"分"]) return YES;
+    return NO;
+}
+
+static void RBEnsureItemDuration(UIView *item, NSString *path) {
+    UILabel *d = nil;
+    @try { d = [item valueForKey:@"durationAndDataLabel"]; } @catch (NSException *e) {}
+    if (!d) return;
+    NSString *cur = d.text.length ? d.text : d.attributedText.string;
+    if (RBTextLooksLikeDuration(cur)) return;     // 原生的真实时长优先
+    if (!path.length) return;
+
+    NSNumber *cached = objc_getAssociatedObject(item, kRBDurKey);
+    double sec = cached ? cached.doubleValue : 0;
+    if (sec <= 0) {
+        sec = RBAudioDurationAtPath(path);
+        if (sec > 0) objc_setAssociatedObject(item, kRBDurKey, @(sec), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSString *txt = RBDurationText(sec);
+    static int dbg = 0;
+    if (dbg < 6) {
+        dbg++;
+        RBLog(@"[dur] 原生='%@' path=%@ 文件=%.1fs -> %@", cur ?: @"(nil)",
+              path.lastPathComponent, sec, txt ?: @"(空)");
+    }
+    if (!txt) return;
+    d.attributedText = nil;
+    d.text = txt;
+    d.hidden = NO;
+    d.alpha = 1.0;
 }
 
 /// 分享按钮移到最左后，原生「9秒钟」如果也在 x=0 就会被压住，帮它让开。
@@ -1841,6 +1900,9 @@ static void RBConfigureItemView(UIView *itemView) {
     }
     NSString *stamp = RBStampTextOfDate(rowDate);
 
+    objc_setAssociatedObject(itemView, kRBPathKey, path, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    @try { RBEnsureItemDuration(itemView, path); } @catch (NSException *e) {}
+
     CACRecMiniBar *bar = objc_getAssociatedObject(itemView, kRBMiniKey);
     if (!path) {
         if (bar) {
@@ -1852,17 +1914,20 @@ static void RBConfigureItemView(UIView *itemView) {
     }
     if (bar && [bar.path isEqualToString:path]) {
         bar.stampText = stamp;   // 复用已有播放条也要把时间刷成本行的
+        CGFloat hh = CGRectGetHeight(itemView.bounds);
+        if (fabs(CGRectGetHeight(bar.frame) - hh) > 0.5 ||
+            fabs(CGRectGetWidth(bar.frame) - CGRectGetWidth(itemView.bounds)) > 0.5) {
+            bar.frame = CGRectMake(0, 0, CGRectGetWidth(itemView.bounds), hh);
+        }
         // ★ v0.9.246：系统重建详情行子视图时会把我们的播放条一起摘掉，
         //   但关联对象还留着。以前这里直接 return → 条永远回不来，
         //   用户看到的就是「同一行有时有录音、有时没有」。
         if (bar.superview != itemView) {
             [bar removeFromSuperview];
             CGFloat h2 = CGRectGetHeight(itemView.bounds);
-            CGFloat barH2 = 26.0;
-            bar.frame = CGRectMake(0, MAX(4.0, h2 - barH2 - 6.0),
-                                   CGRectGetWidth(itemView.bounds), barH2);
+            bar.frame = CGRectMake(0, 0, CGRectGetWidth(itemView.bounds), h2);
             bar.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-                                   UIViewAutoresizingFlexibleTopMargin;
+                                   UIViewAutoresizingFlexibleHeight;
             [itemView addSubview:bar];
             RBLog(@"播放条重新挂回 %@", path.lastPathComponent);
         }
@@ -1873,12 +1938,10 @@ static void RBConfigureItemView(UIView *itemView) {
     CACRecMiniBar *nb = [[CACRecMiniBar alloc] initWithPath:path];
     nb.stampText = stamp;
     CGFloat h = CGRectGetHeight(itemView.bounds);
-    CGFloat barH = 26.0;
-    // ★ v0.9.235：参考图是「整行一条」——分享在最左，播放器在右；
-    //   原来只占右侧 274pt，分享按钮跑到右边，和示例图不一致。
-    CGFloat y = MAX(4.0, h - barH - 6.0);
-    nb.frame = CGRectMake(0, y, CGRectGetWidth(itemView.bounds), barH);
-    nb.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    // ★ 0.9.276：左列已被我们接管成「时间/去电/时长」竖排，播放条必须整行铺满，
+    //   起点由内部 layoutSubviews 的 playerX 决定（66pt），不能再贴 item 底部。
+    nb.frame = CGRectMake(0, 0, CGRectGetWidth(itemView.bounds), h);
+    nb.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [itemView addSubview:nb];
     objc_setAssociatedObject(itemView, kRBMiniKey, nb, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     RBLog(@"✅ 行内播放条 %@ 行宽=%.0f", path.lastPathComponent, CGRectGetWidth(itemView.bounds));
@@ -1892,12 +1955,18 @@ static void RBConfigureItemView(UIView *itemView) {
 
 // 原生行距 30.333、行高 14.333 是固定的；日期标题只能在两组之间**插一段**，
 // 因此整块视图必须长高（每多一天 +34pt），再让外层自适应 cell 重新量高。
-static const CGFloat kDGRowH      = 14.333333;
-static const CGFloat kDGRowPitch  = 30.333333;
-static const CGFloat kDGTopPad    = 50.0;
-static const CGFloat kDGHeaderH   = 38.0;
+static const CGFloat kDGItemH     = 52.0;   // 行本身高度（左列三行：时间/方向/时长）
+static const CGFloat kDGRowPitch  = 56.0;   // 行与行之间（含 4pt 呼吸）
+static const CGFloat kDGTopPad    = 50.0;     // 原生给第一组标题预留的高度
+static const CGFloat kDGHeaderH   = 50.0;     // 卡片内标题区（日期 + 今天 星期六）
 static const CGFloat kDGBottomPad = 14.0;
+static const CGFloat kDGCardInset = 8.0;      // 卡片到内容区左右边距
+static const CGFloat kDGCardGap   = 12.0;     // 卡片之间露出的灰底
+static const CGFloat kDGCardRadius = 12.0;
+static const CGFloat kDGRowInset  = 12.0;     // 记录行在卡片内再缩进
+static const CGFloat kDGCardBottom = 4.0;
 static const NSInteger kDGTagHeader = 0xCA7C;
+static const NSInteger kDGTagCard   = 0xCA7D;
 /// 增高失败（约束没压住原生）就不再做分组偏移，保证页面永远不被裁切
 static BOOL gDGNoGrowth = NO;
 
@@ -1946,7 +2015,7 @@ static void RBDGStyleHeader(UILabel *lab, NSDate *date) {
     ps.lineSpacing = 2.0;
     NSMutableAttributedString *as =
         [[NSMutableAttributedString alloc] initWithString:RBDGDateText(date) attributes:@{
-            NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
+            NSFontAttributeName: [UIFont systemFontOfSize:16.5 weight:UIFontWeightSemibold],
             NSForegroundColorAttributeName: [UIColor labelColor],
             NSParagraphStyleAttributeName: ps
         }];
@@ -1954,7 +2023,7 @@ static void RBDGStyleHeader(UILabel *lab, NSDate *date) {
     if (sub.length) {
         [as appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:sub]
                                                                    attributes:@{
-            NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightRegular],
+            NSFontAttributeName: [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular],
             NSForegroundColorAttributeName: [UIColor secondaryLabelColor],
             NSParagraphStyleAttributeName: ps
         }]];
@@ -1985,8 +2054,11 @@ static void RBDGApply(UIView *details) {
     if (busy) return;
     busy = YES;
     @try {
+        // 整块底色换成系统分组灰，白卡片才浮得出来（设计稿：卡片之间露灰）
+        details.backgroundColor = [UIColor systemGroupedBackgroundColor];
+
         // 原生结构：UILabel(日期) 和 PHRecentCallDetailsItemView **交替**出现。
-        // 日期标签每行一个，但原生长度全堆在 (0,22) —— 这就是用户看到的“重叠”。
+        // 日期标签每行一个，但原生全堆在 (0,22) —— 这就是用户看到的“重叠”。
         NSMutableArray *items = [NSMutableArray array];
         NSMutableArray *labels = [NSMutableArray array];
         UILabel *pending = nil;
@@ -2020,63 +2092,141 @@ static void RBDGApply(UIView *details) {
 
         CGFloat w = CGRectGetWidth(details.bounds);
         if (w < 100.0) w = 372.0;
+        CGFloat cardW = w - kDGCardInset * 2.0;
+        if (cardW < 100.0) cardW = 100.0;
 
-        // ① 先按「不加标题」算基准高度，再算需要的高度
-        CGFloat baseH = kDGTopPad + (CGFloat)n * kDGRowPitch - kDGRowPitch + kDGRowH + kDGBottomPad;
-        NSUInteger needGroups = 1;
-        {
-            NSString *prev = nil;
-            for (NSUInteger i = 0; i < n; i++) {
-                NSDate *d = [dates[i] isKindOfClass:[NSDate class]] ? dates[i] : nil;
-                NSString *k = RBDGDayKey(d) ?: @"?";
-                if (!prev || ![k isEqualToString:prev]) { if (prev) needGroups++; prev = k; }
-            }
-        }
-        CGFloat needH = baseH + (needGroups > 1 ? (CGFloat)(needGroups - 1) * (kDGHeaderH + 6.0) : 0.0);
-        CGFloat oldH = CGRectGetHeight(details.frame);
-        // 高度还没涨上去时先按「临时布局」摆（不加标题占位，避免最后几行被裁掉）
-        BOOL canOffset = !gDGNoGrowth && (oldH + 1.0 >= needH);
-
-        CGFloat cursor = kDGTopPad;
-        NSString *curKey = nil;
-        NSUInteger groups = 0;
-        CGFloat lastRowY = kDGTopPad;
-
+        // ① 分组（同一天连续若干行）
+        NSMutableArray *gStart = [NSMutableArray array];
+        NSMutableArray *gDate  = [NSMutableArray array];
+        NSString *prevKey = nil;
         for (NSUInteger i = 0; i < n; i++) {
             NSDate *d = [dates[i] isKindOfClass:[NSDate class]] ? dates[i] : nil;
             NSString *key = RBDGDayKey(d) ?: @"?";
-            id labObj = labels[i];
-            UILabel *lab = [labObj isKindOfClass:[UILabel class]] ? labObj : nil;
+            if (!prevKey || ![key isEqualToString:prevKey]) {
+                [gStart addObject:@(i)];
+                [gDate addObject:(d ?: (id)[NSNull null])];
+                prevKey = key;
+            }
+        }
+        NSUInteger groups = gStart.count;
+        if (groups == 0) return;
 
-            if (!curKey || ![key isEqualToString:curKey]) {
-                curKey = key;
-                BOOL isFirst = (groups == 0);
-                CGFloat hy = isFirst ? 6.0 : (cursor + 6.0);
-                if (!isFirst && canOffset) cursor += (kDGHeaderH + 6.0);
-                if (lab) {
-                    if (isFirst || canOffset) {
-                        RBDGStyleHeader(lab, d);
-                        lab.hidden = NO;
-                        lab.frame = CGRectMake(8.0, hy, w - 16.0, kDGHeaderH);
-                    } else {
-                        lab.hidden = YES;   // 高度还没到位，先不显示，等下一轮
-                    }
+        // ② 完整排法（一组一张卡）需要的高度
+        CGFloat needH = 6.0;
+        for (NSUInteger g = 0; g < groups; g++) {
+            NSUInteger s0 = [gStart[g] unsignedIntegerValue];
+            NSUInteger e0 = (g + 1 < groups) ? [gStart[g + 1] unsignedIntegerValue] : n;
+            needH += kDGHeaderH + (CGFloat)(e0 - s0) * kDGRowPitch + kDGCardBottom;
+            if (g + 1 < groups) needH += kDGCardGap;
+        }
+        needH += kDGBottomPad;
+
+        CGFloat oldH = CGRectGetHeight(details.frame);
+        BOOL canOffset = !gDGNoGrowth && (oldH + 1.0 >= needH);
+        BOOL compact = !canOffset;      // 高度还没到位：全塞一张卡，绝不裁行
+        CGFloat compactH = kDGTopPad + (CGFloat)n * kDGRowPitch + kDGCardBottom;
+
+        // ③ 卡片背景（复用，数量按组）
+        NSUInteger cardNeed = compact ? 1 : groups;
+        NSMutableArray *cards = [NSMutableArray array];
+        for (UIView *v in details.subviews) if (v.tag == kDGTagCard) [cards addObject:v];
+        for (NSUInteger i = 0; i < cardNeed; i++) {
+            UIView *card = nil;
+            if (i < cards.count) {
+                card = cards[i];
+            } else {
+                card = [[UIView alloc] initWithFrame:CGRectZero];
+                card.tag = kDGTagCard;
+                card.userInteractionEnabled = NO;
+                card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+                card.layer.cornerRadius = kDGCardRadius;
+                card.layer.cornerCurve = kCACornerCurveContinuous;
+                [details insertSubview:card atIndex:0];
+                [cards addObject:card];
+            }
+            card.hidden = NO;
+        }
+        for (NSUInteger i = cardNeed; i < cards.count; i++) ((UIView *)cards[i]).hidden = YES;
+
+        // ④ 摆位
+        CGFloat cardTop = 6.0;
+        CGFloat lastRowY = kDGTopPad;
+        for (NSUInteger g = 0; g < groups; g++) {
+            NSUInteger s0 = [gStart[g] unsignedIntegerValue];
+            NSUInteger e0 = (g + 1 < groups) ? [gStart[g + 1] unsignedIntegerValue] : n;
+            NSDate *gd = [gDate[g] isKindOfClass:[NSDate class]] ? gDate[g] : nil;
+
+            CGFloat cTop = compact ? 6.0 : cardTop;
+            CGFloat cH   = compact ? compactH
+                                   : (kDGHeaderH + (CGFloat)(e0 - s0) * kDGRowPitch + kDGCardBottom);
+            UIView *card = (g < cards.count) ? cards[g] : nil;
+            if (card && !card.hidden) card.frame = CGRectMake(kDGCardInset, cTop, cardW, cH);
+
+            // 标题：每天只留第一行的 label 当组标题
+            id labObj = labels[s0];
+            UILabel *lab = [labObj isKindOfClass:[UILabel class]] ? labObj : nil;
+            if (lab) {
+                if (g == 0 || !compact) {
+                    RBDGStyleHeader(lab, gd);
+                    lab.hidden = NO;
+                    lab.frame = CGRectMake(kDGCardInset + kDGRowInset, cTop + 8.0,
+                                           cardW - kDGRowInset * 2.0, kDGHeaderH - 12.0);
+                } else {
+                    lab.hidden = YES;
                 }
-                groups++;
-            } else if (lab) {
-                lab.hidden = YES;           // 同一天的行不再重复显示日期
             }
 
-            UIView *iv = items[i];
-            iv.frame = CGRectMake(CGRectGetMinX(iv.frame), cursor,
-                                  CGRectGetWidth(iv.frame), kDGRowH);
-            lastRowY = cursor;
-            cursor += kDGRowPitch;
+            for (NSUInteger i = s0; i < e0; i++) {
+                UIView *iv = items[i];
+                CGFloat ry, ix, iw;
+                if (compact) {
+                    ry = kDGTopPad + (CGFloat)i * kDGRowPitch;
+                    ix = CGRectGetMinX(iv.frame);
+                    iw = CGRectGetWidth(iv.frame);
+                } else {
+                    ry = cTop + kDGHeaderH + (CGFloat)(i - s0) * kDGRowPitch;
+                    ix = kDGCardInset + kDGRowInset;
+                    iw = w - (kDGCardInset + kDGRowInset) * 2.0;
+                }
+                // ★ 绝不把行压成 14pt：item 内部是「时间 / 去电 / 时长」三行竖排，
+                //   压扁后三行会叠在一起（截图里 4秒钟 压住下一行 22:41 就是这个）。
+                CGFloat ih = CGRectGetHeight(iv.frame);
+                if (ih < kDGItemH) ih = kDGItemH;   // 原生只有 29pt，必须撑到 52
+                iv.frame = CGRectMake(ix, ry, iw, ih);
+                lastRowY = ry;
+                if (i > s0) {
+                    id o = labels[i];
+                    if ([o isKindOfClass:[UILabel class]]) ((UILabel *)o).hidden = YES;
+                }
+            }
+
+            if (!compact) cardTop = cTop + cH + kDGCardGap;
         }
 
-        CGFloat newH = lastRowY + kDGRowH + kDGBottomPad;
+        {
+            static int sDbg = 0;
+            if (sDbg < 4) {
+                sDbg++;
+                NSString *r0 = items.count ? NSStringFromCGRect(((UIView *)items[0]).frame) : @"-";
+                NSString *c0 = cards.count ? NSStringFromCGRect(((UIView *)cards[0]).frame) : @"-";
+                RBLog(@"[dg2] w=%.1f oldH=%.1f need=%.1f 组=%lu 行=%lu 首行=%@ 首卡=%@ pitch=%.1f",
+                      w, oldH, needH, (unsigned long)groups, (unsigned long)n, r0, c0, kDGRowPitch);
+            }
+        }
+
         if (needH > oldH + 1.0 && !gDGNoGrowth) {
-            // ② 只增高：用 required 约束钉住（原生直接赋 frame，autolayout 会在下一轮覆盖回来）
+            // ★ 0.9.274：同一个目标高度只请求一次。
+            //   否则 layoutSubviews → 改 frame/endUpdates → 又触发 layout 的闭环，
+            //   每秒重排几十次把主线程钉死，用户看到的是“详情页点不动 / 进不去”。
+            static __weak UIView *sGrowView = nil;
+            static CGFloat sGrowTarget = -1.0;
+            static BOOL sGrowDone = NO;
+            if (sGrowView != details) { sGrowView = details; sGrowTarget = -1.0; sGrowDone = NO; }
+            if (sGrowDone && fabs(sGrowTarget - needH) < 0.5) return;
+            sGrowTarget = needH;
+            sGrowDone = YES;
+
+            // ⑤ 只增高：用 required 约束钉住（原生直接赋 frame，autolayout 会在下一轮覆盖回来）
             static __weak UIView *sConstrainedView = nil;
             static NSLayoutConstraint *sHeightCon = nil;
             if (sConstrainedView != details) {
@@ -2123,11 +2273,11 @@ static void RBDGApply(UIView *details) {
                 UIView *cv = wp.superview;
                 UIView *cell = cv.superview;
                 RBLog(@"[dg] 1.2s 复核 details=%.1f wrapper=%.1f cell=%.1f 目标=%.1f 行末=%.1f",
-                      h, CGRectGetHeight(wp.frame), CGRectGetHeight(cell.frame), needH, newH);
+                      h, CGRectGetHeight(wp.frame), CGRectGetHeight(cell.frame), needH, lastRowY);
                 if (h + 1.0 < needH) {
                     // 原生把高度写回去了：放弃“分组占位”，改成紧凑排法，宁可没有组间标题也不能裁行
                     gDGNoGrowth = YES;
-                    RBLog(@"[dg] ⚠️ 增高没生效，退回不偏移排法");
+                    RBLog(@"[dg] ⚠️ 增高没生效，退回紧凑排法");
                     [d setNeedsLayout];
                 }
             });
@@ -2136,6 +2286,81 @@ static void RBDGApply(UIView *details) {
         RBLog(@"[dg] 分组异常 %@", e.reason ?: @"?");
     } @finally {
         busy = NO;
+    }
+}
+
+
+/// ★ 0.9.276：原生把「时间 / 去电 / 时长」三行塞进 14pt 高的行里，靠 AutoLayout
+///   互相挤压，结果三行叠在一起。这里直接把三个 label 从约束里摘出来，改成
+///   固定 frame 的竖排（与用户给的设计稿一致：大字时间、绿底方向、灰色时长）。
+/// 把「相对 item」的矩形换算到控件实际父视图的坐标系再赋值，
+/// 有些原生 label 不在 item 直属层级，直接写 frame 会偏移。
+static void RBSetFrameInItem(UIView *item, UIView *v, CGRect r) {
+    if (!v) return;
+    if (v.superview && v.superview != item) r = [item convertRect:r toView:v.superview];
+    v.frame = r;
+}
+
+static void RBFreeLabelLayout(UIView *lab) {
+    if (!lab) return;
+    UIView *host = lab.superview;
+    NSMutableArray *del = [NSMutableArray array];
+    if (host) {
+        for (NSLayoutConstraint *c in host.constraints) {
+            if (c.firstItem == lab || c.secondItem == lab) [del addObject:c];
+        }
+        if (del.count) [host removeConstraints:del];
+    }
+    if (lab.constraints.count) [lab removeConstraints:lab.constraints];
+    lab.translatesAutoresizingMaskIntoConstraints = YES;
+}
+
+static void RBLayoutItemLeftColumn(UIView *item) {
+    CGFloat h = CGRectGetHeight(item.bounds);
+    if (h < 40.0) return;              // 行还没被撑高，等下一轮
+    UILabel *t = nil, *s = nil, *d = nil;
+    @try { t = [item valueForKey:@"timeLabel"]; } @catch (NSException *e) {}
+    @try { s = [item valueForKey:@"statusLabel"]; } @catch (NSException *e) {}
+    @try { d = [item valueForKey:@"durationAndDataLabel"]; } @catch (NSException *e) {}
+    if (!t && !s && !d) return;
+
+    static const void *kFreed = &kFreed;
+    if (!objc_getAssociatedObject(item, kFreed)) {
+        RBFreeLabelLayout(t);
+        RBFreeLabelLayout(s);
+        RBFreeLabelLayout(d);
+        objc_setAssociatedObject(item, kFreed, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    const CGFloat colW = 60.0;
+    if (t) {
+        t.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightRegular];
+        t.textColor = [UIColor labelColor];
+        t.textAlignment = NSTextAlignmentLeft;
+        t.numberOfLines = 1;
+        RBSetFrameInItem(item, t, CGRectMake(0, 0, colW, 21.0));
+    }
+    // ★ 绿底「去电」是我们自己画的 RBTypeTagLabel（原生 statusLabel 已被隐藏），
+    //   上一版改错对象，绿块才会跑到播放条边上。
+    UILabel *tag = RBTypeTagLabel(item);
+    if (tag && !tag.hidden && tag.text.length) {
+        tag.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+        tag.textColor = [UIColor whiteColor];
+        tag.textAlignment = NSTextAlignmentCenter;
+        CGSize ts = [tag.text sizeWithAttributes:@{ NSFontAttributeName: tag.font }];
+        CGFloat tw = MIN(colW, MAX(31.0, ceil(ts.width) + 10.0));
+        RBSetFrameInItem(item, tag, CGRectMake(0, 21.5, tw, 15.0));
+        tag.layer.cornerRadius = 3.0;
+        tag.layer.masksToBounds = YES;
+    }
+    if (d) {
+        NSString *p0 = objc_getAssociatedObject(item, kRBPathKey);
+        @try { RBEnsureItemDuration(item, p0); } @catch (NSException *e) {}
+        d.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
+        d.textColor = [UIColor secondaryLabelColor];
+        d.textAlignment = NSTextAlignmentLeft;
+        d.numberOfLines = 1;
+        RBSetFrameInItem(item, d, CGRectMake(0, 38.0, colW, 13.0));
     }
 }
 
@@ -2163,6 +2388,8 @@ static void RBItemLayout(id self, SEL _cmd) {
     if (!dumpedItem) { dumpedItem = YES; RBDumpClassInfo([self class], "ItemView"); }
     @try { RBConfigureItemView((UIView *)self); }
     @catch (NSException *e) { RBLog(@"ItemView 配置异常: %@", e.reason); }
+    @try { RBLayoutItemLeftColumn((UIView *)self); }
+    @catch (NSException *e) { RBLog(@"ItemView 左列异常: %@", e.reason); }
 }
 
 static void RBDetailsLayout(id self, SEL _cmd) {
@@ -2174,7 +2401,13 @@ static void RBDetailsLayout(id self, SEL _cmd) {
     }
     // 每次布局后都重新按日期分组（原生会重排子视图，必须自己再压一遍）
     @try {
-        if ([CACPrefs boolForKey:@"recDateGroup" def:YES]) RBDGApply((UIView *)self);
+        if ([CACPrefs boolForKey:@"recDateGroup" def:YES]) {
+            RBDGApply((UIView *)self);
+        } else {
+            UIView *d = (UIView *)self;
+            d.backgroundColor = [UIColor clearColor];
+            for (UIView *v in [d.subviews copy]) if (v.tag == kDGTagCard) [v removeFromSuperview];
+        }
     } @catch (NSException *e) {
         RBLog(@"[dg] 入口异常 %@", e.reason ?: @"?");
     }

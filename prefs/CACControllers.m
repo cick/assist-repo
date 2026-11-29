@@ -34,6 +34,7 @@
 #import <CoreLocation/CoreLocation.h>
 #import <objc/message.h>   // v0.9.116：PSListController 的 tableView 没导出头文件   // （v0.9.35 起 GPS 改在 dylib/SpringBoard 取，设置侧不再直接使用）
 #import <AVFoundation/AVFoundation.h>   // ★ v0.9.146：录音列表播放
+#import <PhotosUI/PhotosUI.h>          // ★ v0.9.282：拨号背景「从相册选择」
 
 // ★ v0.9.172：版本号单一真理。Makefile 从 control 读出后以 -DCAC_VERSION 注入，
 //   设置页直接用它 —— 不再依赖 CACPrefs.bundle 的 Info.plist 手写版本
@@ -107,10 +108,14 @@ static NSString *CACPrefsVersionString(void) {
 
 #pragma mark - 基类
 
-@interface CACBaseListController : PSListController <UIColorPickerViewControllerDelegate> {
+@interface CACBaseListController : PSListController <UIColorPickerViewControllerDelegate, PHPickerViewControllerDelegate> {
     BOOL _cacGpsObsReady;     // GPS 结果监听是否已挂（每实例一次）
     BOOL _cacGpsSettled;      // 本次取定位是否已收到成功/失败回执（避免重复退回 IP）
 }
+// ★ 0.9.287：拨号背景页要接管取色结果，显式声明以便子类 super 调用
+- (void)cacApplyPickedUIColor:(UIColor *)color;
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController;
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController;
 @end
 
 // ★ v0.9.35：把 dylib 回传的 GPS 结果 Darwin 通知桥接成 NSNotification，便于实例方法处理。
@@ -121,6 +126,89 @@ static void CACWeatherGPSResultCB(CFNotificationCenterRef center, void *observer
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:note object:nil];
     });
+}
+
+#pragma mark - 拨号背景（工具）
+
+static NSString *CACDBGDirPath(void) {
+    return @"/var/jb/usr/share/callassist/DialerBG";
+}
+
+static NSArray<NSString *> *CACDBGExts(void) {
+    return @[ @"mp4", @"mov", @"m4v", @"jpg", @"jpeg", @"png", @"heic", @"webp" ];
+}
+
+static NSString *CACDBGCurrent(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACDBGDirPath();
+    for (NSString *e in CACDBGExts()) {
+        NSString *p = [dir stringByAppendingPathComponent:[@"bg" stringByAppendingPathExtension:e]];
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:NULL];
+    for (NSString *f in files) {
+        if ([CACDBGExts() containsObject:f.pathExtension.lowercaseString]) {
+            return [dir stringByAppendingPathComponent:f];
+        }
+    }
+    return nil;
+}
+
+static BOOL CACDBGIsVideo(NSString *path) {
+    NSString *e = path.pathExtension.lowercaseString;
+    return ([e isEqualToString:@"mp4"] || [e isEqualToString:@"mov"] || [e isEqualToString:@"m4v"]);
+}
+
+/// 视频背景在设置页右侧显示首帧缩略图（同步取帧，本地小文件，可接受）。
+static UIImage *CACDBGVideoThumb(NSString *path) {
+    if (!path.length) return nil;
+    UIImage *img = nil;
+    @try {
+        AVAsset *asset = [AVAsset assetWithURL:[NSURL fileURLWithPath:path]];
+        AVAssetImageGenerator *gen = [[AVAssetImageGenerator alloc] initWithAsset:asset];
+        gen.appliesPreferredTrackTransform = YES;
+        gen.maximumSize = CGSizeMake(160, 160);
+        gen.requestedTimeToleranceBefore = CMTimeMake(1, 10);
+        gen.requestedTimeToleranceAfter  = CMTimeMake(1, 10);
+        NSError *err = nil;
+        CGImageRef cg = [gen copyCGImageAtTime:CMTimeMake(2, 10) actualTime:NULL error:&err];
+        if (!cg) cg = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:&err];
+        if (cg) {
+            img = [UIImage imageWithCGImage:cg];
+            CGImageRelease(cg);
+        }
+    } @catch (NSException *e) {}
+    return img;
+}
+
+static id CACDBGReadValue(NSString *key, id def) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                    (__bridge CFStringRef)CACPrefsDomain);
+    if (v) return (__bridge_transfer id)v;
+    return def;
+}
+
+/// ★ 0.9.287：键帽文字色（与 dylib 里的默认值保持一致）
+static NSString *const CACDBGKeyColorDefault = @"#7FE3FF";
+
+static UIColor *CACDBGColorFromHex(NSString *hex) {
+    if (![hex isKindOfClass:[NSString class]]) return nil;
+    NSString *s = [hex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if ([s hasPrefix:@"#"]) s = [s substringFromIndex:1];
+    if (s.length != 6) return nil;
+    unsigned int v = 0;
+    if (![[NSScanner scannerWithString:s] scanHexInt:&v]) return nil;
+    return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0
+                           green:((v >>  8) & 0xFF) / 255.0
+                            blue:( v        & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
+static UIColor *CACDBGKeyColor(void) {
+    id v = CACDBGReadValue(@"dialerBGKeyColor", CACDBGKeyColorDefault);
+    UIColor *c = CACDBGColorFromHex([v isKindOfClass:[NSString class]] ? v : nil);
+    if (c) return c;
+    return [UIColor colorWithRed:0.498 green:0.890 blue:1.0 alpha:1.0];
 }
 
 @implementation CACBaseListController
@@ -301,6 +389,42 @@ static void CACWeatherGPSResultCB(CFNotificationCenterRef center, void *observer
     return loaded ?: @[];
 }
 
+- (UIView *)cacDialerBGThumb {
+    UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
+    iv.contentMode = UIViewContentModeScaleAspectFill;
+    iv.clipsToBounds = YES;
+    iv.layer.cornerRadius = 9.0;
+    iv.layer.cornerCurve = kCACornerCurveContinuous;
+    iv.backgroundColor = [UIColor tertiarySystemFillColor];
+
+    NSString *path = CACDBGCurrent();
+    UIImage *img = nil;
+    if (path.length) {
+        img = CACDBGIsVideo(path) ? CACDBGVideoThumb(path)
+                                  : [UIImage imageWithContentsOfFile:path];
+    }
+    if (img) {
+        iv.image = img;
+    } else {
+        iv.contentMode = UIViewContentModeCenter;
+        iv.image = [UIImage systemImageNamed:@"photo.on.rectangle.angled"];
+        iv.tintColor = [UIColor tertiaryLabelColor];
+    }
+    return iv;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [super tableView:tv cellForRowAtIndexPath:ip];
+    @try {
+        PSSpecifier *sp = [self specifierAtIndexPath:ip];
+        NSString *lab = [sp propertyForKey:@"label"];
+        if ([lab isKindOfClass:[NSString class]] && [lab hasPrefix:@"选择背景"]) {
+            cell.accessoryView = [self cacDialerBGThumb];
+        }
+    } @catch (NSException *e) {}
+    return cell;
+}
+
 #pragma mark 偏好读写（强制走自己的 domain）
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
@@ -360,6 +484,10 @@ static void CACWeatherGPSResultCB(CFNotificationCenterRef center, void *observer
 - (void)recOpenFilza  { [self recOpenFilza:nil]; }
 - (void)recShareAll   { [self recShareAll:nil]; }
 - (void)blkCopyDB     { [self blkCopyDB:nil]; }
+- (void)dialerBGChoose  { [self dialerBGChoose:nil]; }
+- (void)dialerBGPreview { [self dialerBGPreview:nil]; }
+- (void)dialerBGClear   { [self dialerBGClear:nil]; }
+- (void)dialerBGOpenDir { [self dialerBGOpenDir:nil]; }
 
 // 统一写偏好 + 通知 dylib
 - (void)cacWriteValue:(id)value forKey:(NSString *)key {
@@ -833,6 +961,164 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
         vc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds),
                                                                  CGRectGetMidY(self.view.bounds), 1, 1);
         [self presentViewController:vc animated:YES completion:nil];
+    } @catch (NSException *e) {}
+}
+
+- (BOOL)cacImportDialerBG:(NSURL *)url error:(NSError **)outErr {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACDBGDirPath();
+    if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES
+                        attributes:nil error:outErr]) return NO;
+    for (NSString *e in CACDBGExts()) {
+        [fm removeItemAtPath:[dir stringByAppendingPathComponent:
+                              [@"bg" stringByAppendingPathExtension:e]] error:NULL];
+    }
+    NSString *ext = url.pathExtension.lowercaseString;
+    if (!ext.length || ![CACDBGExts() containsObject:ext]) ext = @"mp4";
+    NSString *dst = [dir stringByAppendingPathComponent:[@"bg" stringByAppendingPathExtension:ext]];
+    if (![fm copyItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:outErr]) return NO;
+    [fm setAttributes:@{ NSFilePosixPermissions : @0644 } ofItemAtPath:dst error:NULL];
+    return YES;
+}
+
+- (void)dialerBGChoose:(PSSpecifier *)specifier {
+    (void)specifier;
+    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+    cfg.filter = [PHPickerFilter anyFilterMatchingSubfilters:
+                  @[ PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter ]];
+    cfg.selectionLimit = 1;
+    PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    p.delegate = self;
+    @try {
+        [self presentViewController:p animated:YES completion:nil];
+    } @catch (NSException *e) {
+        [self cacToast:@"打不开相册选择器"];
+    }
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if (results.count == 0) return;
+    PHPickerResult *r = results.firstObject;
+    NSItemProvider *prov = r.itemProvider;
+    BOOL movie = [prov hasItemConformingToTypeIdentifier:@"public.movie"];
+    NSString *typeId = movie ? @"public.movie" : @"public.image";
+    __weak typeof(self) ws = self;
+    [prov loadFileRepresentationForTypeIdentifier:typeId
+                                completionHandler:^(NSURL *url, NSError *error) {
+        if (!url) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [ws cacToast:[NSString stringWithFormat:@"读取素材失败：%@",
+                              error.localizedDescription ?: @"未知错误"]];
+            });
+            return;
+        }
+        NSError *err = nil;
+        BOOL ok = [ws cacImportDialerBG:url error:&err];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!ok) {
+                [ws cacToast:[NSString stringWithFormat:@"写入素材目录失败：%@",
+                              err.localizedDescription ?: @"权限不足"]];
+                return;
+            }
+            [ws cacWriteValue:@YES forKey:@"dialerBGEnable"];
+            [ws reloadSpecifiers];
+            [ws cacToast:@"已应用，去「拨号键盘」看看效果"];
+        });
+    }];
+}
+
+- (void)dialerBGPreview:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSString *path = CACDBGCurrent();
+    if (!path.length) { [self cacToast:@"还没有背景素材，先点「选择背景」"]; return; }
+
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.view.backgroundColor = [UIColor blackColor];
+    vc.modalPresentationStyle = UIModalPresentationFullScreen;
+
+    CGFloat dim = [CACDBGReadValue(@"dialerBGDim", @0.15) doubleValue];
+    CGFloat alpha = [CACDBGReadValue(@"dialerBGAlpha", @1.0) doubleValue];
+    NSInteger mode = [CACDBGReadValue(@"dialerBGMode", @0) integerValue];
+
+    UIView *host = [[UIView alloc] initWithFrame:vc.view.bounds];
+    host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    host.alpha = MAX(0.0, MIN(1.0, alpha));
+    host.clipsToBounds = YES;
+    [vc.view addSubview:host];
+
+    if (CACDBGIsVideo(path)) {
+        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:path]];
+        AVQueuePlayer *q = [AVQueuePlayer queuePlayerWithItems:@[ item ]];
+        q.muted = YES;
+        AVPlayerLooper *looper = [AVPlayerLooper playerLooperWithPlayer:q templateItem:item];
+        AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:q];
+        layer.frame = host.bounds;
+        layer.videoGravity = (mode == 1) ? AVLayerVideoGravityResizeAspect
+                                         : AVLayerVideoGravityResizeAspectFill;
+        [host.layer addSublayer:layer];
+        [q play];
+        objc_setAssociatedObject(vc, "cacDBGPreviewPlayer", q, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, "cacDBGPreviewLooper", looper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:host.bounds];
+        iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        iv.contentMode = (mode == 1) ? UIViewContentModeScaleAspectFit
+                                     : UIViewContentModeScaleAspectFill;
+        iv.clipsToBounds = YES;
+        iv.image = [UIImage imageWithContentsOfFile:path];
+        [host addSubview:iv];
+    }
+
+    UIView *dimV = [[UIView alloc] initWithFrame:vc.view.bounds];
+    dimV.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    dimV.backgroundColor = [UIColor blackColor];
+    dimV.alpha = MAX(0.0, MIN(1.0, dim));
+    dimV.userInteractionEnabled = NO;
+    [vc.view addSubview:dimV];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(CGRectGetWidth(vc.view.bounds) - 78.0, 52.0, 62.0, 40.0);
+    close.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    [close addTarget:self action:@selector(cacCloseDialerPreview)
+    forControlEvents:UIControlEventTouchUpInside];
+    [vc.view addSubview:close];
+
+    @try {
+        [self presentViewController:vc animated:YES completion:nil];
+    } @catch (NSException *e) {}
+}
+
+- (void)cacCloseDialerPreview {
+    @try { [self dismissViewControllerAnimated:YES completion:nil]; } @catch (NSException *e) {}
+}
+
+- (void)dialerBGClear:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACDBGDirPath();
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:NULL] ?: @[];
+    NSUInteger n = 0;
+    for (NSString *f in files) {
+        if (![CACDBGExts() containsObject:f.pathExtension.lowercaseString]) continue;
+        if ([fm removeItemAtPath:[dir stringByAppendingPathComponent:f] error:NULL]) n++;
+    }
+    [self cacWriteDict:@{ @"dialerBGEnable" : @NO }];
+    [self reloadSpecifiers];
+    [self cacToast:[NSString stringWithFormat:@"已清理 %lu 个素材，并关闭拨号背景",
+                    (unsigned long)n]];
+}
+
+- (void)dialerBGOpenDir:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:CACDBGDirPath() withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSURL *u = [NSURL URLWithString:[@"filza://" stringByAppendingString:CACDBGDirPath()]];
+    @try {
+        if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
     } @catch (NSException *e) {}
 }
 
@@ -2727,6 +3013,135 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
 @end
 
 @interface CACCallRecord : CACBaseListController
+@end
+
+@interface CACSuspendBar : CACBaseListController
+@end
+
+@implementation CACSuspendBar
+- (NSString *)cacPlistName { return @"CACSuspendBar"; }
+@end
+
+@interface CACDialerBG : CACBaseListController
+@property (nonatomic, assign) BOOL cacPickingKeyColor;
+@end
+
+@implementation CACDialerBG
+- (NSString *)cacPlistName { return @"CACDialerBG"; }
+
+#pragma mark 键帽文字颜色
+
+- (UIView *)cacKeyColorSwatch {
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 26, 26)];
+    dot.backgroundColor = CACDBGKeyColor();
+    dot.layer.cornerRadius = 13.0;
+    dot.layer.cornerCurve = kCACornerCurveContinuous;
+    dot.layer.borderWidth = 0.8;
+    dot.layer.borderColor = [UIColor separatorColor].CGColor;
+    dot.userInteractionEnabled = NO;
+    return dot;
+}
+
+- (void)dialerBGKeyColorPick { [self dialerBGKeyColorPick:nil]; }
+
+- (void)dialerBGKeyColorPick:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSArray<NSArray<NSString *> *> *presets = @[
+        @[ @"冰川蓝", @"#7FE3FF" ],
+        @[ @"暖金",   @"#FFD166" ],
+        @[ @"薄荷绿", @"#5EF2B2" ],
+        @[ @"樱粉",   @"#FF9EC4" ],
+        @[ @"薰衣草", @"#BFA8FF" ],
+        @[ @"珊瑚橙", @"#FF8A65" ],
+        @[ @"纯白",   @"#FFFFFF" ],
+    ];
+    UIAlertController *a =
+        [UIAlertController alertControllerWithTitle:@"键帽文字颜色"
+                                            message:@"仅「启用拨号背景」时生效，关闭后自动还原原生配色"
+                                     preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    for (NSArray<NSString *> *p in presets) {
+        NSString *name = p[0], *hex = p[1];
+        [a addAction:[UIAlertAction actionWithTitle:name
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *act) {
+            __strong typeof(weakSelf) self = weakSelf;
+            [self cacWriteValue:hex forKey:@"dialerBGKeyColor"];
+            [self reloadSpecifiers];
+            [self cacToast:[NSString stringWithFormat:@"键帽颜色已设为 %@", name]];
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"自定义颜色…"
+                                          style:UIAlertActionStyleDefault
+                                        handler:^(UIAlertAction *act) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self cacPresentKeyColorPicker];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"恢复默认（冰川蓝）"
+                                          style:UIAlertActionStyleDestructive
+                                        handler:^(UIAlertAction *act) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self cacWriteValue:@"" forKey:@"dialerBGKeyColor"];
+        [self reloadSpecifiers];
+        [self cacToast:@"已恢复默认颜色"];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView = self.view;
+    a.popoverPresentationController.sourceRect =
+        CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)cacPresentKeyColorPicker {
+    if (@available(iOS 14.0, *)) {
+        UIColorPickerViewController *p = [UIColorPickerViewController new];
+        p.supportsAlpha = NO;
+        p.selectedColor = CACDBGKeyColor();
+        p.delegate = self;
+        self.cacPickingKeyColor = YES;
+        p.modalPresentationStyle = UIModalPresentationPopover;
+        p.popoverPresentationController.sourceView = self.view;
+        p.popoverPresentationController.sourceRect =
+            CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+        [self presentViewController:p animated:YES completion:nil];
+        return;
+    }
+    [self cacToast:@"当前系统版本不支持取色器"];
+}
+
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
+    if (self.cacPickingKeyColor) return;      // 拖动过程中不写，松手再落盘，避免反复刷新
+    [super colorPickerViewControllerDidSelectColor:viewController];
+}
+
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
+    [super colorPickerViewControllerDidFinish:viewController];
+    self.cacPickingKeyColor = NO;
+}
+
+- (void)cacApplyPickedUIColor:(UIColor *)color {
+    if (!self.cacPickingKeyColor) { [super cacApplyPickedUIColor:color]; return; }
+    if (!color) return;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return;
+    NSString *hex = [NSString stringWithFormat:@"#%02X%02X%02X",
+                     (unsigned)lround(r * 255), (unsigned)lround(g * 255), (unsigned)lround(b * 255)];
+    [self cacWriteValue:hex forKey:@"dialerBGKeyColor"];
+    [self reloadSpecifiers];
+    [self cacToast:[NSString stringWithFormat:@"键帽颜色已设为 %@", hex]];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [super tableView:tv cellForRowAtIndexPath:ip];
+    @try {
+        PSSpecifier *sp = [self specifierAtIndexPath:ip];
+        NSString *lab = [sp propertyForKey:@"label"];
+        if ([lab isKindOfClass:[NSString class]] && [lab hasPrefix:@"键帽文字颜色"]) {
+            cell.accessoryView = [self cacKeyColorSwatch];
+        }
+    } @catch (NSException *e) {}
+    return cell;
+}
 @end
 
 @implementation CACCallRecord

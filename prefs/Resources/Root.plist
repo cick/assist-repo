@@ -172,6 +172,42 @@
 		</dict>
 		<dict>
 			<key>File</key>
+			<string>CACSuspendBar</string>
+			<key>Title</key>
+			<string>悬浮底栏</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+			<key>cacIcon</key>
+			<string>capsule.fill</string>
+			<key>cacTint</key>
+			<string>blue</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>label</key>
+			<string>悬浮底栏</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>CACDialerBG</string>
+			<key>Title</key>
+			<string>拨号背景</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+			<key>cacIcon</key>
+			<string>photo.fill.on.rectangle.fill</string>
+			<key>cacTint</key>
+			<string>purple</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>label</key>
+			<string>拨号背景</string>
+		</dict>
+		<dict>
+			<key>File</key>
 			<string>CACCallRecord</string>
 			<key>Title</key>
 			<string>通话录音</string>
@@ -346,6 +382,42 @@
 			<true/>
 			<key>label</key>
 			<string>其他增强设置</string>
+		</dict>
+		<dict>
+			<key>cacIcon</key>
+			<string>capsule.fill</string>
+			<key>cacTint</key>
+			<string>blue</string>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>detail</key>
+			<string>CACSuspendBar</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>isController</key>
+			<integer>1</integer>
+			<key>label</key>
+			<string>悬浮底栏</string>
+		</dict>
+		<dict>
+			<key>cacIcon</key>
+			<string>photo.fill.on.rectangle.fill</string>
+			<key>cacTint</key>
+			<string>purple</string>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>detail</key>
+			<string>CACDialerBG</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>isController</key>
+			<integer>1</integer>
+			<key>label</key>
+			<string>拨号背景</string>
 		</dict>
 		<dict>
 			<key>cacIcon</key>
