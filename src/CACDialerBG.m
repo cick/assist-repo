@@ -132,6 +132,8 @@ static void DBGLog(NSString *fmt, ...) {
 @property (nonatomic, strong) AVPlayerLayer *playerLayer;
 @property (nonatomic, strong) UIView *dimView;
 @property (nonatomic, copy) NSString *path;
+@property (nonatomic, assign) BOOL wantsPlay;          // 页面在屏、用户希望播放
+@property (nonatomic, strong) NSTimer *watchdog;       // 每 1s 自检一次，停了就续播
 @property (nonatomic, assign) NSInteger mode;
 @property (nonatomic, assign) CGFloat dim;
 @property (nonatomic, assign) CGFloat bgAlpha;
@@ -178,6 +180,10 @@ static void DBGLog(NSString *fmt, ...) {
 }
 
 - (void)teardown {
+    if (_player) DBGLog(@"背景 teardown（会停掉播放器）");
+    _wantsPlay = NO;
+    [self stopWatchdog];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_player) [_player pause];
     [_playerLayer removeFromSuperlayer];
     _playerLayer = nil;
@@ -205,6 +211,8 @@ static void DBGLog(NSString *fmt, ...) {
         _playerLayer.videoGravity = (mode == 1) ? AVLayerVideoGravityResizeAspect
                                                 : AVLayerVideoGravityResizeAspectFill;
         [self setNeedsLayout];
+        // 同一素材重进页面：原生 layout 可能刚好把播放器停了，这里顺手续上
+        if (_player && _wantsPlay && _player.rate <= 0.01) [_player play];
         return;
     }
 
@@ -215,7 +223,10 @@ static void DBGLog(NSString *fmt, ...) {
         _videoHost.hidden = NO;
         _imageView.hidden = YES;
         AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:path]];
-        AVQueuePlayer *q = [AVQueuePlayer queuePlayerWithItems:@[ item ]];
+        // ★ 0.9.288：队列必须是**空的**再交给 AVPlayerLooper。
+        //   以前用 queuePlayerWithItems:@[item] 先把这一条塞进队列，looper 再插自己的副本，
+        //   实测在拨号页会「播一遍就停」——用户在拨号/删号后就看到画面定住。
+        AVQueuePlayer *q = [[AVQueuePlayer alloc] init];
         q.muted = YES;                       // 拨号页绝不出声
         q.actionAtItemEnd = AVPlayerActionAtItemEndNone;
         _looper = [AVPlayerLooper playerLooperWithPlayer:q templateItem:item];
@@ -225,9 +236,32 @@ static void DBGLog(NSString *fmt, ...) {
         _playerLayer.videoGravity = (mode == 1) ? AVLayerVideoGravityResizeAspect
                                                 : AVLayerVideoGravityResizeAspectFill;
         [_videoHost.layer addSublayer:_playerLayer];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(playerItemEnded:)
+                                                     name:AVPlayerItemDidPlayToEndTimeNotification
+                                                   object:item];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(audioInterrupted:)
+                                                     name:AVAudioSessionInterruptionNotification
+                                                   object:nil];
+        _wantsPlay = YES;
         [q play];
+        [self startWatchdog];
         _lum = DBGLuminanceOfVideo(path);
         gDBGLastLum = _lum;
+        // 每份素材只打一次首播状态，用于确认「到底有没有在滚」
+        __weak typeof(self) ws = self;
+        for (NSNumber *t in @[ @0.6, @2.5 ]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         (int64_t)([t doubleValue] * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                __strong typeof(ws) self = ws;
+                if (!self || !self->_player) return;
+                DBGLog(@"视频状态 t=%.1fs rate=%.2f status=%ld 错误=%@",
+                       [t doubleValue], self->_player.rate, (long)self->_player.status,
+                       self->_player.error.localizedDescription ?: @"无");
+            });
+        }
     } else {
         _videoHost.hidden = YES;
         _imageView.hidden = NO;
@@ -243,12 +277,86 @@ static void DBGLog(NSString *fmt, ...) {
            path.lastPathComponent, (long)mode, _dim, _bgAlpha, (int)DBGIsVideo(path));
 }
 
+/// 页面在屏 → 允许播放。注意：AVPlayer 会被来电、音频会话、后台切换等各种原因暂停，
+/// 只在这里 play 一次不够，所以同时把自检定时器拉起来。
 - (void)resume {
-    if ([_player isKindOfClass:[AVQueuePlayer class]]) [_player play];
+    _wantsPlay = YES;
+    if (_player) [_player play];
+    [self startWatchdog];
+    DBGLog(@"背景恢复播放 rate=%.2f", _player.rate);
 }
 
 - (void)pause {
+    if (_player) DBGLog(@"背景暂停：pause 被调用 rate=%.2f", _player.rate);
+    _wantsPlay = NO;
+    [self stopWatchdog];
     if (_player) [_player pause];
+}
+
+#pragma mark 播放保活
+
+- (void)startWatchdog {
+    if (_watchdog || !_player) return;
+    __weak typeof(self) ws = self;
+    _watchdog = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                repeats:YES
+                                                  block:^(NSTimer *t) {
+        __strong typeof(ws) self = ws;
+        if (!self) { [t invalidate]; return; }
+        [self watchdogTick];
+    }];
+}
+
+- (void)stopWatchdog {
+    [_watchdog invalidate];
+    _watchdog = nil;
+}
+
+/// 真机上视频「定住」的两种情况都靠这里兜：
+///   ① 音频会话被电话/微信占用 → player.rate 变 0；
+///   ② AVPlayerLooper 的副本播完一轮没接上。
+/// 只要页面还在屏上、状态正常，就重新 play。
+- (void)watchdogTick {
+    if (!_player) return;
+    // ★ 0.9.291：不再看 _wantsPlay —— 真机上系统/原生会在进入拨号页 2~3 秒后
+    //   把播放器 pause 掉（日志实测 rate 从 1.00 变 0）。只要背景还挂在屏上、
+    //   App 在前台，就应该继续播，否则用户看到的就是「画面定住」。
+    if (self.window == nil) return;                 // 页面已经不在屏上，别空转
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+    if (_player.error) return;
+    if (_player.status != AVPlayerStatusReadyToPlay) return;
+    if (_player.rate > 0.01) return;
+    // 片尾：先回到 0 再播，避免停在最后一帧
+    if (_player.currentItem) {
+        double dur = CMTimeGetSeconds(_player.currentItem.duration);
+        double cur = CMTimeGetSeconds(_player.currentTime);
+        if (dur > 0.1 && cur >= dur - 0.15) {
+            [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        }
+    }
+    [_player play];
+    static NSInteger sResumeLog = 0;
+    if (sResumeLog < 12) {
+        sResumeLog++;
+        DBGLog(@"视频已暂停 → 自动续播（第 %ld 次）", (long)sResumeLog);
+    }
+}
+
+- (void)playerItemEnded:(NSNotification *)note {
+    (void)note;
+    if (!_wantsPlay || !_player) return;
+    [_player seekToTime:kCMTimeZero];
+    [_player play];
+    static NSInteger sEndLog = 0;
+    if (sEndLog < 6) { sEndLog++; DBGLog(@"视频播到片尾 → 从头循环"); }
+}
+
+- (void)audioInterrupted:(NSNotification *)note {
+    NSNumber *type = note.userInfo[AVAudioSessionInterruptionTypeKey];
+    if ([type integerValue] != AVAudioSessionInterruptionTypeEnded) return;
+    if (!_wantsPlay) return;
+    [_player play];
+    DBGLog(@"音频打断结束 → 恢复视频");
 }
 
 @end
@@ -991,6 +1099,7 @@ static void DBGViewDidDisappear(id self, SEL _cmd, BOOL animated) {
     if (gDBGOrigVDD) gDBGOrigVDD(self, _cmd, animated);
     @try {
         CACDialerBGView *bg = objc_getAssociatedObject(self, &kDBGViewKey);
+        DBGLog(@"拨号页 viewDidDisappear → 暂停背景");
         [bg pause];
     } @catch (NSException *e) {}
 }
@@ -1073,6 +1182,49 @@ void CACDialerBGInstall(void) {
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ DBGRefresh(); });
+
+    // ── 调试用：设备上存在 marker 时自动切到拨号页并巡检播放状态 ──
+    //    正常使用时 marker 不存在，完全不会触发。
+    if ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/jb/usr/share/callassist/.openkeypad"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            UITabBarController *tb = nil;
+            @try {
+                for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                    if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+                    for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                        UIViewController *r = w.rootViewController;
+                        if ([r isKindOfClass:[UITabBarController class]]) { tb = (UITabBarController *)r; break; }
+                        for (UIViewController *c in r.childViewControllers) {
+                            if ([c isKindOfClass:[UITabBarController class]]) { tb = (UITabBarController *)c; break; }
+                        }
+                        if (tb) break;
+                    }
+                    if (tb) break;
+                }
+            } @catch (NSException *e) {}
+            if (tb && tb.viewControllers.count > 2) {
+                tb.selectedIndex = 2;
+                DBGLog(@"调试：已切到拨号页（共 %lu 个 tab）", (unsigned long)tb.viewControllers.count);
+            } else {
+                DBGLog(@"调试：没找到 tabBar（tb=%p n=%lu）", tb,
+                       (unsigned long)(tb ? tb.viewControllers.count : 0));
+            }
+            for (NSNumber *t in @[ @3.0, @9.0, @18.0, @30.0 ]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                             (int64_t)([t doubleValue] * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    UIViewController *kp = DBGVisibleKeypad();
+                    CACDialerBGView *bg = kp ? objc_getAssociatedObject(kp, &kDBGViewKey) : nil;
+                    double dur = bg.player.currentItem ? CMTimeGetSeconds(bg.player.currentItem.duration) : 0;
+                    double cur = bg.player ? CMTimeGetSeconds(bg.player.currentTime) : 0;
+                    DBGLog(@"视频巡检 t=%.0fs 拨号页=%d bg=%d rate=%.2f %.1f/%.1fs 循环=%d",
+                           [t doubleValue], kp != nil, bg != nil, bg.player.rate, cur, dur,
+                           bg.looper != nil);
+                });
+            }
+        });
+    }
     DBGLog(@"已安装（enable=%d path=%@）",
            (int)[CACPrefs boolForKey:@"dialerBGEnable" def:NO],
            CACDialerBGCurrentPath() ?: @"(无素材)");

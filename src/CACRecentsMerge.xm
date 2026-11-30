@@ -20,6 +20,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 #import <sqlite3.h>
+#import <Contacts/Contacts.h>
 #import "CACPrefs.h"
 #import "CACRecentsMerge.h"
 
@@ -71,6 +72,8 @@ static id CACMRValue(id obj, NSArray<NSString *> *keys) {
     }
     return nil;
 }
+
+static NSString *CACMRDigitsOf(NSString *v);
 
 static NSDate *CACMRDateOf(id occ) {
     id d = CACMRValue(occ, @[ @"kCHCallOccurrenceDateKey", @"date", @"callDate", @"startDate" ]);
@@ -203,6 +206,244 @@ static NSString *CACMRGroupKey(id call) {
     return [distinct anyObject];
 }
 
+#pragma mark - 联系人归组（v0.9.288）
+
+/// 一个 CHRecentCall 上所有 handle 的原始值。
+/// 微信/第三方 VoIP 的 handle 是业务 ID（如 zhaojuan772886768），不是电话号码，
+/// 所以「同号码」永远分不到一组，用户就会看到同一个人两行（微信一行、电话一行）。
+static NSArray<NSString *> *CACMRHandleValues(id call) {
+    if (!call) return @[];
+    id handles = nil;
+    @try { handles = [call valueForKey:@"remoteParticipantHandles"]; } @catch (NSException *e) {}
+    if (!handles) @try { handles = [call valueForKey:@"handles"]; } @catch (NSException *e) {}
+    if ([handles respondsToSelector:@selector(allObjects)]) handles = [handles allObjects];
+    if (![handles isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (id h in (NSArray *)handles) {
+        NSString *v = nil;
+        @try { v = [h valueForKey:@"normalizedValue"]; } @catch (NSException *e) {}
+        if (![v isKindOfClass:[NSString class]] || !v.length)
+            @try { v = [h valueForKey:@"value"]; } @catch (NSException *e) {}
+        if ([v isKindOfClass:[NSString class]] && v.length && ![out containsObject:v]) [out addObject:v];
+    }
+    return out;
+}
+
+/// 系统已经算好的显示名（通讯录匹配结果）；取不到就 nil。
+static NSString *CACMRNameOf(id call) {
+    id v = CACMRValue(call, @[ @"name", @"displayName", @"contactName", @"cachedName" ]);
+    if (![v isKindOfClass:[NSString class]]) return nil;
+    NSString *t = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return t.length ? t : nil;
+}
+
+static BOOL CACMRAllDigits(NSString *s) {
+    if (![s isKindOfClass:[NSString class]] || !s.length) return NO;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c >= '0' && c <= '9') continue;
+        if (c == '+' || c == '-' || c == ' ' || c == '(' || c == ')') continue;
+        return NO;
+    }
+    return YES;
+}
+
+/// 微信 / 第三方 VoIP：服务商标识不是苹果电话栈，或 handle 不是号码。
+static BOOL CACMRIsVoIP(id call) {
+    NSString *svc = nil;
+    @try { svc = [call valueForKey:@"serviceProvider"]; } @catch (NSException *e) {}
+    if (![svc isKindOfClass:[NSString class]] || !svc.length)
+        svc = CACMRValue(call, @[ @"kCHCallOccurrenceServiceProviderKey" ]);
+    if ([svc isKindOfClass:[NSString class]] && svc.length) {
+        if ([svc containsString:@"Telephony"] || [svc containsString:@"apple"]) return NO;
+        return YES;
+    }
+    // 没服务商字段：handle 里没有任何号码 → 当作 VoIP
+    for (NSString *v in CACMRHandleValues(call)) {
+        if (CACMRAllDigits(v) && CACMRDigitsOf(v).length >= 5) return NO;
+    }
+    return YES;
+}
+
+static NSSet<NSString *> *CACMRContactIDsForCall(id call, BOOL voip, NSString *name);
+
+/// 归组：同号码一组；VoIP 行允许按「同一个显示名」并到已有的电话组里。
+/// 只允许 VoIP 参与按名字合并 —— 两个不同号码的同名联系人不会被并掉。
+static NSMutableArray<NSMutableDictionary *> *CACMRBuildGroups(NSArray *calls) {
+    NSMutableArray *groups = [NSMutableArray array];
+    for (id c in calls) {
+        NSString *hk = CACMRGroupKey(c);
+        NSString *nm = CACMRNameOf(c);
+        BOOL voip = CACMRIsVoIP(c);
+        NSSet *cids = CACMRContactIDsForCall(c, voip, nm);
+        if (voip) {
+            static NSInteger sVoipLog = 0;
+            if (sVoipLog < 8) {
+                sVoipLog++;
+                CACMRLog(@"VoIP 行 num=%@ name=%@ cids=%lu",
+                         [CACMRHandleValues(c) firstObject] ?: @"?", nm ?: @"-",
+                         (unsigned long)cids.count);
+            }
+        }
+        NSMutableDictionary *hit = nil;
+        for (NSMutableDictionary *g in groups) {
+            NSSet *keys = g[@"keys"];
+            if (hk.length && [keys containsObject:hk]) { hit = g; break; }
+            // ① 通讯录身份相交（最可靠）：微信行的名字命中同一个人，
+            //    而这个人正好拥有电话行的号码 → 同一个人。
+            //    ★ 两个方向都要判：微信行可能排在电话行后面（列表按时间倒序），
+            //      只判「当前行是 VoIP」的话，先建组的那条永远等不到合并。
+            BOOL gvoip = [g[@"voip"] boolValue];
+            if (cids.count && [g[@"cids"] intersectsSet:cids] && (voip || gvoip)) {
+                static NSInteger sContactMergeLog = 0;
+                if (sContactMergeLog < 12) {
+                    sContactMergeLog++;
+                    NSMutableSet *common = [(NSSet *)g[@"cids"] mutableCopy];
+                    [common intersectSet:cids];
+                    CACMRLog(@"按联系人合并：%@(%d) ↔ %@(%d) 共同联系人=%lu",
+                             nm ?: @"?", (int)voip, g[@"name"] ?: @"?", (int)gvoip,
+                             (unsigned long)common.count);
+                }
+                hit = g; break;
+            }
+            // ② 索引还没建好时的兜底：同一显示名 + 其中一条是 VoIP
+            NSString *gn = g[@"name"];
+            if (nm.length && gn.length && [gn isEqualToString:nm]
+                && (voip || [g[@"voip"] boolValue])) { hit = g; break; }
+        }
+        if (!hit) {
+            hit = [@{
+                @"keys"  : [NSMutableSet set],
+                @"calls" : [NSMutableArray array],
+                @"cids"  : [NSMutableSet set],
+                @"voip"  : @(voip),
+            } mutableCopy];
+            [groups addObject:hit];
+        }
+        if (hk.length) [hit[@"keys"] addObject:hk];
+        if (voip) hit[@"voip"] = @YES;
+        if (nm.length && !hit[@"name"]) hit[@"name"] = nm;
+        if (cids.count) {
+            NSMutableSet *all = hit[@"cids"];
+            if (!all) { all = [NSMutableSet set]; hit[@"cids"] = all; }
+            [all unionSet:cids];
+        }
+        [hit[@"calls"] addObject:c];
+    }
+    return groups;
+}
+
+#pragma mark - 通讯录索引（按「人」归组）
+
+// 号码后 9 位 → 联系人 identifier 集合；姓名 → identifier 集合。
+// 电话行和微信行都要落到「同一个人」上，只靠名字不可靠：
+// 真机上 18233581661 同时存在于「媳妇 / Amazing / 娟 赵」三张卡片里，
+// 系统给 CHRecentCall.name 的是别的名字（日志里是「亲爱」），名字永远对不上。
+static NSDictionary<NSString *, NSSet<NSString *> *> *gMRCIdsByDigits = nil;
+static NSDictionary<NSString *, NSSet<NSString *> *> *gMRCIdsByName   = nil;
+static BOOL gMRCIndexLoading = NO;
+static BOOL gMRCIndexReady   = NO;
+
+static NSString *CACMRNameKey(NSString *s) {
+    if (![s isKindOfClass:[NSString class]]) return nil;
+    NSMutableString *d = [NSMutableString string];
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '-') continue;
+        [d appendFormat:@"%C", c];
+    }
+    return d.length ? d : nil;
+}
+
+static NSString *CACMRDigitsTail(NSString *v) {
+    NSString *d = CACMRDigitsOf(v);
+    if (d.length < 7) return nil;
+    return d.length > 9 ? [d substringFromIndex:d.length - 9] : d;
+}
+
+static void CACMRAddToMap(NSMutableDictionary *map, NSString *key, NSString *cid) {
+    if (!key.length || !cid.length) return;
+    NSMutableSet *set = map[key];
+    if (!set) { set = [NSMutableSet set]; map[key] = set; }
+    [set addObject:cid];
+}
+
+/// 后台构建一次（1943 张卡片实测 < 200ms）。失败就保持空表，退回按名字匹配。
+static void CACMRLoadContactsIndex(void) {
+    if (gMRCIndexReady || gMRCIndexLoading) return;
+    gMRCIndexLoading = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSMutableDictionary *byDigits = [NSMutableDictionary dictionary];
+        NSMutableDictionary *byName   = [NSMutableDictionary dictionary];
+        @try {
+            CNContactStore *store = [CNContactStore new];
+            NSArray *keys = @[ CNContactIdentifierKey, CNContactGivenNameKey,
+                               CNContactMiddleNameKey, CNContactFamilyNameKey,
+                               CNContactNicknameKey, CNContactOrganizationNameKey,
+                               CNContactPhoneNumbersKey ];
+            CNContactFetchRequest *req = [[CNContactFetchRequest alloc] initWithKeysToFetch:keys];
+            req.mutableObjects = NO;
+            [store enumerateContactsWithFetchRequest:req error:NULL
+                                          usingBlock:^(CNContact *c, BOOL *stop) {
+                (void)stop;
+                NSString *cid = c.identifier;
+                if (!cid.length) return;
+                for (CNLabeledValue<CNPhoneNumber *> *p in c.phoneNumbers) {
+                    CACMRAddToMap(byDigits, CACMRDigitsTail(p.value.stringValue), cid);
+                }
+                // 姓名各种拼法都挂上：列表里显示的可能是「媳妇」「娟 赵」「赵娟」
+                NSArray *parts = @[ c.givenName ?: @"", c.middleName ?: @"", c.familyName ?: @"" ];
+                NSMutableString *full = [NSMutableString string];
+                for (NSString *x in parts) if (x.length) [full appendString:x];
+                for (NSString *n in @[ full, c.nickname ?: @"", c.organizationName ?: @"" ]) {
+                    CACMRAddToMap(byName, CACMRNameKey(n), cid);
+                }
+                if (c.familyName.length && c.givenName.length) {
+                    CACMRAddToMap(byName, CACMRNameKey([NSString stringWithFormat:@"%@%@",
+                                                        c.familyName, c.givenName]), cid);
+                }
+            }];
+        } @catch (NSException *e) {
+            CACMRLog(@"通讯录索引失败 %@", e.reason ?: @"?");
+        }
+        gMRCIdsByDigits = byDigits.count ? byDigits : nil;
+        gMRCIdsByName   = byName.count ? byName : nil;
+        gMRCIndexReady  = YES;
+        gMRCIndexLoading = NO;
+        CACMRLog(@"通讯录索引就绪 号码=%lu 姓名=%lu",
+                 (unsigned long)byDigits.count, (unsigned long)byName.count);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id vc = gMRRecentsVC;
+            if (!vc) return;
+            CACMREnsureFiltered(vc);
+            CACMRReloadTable(vc);
+        });
+    });
+}
+
+static NSSet<NSString *> *CACMRContactIDsForCall(id call, BOOL voip, NSString *name) {
+    if (!gMRCIndexReady) return nil;
+    NSMutableSet *out = [NSMutableSet set];
+    for (NSString *h in CACMRHandleValues(call)) {
+        NSString *tail = CACMRDigitsTail(h);
+        if (!tail) continue;
+        NSSet *s = gMRCIdsByDigits[tail];
+        if (s) [out unionSet:s];
+    }
+    if (voip) {
+        NSString *nk = CACMRNameKey(name);
+        NSSet *s = nk ? gMRCIdsByName[nk] : nil;
+        if (s) [out unionSet:s];
+    }
+    return out.count ? out : nil;
+}
+
+/// 指针身份比较（CHRecentCall 的 isEqual 不可靠）
+static BOOL CACMRContainsIdentical(NSArray *arr, id obj) {
+    for (id x in arr) if (x == obj) return YES;
+    return NO;
+}
+
 #pragma mark - 全量通话记录（只读 CallHistoryDB）
 
 // 这些实现排在文件后面（增量合并 / 详情注入 两节），这里先声明。
@@ -309,9 +550,27 @@ static BOOL CACMRNumberSame(NSString *a, NSString *b) {
     return NO;
 }
 
-/// 读库（只读）。返回 @{date,duration,uuid,status,service,verification,number}
-static NSArray<NSDictionary *> *CACMRDBRecords(NSString *digits, NSString *rawNumber) {
-    if (digits.length < 3) return @[];
+/// 号码是否属于这组（含 +86 / 前导 0 等写法差异）。
+/// ★ 只在「两边都是纯号码」时才做归一比较：VoIP 的业务 ID 里也带数字，
+///   拿后 9 位去比会把 zhaojuan772886768 误配成某个号码。
+static BOOL CACMRAddressMatches(NSString *addr, NSArray<NSString *> *handles) {
+    if (![addr isKindOfClass:[NSString class]] || !addr.length) return NO;
+    for (NSString *h in handles) {
+        if (![h isKindOfClass:[NSString class]] || !h.length) continue;
+        if ([addr caseInsensitiveCompare:h] == NSOrderedSame) return YES;
+        if (CACMRAllDigits(addr) && CACMRAllDigits(h) && CACMRNumberSame(addr, h)) return YES;
+    }
+    return NO;
+}
+
+/// 读库（只读）。传入整组的 handle（电话 + VoIP 业务 ID），一次扫出来。
+/// 返回 @{date,duration,uuid,status,service,verification,number}
+///
+/// ★ v0.9.288：以前只按「当前这一行的号码」精确查询，于是「微信音频」和
+///   「电话」虽然归成了一组，详情里却只看得到其中一种。现在按整组 handle 取，
+///   合并行的详情才是完整的（用户要求：记录与录音都不能丢）。
+static NSArray<NSDictionary *> *CACMRDBRecords(NSArray<NSString *> *handles) {
+    if (!handles.count) return @[];
     sqlite3 *db = NULL;
     NSMutableArray *out = [NSMutableArray array];
     @try {
@@ -323,28 +582,24 @@ static NSArray<NSDictionary *> *CACMRDBRecords(NSString *digits, NSString *rawNu
         const char *sql =
             "SELECT ZDATE,ZDURATION,ZORIGINATED,ZANSWERED,ZUNIQUE_ID,ZSERVICE_PROVIDER,"
             "ZCALLTYPE,ZVERIFICATIONSTATUS,ZADDRESS FROM ZCALLRECORD "
-            "WHERE ZADDRESS=?1 OR ZADDRESS='+86'||?1 OR ZADDRESS='86'||?1 "
-            "OR ZADDRESS='0086'||?1 OR ZADDRESS=?2 "
-            // ★ v0.9.249：本地固话（021/025 开头）库里带前导 0，
-            //   去掉国家码后少一个 0，精确匹配必然落空。
-            "OR ZADDRESS='0'||?1 OR ZADDRESS='+860'||?1 OR ZADDRESS='860'||?1 "
-            "OR ZADDRESS='00860'||?1 "
-            "ORDER BY ZDATE DESC LIMIT 500";
+            "ORDER BY ZDATE DESC LIMIT 1200";
         sqlite3_stmt *st = NULL;
         if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {
             CACMRLog(@"详情读库 prepare 失败：%s", sqlite3_errmsg(db));
             return @[];
         }
-        void (^emitRow)(sqlite3_stmt *) = ^(sqlite3_stmt *row) {
-            double t = sqlite3_column_double(row, 0);
-            double dur = sqlite3_column_double(row, 1);
-            int orig = sqlite3_column_int(row, 2);
-            int ans = sqlite3_column_int(row, 3);
-            const char *uid = (const char *)sqlite3_column_text(row, 4);
-            const char *svc = (const char *)sqlite3_column_text(row, 5);
-            int ctype = sqlite3_column_int(row, 6);
-            int verif = sqlite3_column_int(row, 7);
-            const char *addr = (const char *)sqlite3_column_text(row, 8);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *addr = (const char *)sqlite3_column_text(st, 8);
+            NSString *a = addr ? [NSString stringWithUTF8String:addr] : nil;
+            if (!CACMRAddressMatches(a, handles)) continue;
+            double t = sqlite3_column_double(st, 0);
+            double dur = sqlite3_column_double(st, 1);
+            int orig = sqlite3_column_int(st, 2);
+            int ans = sqlite3_column_int(st, 3);
+            const char *uid = (const char *)sqlite3_column_text(st, 4);
+            const char *svc = (const char *)sqlite3_column_text(st, 5);
+            int ctype = sqlite3_column_int(st, 6);
+            int verif = sqlite3_column_int(st, 7);
             NSDate *date = [NSDate dateWithTimeIntervalSinceReferenceDate:t];
             // CHCallStatus：2=去电已接通 4=来电已接通 8=未接 16=已取消
             NSInteger status = 0;
@@ -352,7 +607,8 @@ static NSArray<NSDictionary *> *CACMRDBRecords(NSString *digits, NSString *rawNu
             if (orig) status = connected ? 2 : 16;
             else      status = connected ? 4 : 8;
             NSString *uuid = uid ? [NSString stringWithUTF8String:uid] : nil;
-            if (!uuid.length) uuid = [NSString stringWithFormat:@"cac-db-%@@%.0f", digits, t];
+            if (!uuid.length)
+                uuid = [NSString stringWithFormat:@"cac-db-%@@%.0f", a ?: handles.firstObject, t];
             [out addObject:@{
                 @"date": date,
                 @"duration": @(dur),
@@ -361,37 +617,10 @@ static NSArray<NSDictionary *> *CACMRDBRecords(NSString *digits, NSString *rawNu
                 @"service": svc ? [NSString stringWithUTF8String:svc] : @"com.apple.Telephony",
                 @"verification": @(verif),
                 @"callType": @(ctype),
-                @"number": addr ? [NSString stringWithUTF8String:addr] : (rawNumber ?: digits),
+                @"number": a ?: (handles.firstObject ?: @""),
             }];
-        };
-
-        sqlite3_bind_text(st, 1, digits.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, (rawNumber ?: @"").UTF8String, -1, SQLITE_TRANSIENT);
-        while (sqlite3_step(st) == SQLITE_ROW) emitRow(st);
-        sqlite3_finalize(st);
-
-        // ★ v0.9.249 兜底：号码写法实在太多（+86 / 0086 / 前导 0 / 空格 / 括号），
-        //   上面精确匹配一条都没命中的时候，扫最近 800 条用归一化比较补齐。
-        //   数据量小（几百条），一次全扫也就毫秒级，比「查不到就静默」好得多。
-        if (out.count == 0) {
-            const char *sql2 =
-                "SELECT ZDATE,ZDURATION,ZORIGINATED,ZANSWERED,ZUNIQUE_ID,ZSERVICE_PROVIDER,"
-                "ZCALLTYPE,ZVERIFICATIONSTATUS,ZADDRESS FROM ZCALLRECORD "
-                "ORDER BY ZDATE DESC LIMIT 800";
-            sqlite3_stmt *st2 = NULL;
-            if (sqlite3_prepare_v2(db, sql2, -1, &st2, NULL) == SQLITE_OK) {
-                while (sqlite3_step(st2) == SQLITE_ROW) {
-                    const char *addr2 = (const char *)sqlite3_column_text(st2, 8);
-                    NSString *a2 = addr2 ? [NSString stringWithUTF8String:addr2] : nil;
-                    if (CACMRNumberSame(a2, rawNumber ?: digits)) emitRow(st2);
-                }
-                sqlite3_finalize(st2);
-            } else {
-                CACMRLog(@"详情读库 兜底 prepare 失败：%s", sqlite3_errmsg(db));
-            }
-            if (out.count) CACMRLog(@"详情读库 归一化兜底命中 %lu 条 digits=%@",
-                                    (unsigned long)out.count, digits ?: @"?");
         }
+        sqlite3_finalize(st);
     } @catch (NSException *e) {
         CACMRLog(@"详情读库异常 %@", e.reason ?: @"?");
     } @finally {
@@ -479,8 +708,17 @@ static id CACMRPrepareDetailCall(id call, id detailsView) {
         id vc = CACMRFindRecentsVC();
         NSArray *merged = CACMRMergedCalls(vc, call);
         NSString *raw = CACMRHandleValue(call);
-        NSString *digits = CACMRDigitsOf(raw);
-        NSArray *rows = CACMRDBRecords(digits, raw);
+        // ★ v0.9.288：把整组的 handle（电话 + 微信业务 ID）都拿去查库，
+        //   合并行的详情才包含两种通话；否则「微信一行、电话一行」合起来后
+        //   详情只剩其中一边，用户会觉得记录丢了。
+        NSMutableArray<NSString *> *handles = [NSMutableArray array];
+        if (raw.length) [handles addObject:raw];
+        for (id c in merged ?: @[]) {
+            for (NSString *h in CACMRHandleValues(c)) {
+                if (![handles containsObject:h]) [handles addObject:h];
+            }
+        }
+        NSArray *rows = CACMRDBRecords(handles);
         CACMRRememberRecords(rows);
 
         NSMutableArray *dicts = [NSMutableArray array];
@@ -528,9 +766,9 @@ static id CACMRPrepareDetailCall(id call, id detailsView) {
                      keys, o0 ?: @"(nil)");
         }
 
-        CACMRLog(@"详情预备 %lu 行 num=%@ db=%lu merged=%lu",
-                 (unsigned long)dicts.count, raw ?: @"?", (unsigned long)rows.count,
-                 (unsigned long)(merged ? merged.count : 0));
+        CACMRLog(@"详情预备 %lu 行 num=%@ handles=%lu db=%lu merged=%lu",
+                 (unsigned long)dicts.count, raw ?: @"?", (unsigned long)handles.count,
+                 (unsigned long)rows.count, (unsigned long)(merged ? merged.count : 0));
         return cp;
     } @catch (NSException *e) {
         CACMRLog(@"详情预备异常 %@", e.reason ?: @"?");
@@ -668,25 +906,48 @@ static NSArray *CACMRMergeDelta(NSArray *cached, NSArray *incoming) {
 
 #pragma mark - 列表归纳
 
-/// 每个号码分组只留「自身最新一通最晚」的那条，其余顺序不变。
-static NSArray *CACMRPickedCalls(NSArray *calls, NSUInteger *removed) {
-    NSMutableDictionary *best = [NSMutableDictionary dictionary];
-    for (id c in calls) {
-        NSString *k = CACMRGroupKey(c);
-        if (!k.length) continue;
-        NSDate *d = CACMRNewestDateOf(c);
-        if (!d) continue;
-        NSDate *cur = best[k];
-        if (!cur || [d compare:cur] == NSOrderedDescending) best[k] = d;
+/// 诊断用：把每个分组的「显示名 / 号码 / 条数 / 是否 VoIP」打出来。
+/// 合并有没有生效、微信行为什么没并进来，看这一行就够了。
+static void CACMRDumpGroups(NSArray *calls, NSArray *keep) {
+    static NSTimeInterval last = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - last < 10) return;
+    last = now;
+    NSMutableString *s = [NSMutableString string];
+    for (NSDictionary *g in CACMRBuildGroups(calls)) {
+        NSString *name = g[@"name"] ?: @"-";
+        NSSet *keys = g[@"keys"];
+        [s appendFormat:@"[%@ n=%lu voip=%d %@] ", name, (unsigned long)[g[@"calls"] count],
+                       (int)[g[@"voip"] boolValue],
+                       [[keys allObjects] componentsJoinedByString:@","]];
     }
-    NSMutableArray *out = [NSMutableArray arrayWithCapacity:calls.count];
-    for (id c in calls) {
-        NSString *k = CACMRGroupKey(c);
-        if (k.length) {
+    CACMRLog(@"分组明细 %lu 行 → %lu 行：%@", (unsigned long)calls.count,
+             (unsigned long)keep.count, s);
+}
+
+
+/// 每组（同号码 / 同联系人的 VoIP 行）只留最新一通，其余顺序不变。
+/// ★ v0.9.288：分组从「单看号码」升级为「号码 + 同名的 VoIP」，
+///   解决微信音频来电和同一个人的电话各占一行、看起来没合并的问题。
+static NSArray *CACMRPickedCalls(NSArray *calls, NSUInteger *removed) {
+    if (![calls isKindOfClass:[NSArray class]] || calls.count == 0) return calls;
+    NSArray *groups = CACMRBuildGroups(calls);
+
+    NSMutableArray *best = [NSMutableArray array];
+    for (NSDictionary *g in groups) {
+        id bc = nil;
+        NSDate *bd = nil;
+        for (id c in g[@"calls"]) {
             NSDate *d = CACMRNewestDateOf(c);
-            NSDate *b = best[k];
-            if (d && b && [d compare:b] != NSOrderedSame) { if (removed) (*removed)++; continue; }
+            if (!d) continue;
+            if (!bd || [d compare:bd] == NSOrderedDescending) { bd = d; bc = c; }
         }
+        if (bc) [best addObject:bc];
+    }
+
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:best.count];
+    for (id c in calls) {
+        if (!CACMRContainsIdentical(best, c)) { if (removed) (*removed)++; continue; }
         [out addObject:c];
     }
     return out;
@@ -736,22 +997,17 @@ static void CACMREnsureFiltered(id vc) {
 /// ★ summaries 里放的是 **CHRecentCall 对象**（原生就是这么用的），
 ///   塞 occurrence 字典会让行里的日期/时长/类型全部错位。
 static NSArray *CACMRMergedCalls(id vc, id call) {
-    NSString *key = CACMRGroupKey(call);
-    if (!key.length) return nil;
     NSArray *calls = CACMRFullCalls(vc);
-    if (!calls) return nil;
+    if (![calls isKindOfClass:[NSArray class]] || !calls.count) return nil;
 
-    NSMutableArray *out = [NSMutableArray array];
-    for (id c in calls) {
-        NSString *k = CACMRGroupKey(c);
-        if (k && [k isEqualToString:key]) [out addObject:c];
+    // ★ v0.9.288：与列表用同一套分组（同号码 + 同名的 VoIP 归一组）。
+    for (NSDictionary *g in CACMRBuildGroups(calls)) {
+        NSArray *members = g[@"calls"];
+        if (CACMRContainsIdentical(members, call)) {
+            return members.count > 1 ? members : nil;
+        }
     }
-    if (out.count <= 1) return nil;
-
-    // ★ v0.9.235：不再按日期重排，严格保留「最近通话列表」原本的顺序。
-    //   用户要的是「按原最近通话记录顺序展示」，列表本身已经是最新在前；
-    //   重排会在同秒通话、同号码多通时把顺序打乱。
-    return out;
+    return nil;
 }
 
 static void CACMRApplyMerged(id detailsView, id call) {
@@ -939,6 +1195,7 @@ static void CACMRApplyMerged(id detailsView, id call) {
         %orig(full);
         return;
     }
+    CACMRDumpGroups(full, keep);
     CACMRLog(@"列表归纳 %lu -> %lu 行", (unsigned long)full.count, (unsigned long)keep.count);
     %orig(keep);
 }
@@ -1217,6 +1474,8 @@ void CACRecentsMergeInstall(void) {
             if (vc) CACMRForceRefresh(vc);
         }];
     }
+
+    CACMRLoadContactsIndex();
 
     Class vcCls = NSClassFromString(@"MPRecentsTableViewController");
     Class detailsCls = NSClassFromString(@"PHRecentCallDetailsView");

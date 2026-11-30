@@ -1591,3 +1591,125 @@ bash tools/pack.sh
 - **`DebugBorder` 在「时间和网速」和「状态栏通用」两页都出现**，指向同一个键，两处联动是预期行为。
 - **「时间独立模块」(`TimeFrameSet`) 目前不改变渲染细节**（本工程的叠加层本来就是独立模块），
   保留该行只为与原版面板对齐；「非刘海/灵动岛机型」那 4 项对刘海机无效，同样只为对齐。
+
+---
+
+## 八、v0.9.273 – v0.9.287：详情页卡片分组 / 悬浮底栏 / 拨号背景与可读性
+
+### 8.1 通话详情（`CACRecPlayback.m` → `RBDGApply`）
+
+- **按天分组卡片**：每天第一行的日期 label 提成组标题（16.5pt semibold 日期 + 12pt 灰「今天 星期六」），
+  其余行日期 `hidden`；卡片 `secondarySystemGroupedBackgroundColor`，圆角 12，行距 12。
+- **行内三行竖排**（`RBLayoutItemLeftColumn`）：时间 17pt / 方向色块 11pt / 时长 11pt 灰，
+  时间 `(0,0,60,21)`、色块 `(0,21.5,自适应宽≥31,15)`、时长 `(0,38,60,13)`。
+  方向：去电绿、来电蓝、**未接来电红「未接来电」**、**已取消灰「已取消」**（`RBTypeTagLabel` 自绘，原生 statusLabel 已隐藏）。
+- **增高死循环**：原生行高实测 **28.67**，要撑到 **52pt / 行距 56pt**；`heightAnchor` required +
+  `beginUpdates/endUpdates`，**同一目标高度只请求一次**（否则 layout↔endUpdates 自激，主线程被 watchdog 挂起 → 整页点不动）。
+- **微信音频来电无时长**：原生 `0:00` 占位被「非空即跳过」放过 → `RBTextLooksLikeDuration` 判占用，
+  再用录音文件时长兜底（`RBAudioDurationAtPath`）。
+
+### 8.2 悬浮底栏 / 通讯录 / 录音入口（`CACSuspendBar.m`）
+
+- hook `UITabBarController`：原生 tabBar 透明退场，自绘 300×52 圆角毛玻璃胶囊（`UIStackView` + 4 个 `UIButton`，
+  tag=1000+i），**不改 `viewControllers`**、仍走 `selectedIndex`；只有「拨号键盘 + 开背景 + 亮度<0.55」切深色玻璃。
+
+### 8.3 拨号背景（`CACDialerBG.m`）
+
+- 背景插 `index 0`，素材目录 `/var/jb/usr/share/callassist/DialerBG/`（`bg.<ext>`，支持 mp4/mov/m4v/jpg/png/heic/webp）。
+- **背景看不见**：VC 里有一层 >55% 面积的不透明容器盖住 → `DBGClearBackdrops` 临时清透明、退出按原色还原（实测命中 1 层）。
+- 视频 `AVQueuePlayer` + `AVPlayerLooper`，强制静音；进后台暂停。
+
+### 8.4 可读性：号码白字 + 键帽彩色 + 删除键放大（本轮重点）
+
+**真机探针结论（务必记住，别再猜）**
+
+1. 拨号页类链：`MPKeypadViewController` → `PHHandsetDialerView` → `TPDialerNumberPad` + `PHHandsetDialerLCDView`。
+2. **号码**在 `PHHandsetDialerLCDView._numberTextField`（`PHLCDViewTextField`，TextKit2 canvas 子视图）。
+   **每次输入原生都会重刷 attributedText 颜色** ⇒ 只在 attach 时改一次会「打回黑色」。
+   现在 `viewDidLayoutSubviews` 每帧补一次（颜色已对就 return，只碰一个 textField）。
+3. **数字键里没有 UILabel**：`PHHandsetDialerNumberPadButton : TPNumberPadDynamicButton : TPNumberPadButton`，
+   ivar 有 `_glyphLayer` / `_highlightedGlyphLayer`，**数字+字母是 225×225 RGBA 图**（`alphaInfo=1`）。
+   ⇒ 改 `textColor` 永远无效；正确做法是**给字形图染色**：
+   目标色铺满 + `kCGBlendModeDestinationIn` 用原图当遮罩（`DBGTintedGlyph`），
+   抗锯齿/字体/字距全部保持原生。原图与原透明度、阴影值都备份，关背景时写回。
+4. **联系人建议条必须保持原生**（用户明确要求）。v0.9.286 是「整页递归改白 + 全页毛玻璃换 dark」，
+   把「头像 + 阿里巴巴 + 号码 + 8 个」整条染色了。现在**只处理 LCD 区域 + 数字键 + 删除键**，
+   建议条 / 其它区域一律不碰。
+5. **删除键**：`PHHandsetDialerDeleteButton`（UIButton），里面装 ✕ 的方块只有 **11.7pt**，
+   用户嫌小 ⇒ 对该方块 `transform` 放大 **1.6 倍**（不改 frame，原生排版不打架），备份 transform 供还原。
+
+**设置项**：拨号背景页新增「键帽文字颜色」（`dialerBGKeyColor`，默认 `#7FE3FF` 冰川蓝）——
+预设 7 色（冰川蓝 / 暖金 / 薄荷绿 / 樱粉 / 薰衣草 / 珊瑚橙 / 纯白）+ `UIColorPickerViewController` 自定义 +
+恢复默认；行右侧有 26pt 圆形色块实时反映当前色。关闭「启用拨号背景」→ 字形图 / 颜色 / 阴影 / 删除键变换全部还原。
+
+**验证**：设备端日志 `cac-dialerbg.log` 的 `可读性：… 键帽=12 删除键=1 号码=有 键色=#……`；
+字形染色有 `字形染色 … size={225,225}`；自动输入 456 后 `tc=1 0.99 / at.color=1 0.99` ⇒ 号码确实是白字。
+
+---
+
+## 九、v0.9.288 – v0.9.292：视频循环保活 / 微信通话与电话按「人」合并
+
+### 9.1 视频背景「播一遍就停」
+
+真机巡检日志（`cac-dialerbg.log`）：
+
+```
+应用背景 bg.mp4 ... 视频=1
+视频状态 t=0.6s rate=1.00
+视频状态 t=2.5s rate=0.00     ← 进拨号页约 2~3 秒后被系统 pause
+视频巡检 t=9s  rate=0.00 3.5/16.2s
+```
+
+两处根因、两处修法：
+
+1. **AVQueuePlayer 不能预装 item**。原写法 `queuePlayerWithItems:@[item]` 再交给
+   `AVPlayerLooper`，looper 会自己往队列里插副本，实测循环不生效（16.2s 素材播完就停）。
+   改成 `[[AVQueuePlayer alloc] init]`（空队列）→ `AVPlayerLooper` → `play`。
+2. **系统/原生会在进入拨号页 2~3 秒后 pause 播放器**，且不会再恢复。
+   新增 1s 自检定时器（`watchdogTick`）：只要 `self.window != nil` 且 App 在前台、
+   `status == ReadyToPlay`、`rate == 0`，就重新 `play`；停在片尾则先 seek 0。
+   ★ **自检不能用 `_wantsPlay` 当门槛** —— 被系统 pause 时它仍是 YES，但若被我们自己的
+   `viewDidDisappear` 置成 NO，就永远不恢复了。现在只看「是否在屏 + 是否前台」。
+   同时监听 `AVPlayerItemDidPlayToEndTimeNotification`（兜底从头播）与
+   `AVAudioSessionInterruptionNotification`（打断结束恢复）。
+
+验证（0.9.292）：3s / 9s / 18s / 30s 四次巡检 `rate` 全为 **1.00**，
+播放时间 3.8 → 10.1 → **2.1（已回到开头）** → 14.1，说明既没停也真的在循环。
+
+> 调试入口：`touch /var/jb/usr/share/callassist/.openkeypad` 后启动电话 App，
+> 会自动切到拨号页并打印 3s/9s/18s/30s 的播放状态；正常使用时不触发，用完删掉即可。
+
+### 9.2 微信音频来电与同一个人的电话各占一行（重启后依旧）
+
+真机数据：微信通话在 CallHistory 里是
+
+```
+ZADDRESS = zhaojuan772886768      ← 业务 ID，不是号码
+ZSERVICE_PROVIDER = 532LCLCWL8.com.tencent.xin
+ZNAME = 媳妇
+```
+
+所以「按号码归组」永远分不到一起，列表里就是「媳妇 / 微信音频」+「媳妇 / 电话」两行。
+
+**不能用名字直接匹配**：同一个号码 `18233581661` 同时存在于「媳妇 / Amazing / 娟 赵」
+三张卡片里，系统给 CHRecentCall 的 `name` 是「亲爱」，和微信行的「媳妇」对不上。
+
+正确做法（0.9.290 起）：**按通讯录身份求交集**
+
+1. 启动时后台枚举一次通讯录（实测 1943 张卡 → 号码 1174 / 姓名 998，< 200ms），
+   建两张表：`号码后 9 位 → identifier 集合`、`姓名 → identifier 集合`。
+2. 每个 CHRecentCall 算出自己的 `cids`：电话行用 handle 号码查表；
+   VoIP 行再用显示名补一份。
+3. 归组时，**VoIP 行只要和某个组的 `cids` 相交就并进去**；
+   ★ **两个方向都要判**（`voip || g.voip`）—— 列表按时间倒序，微信行常常排在前面，
+   只判「当前行是 VoIP」的话，先建好的组永远等不到合并。
+4. 索引没就绪时退回「同名 + 其中一条是 VoIP」，就绪后自动重算一次并刷新列表。
+
+结果（真机日志）：`[亲爱 n=3 voip=1 -:772886768,-:18233581661]`，33~34 行归为 16~17 行。
+
+### 9.3 合并后记录与录音不能丢
+
+`CACMRDBRecords` 已改成**按整组 handle 查库**（`CACMRAddressMatches`：纯号码走归一化比较，
+VoIP 业务 ID 只做精确比较，避免 `zhaojuan772886768` 里那串数字误配到别的号码）。
+所以合并行的详情会同时列出微信通话与所有电话通话，录音按时间窗匹配照常挂上 ——
+只有录音文件被删掉时才会没有播放条。合并始终是**展示层**行为，不写 CallHistoryDB、不删任何记录。

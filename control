@@ -1,6 +1,6 @@
 Package: com.dev.callassiststatusbar
 Name: 顶栏时间Assit
-Version: 0.9.287
+Version: 0.9.292
 Architecture: iphoneos-arm64
 Maintainer: AssitDev <dev@example.com>
 Section: Tweaks
