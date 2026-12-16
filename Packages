@@ -82,6 +82,7 @@ Description: 仿「电话助手」状态栏与图标模块的越狱插件，仅�
 Architecture: iphoneos-arm64
 Version: 0.9.375
 Installed-Size: 12164
+Icon: https://cick.github.io/assist-repo/icons/com.dev.callassiststatusbar.png
 Depiction: https://cick.github.io/assist-repo/depictions/com.dev.callassiststatusbar.html
 SileoDepiction: https://cick.github.io/assist-repo/depictions/com.dev.callassiststatusbar.sileo.json
 Filename: debs/com.dev.callassiststatusbar_0.9.375_iphoneos-arm64.deb

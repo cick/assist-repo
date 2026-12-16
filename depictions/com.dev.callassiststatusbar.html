@@ -1,129 +1,116 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="initial-scale=1, maximum-scale=1, user-scalable=0">
-<title>顶栏时间 Assist</title>
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>顶栏时间 Assit</title>
 <style>
-  body {
-    background: #fff;
-    color: #000;
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
-    margin: 0;
-    padding-bottom: 24px;
-    -webkit-font-smoothing: antialiased;
-  }
-  header {
-    padding: 26px 16px 20px;
-    text-align: center;
-    border-bottom: 1px solid #e3e3e3;
-  }
-  header img {
-    width: 72px; height: 72px;
-    border-radius: 16px;
-    margin-bottom: 12px;
-    box-shadow: 0 4px 14px rgba(0,0,0,.15);
-  }
-  header h1 { margin: 0; font-size: 22px; font-weight: 700; }
-  header p  { margin: 4px 0 0; color: #8a8a8a; font-size: 13px; }
-  main { padding: 0 16px; }
-  h2[role="header"] {
-    font-size: 17px; font-weight: 700;
-    margin: 22px 0 10px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid #e3e3e3;
-  }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { margin: 0 0 10px; }
-  p  { margin: 0 0 10px; }
-  .muted { color: #8a8a8a; }
-  .shot {
-    margin: 12px 0;
-    border: 1px solid #e3e3e3;
-    border-radius: 12px;
-    overflow: hidden;
-    background: #f7f7f7;
-  }
-  .shot img { display: block; width: 100%; height: auto; }
-  .shot .cap { padding: 8px 12px; font-size: 12.5px; color: #555; border-top: 1px solid #e3e3e3; }
-  .shot .cap b { color: #000; }
-  a[role="button"] {
-    display: block;
-    text-align: center;
-    background: #f2f2f2;
-    color: #0a84ff;
-    text-decoration: none;
-    font-weight: 600;
-    padding: 11px;
-    border-radius: 10px;
-    margin: 8px 0;
-  }
-</style>
-</head>
-<body>
-<header>
-  <img src="https://cick.github.io/assist-repo/icon.png" alt="icon">
-  <h1>顶栏时间 Assist</h1>
-  <p>CallAssistStatusBar · iOS 15–16 · rootless</p>
-</header>
+ body{margin:0;background:#f4f5fb;color:#1b1d33;font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+ .wrap{max-width:760px;margin:0 auto;padding:28px 18px 60px}
+ .hero{display:flex;align-items:center;gap:16px;margin:6px 0 18px}
+ .hero img.icon{width:72px;height:72px;border-radius:17px;box-shadow:0 8px 22px rgba(66,52,180,.28);flex:0 0 auto}
+ .hero h1{font-size:28px;margin:0 0 2px;line-height:1.25}
+ .hero .sub{color:#737a99;margin:0;font-size:13.5px}
+ .tags{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
+ .tag{font-size:12px;color:#4b46c9;background:#ecebff;border-radius:999px;padding:2px 10px;font-weight:600}
+ img.banner{width:100%;border-radius:16px;display:block;box-shadow:0 8px 26px rgba(40,36,130,.16)}
+ h2{font-size:19px;margin:30px 0 10px;padding-left:10px;border-left:4px solid #5b55e6;line-height:1.3}
+ .card{background:#fff;border-radius:14px;padding:16px 20px;margin:12px 0;box-shadow:0 3px 14px rgba(40,44,110,.06)}
+ .ok{background:#eef9f4;border-left:4px solid #2fae7e;border-radius:8px;padding:12px 14px;margin:12px 0}
+ .warn{background:#fff8ec;border-left:4px solid #e2a03f;border-radius:8px;padding:12px 14px;margin:12px 0}
+ .muted{color:#7b819e;font-size:13px}
+ code{background:#eef0f8;border-radius:4px;padding:1px 5px;font-size:13px}
+ li{margin:5px 0}
+ .shots{display:block;width:72%;max-width:300px;margin:16px auto;border-radius:16px;box-shadow:0 6px 22px rgba(30,32,84,.16)}
+ .cap{text-align:center;color:#7b819e;font-size:12.5px;margin:-6px 0 14px}
+ table.log{width:100%;border-collapse:collapse;font-size:14px}
+ table.log td{padding:10px 6px;border-bottom:1px solid #eef0f6;vertical-align:top}
+ table.log tr:last-child td{border-bottom:none}
+ table.log td.ver{white-space:nowrap;font-weight:700;color:#4b46c9;width:96px}
+ .decl li{margin:8px 0}
+ footer{margin-top:30px;text-align:center;color:#9aa1bc;font-size:12px}
+ a{color:#4b46c9}
+</style></head><body><div class="wrap">
 
-<main id="content">
-  <h2 role="header">Description</h2>
-  <ul>
-    <li>
-      <p>顶栏时间 Assist 接管 iOS 状态栏时间显示，并整合悬浮窗、边缘停靠小图标、动画主题与天气小组件，所有开关即时生效。仅供学习研究，不含任何激活 / 授权逻辑。</p>
-      <p class="muted">特性：</p>
-      <p>• 状态栏时间格式：17 种内置格式 + 自定义，支持中英文、锁屏显示、跟随灵动岛<br>
-         • 悬浮时间窗 &amp; 边缘停靠小图标（双击收起 / 单击弹回）<br>
-         • 7 种形象动画（小眼睛 / 星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心），各自独立配置<br>
-         • 天气小组件：胶囊 / 双栏 / 大卡渐变 / 逐小时 / 极光 / 雷达 / 15 天 等</p>
-    </li>
-  </ul>
+ <div class="hero">
+   <img class="icon" src="../icons/com.dev.callassiststatusbar.png" alt="顶栏时间 Assit">
+   <div>
+     <h1>顶栏时间 Assit</h1>
+     <p class="sub">仿「电话助手」状态栏与图标模块 · v0.9.375 · AssitDev</p>
+     <div class="tags"><span class="tag">iOS 15–16</span><span class="tag">rootless</span><span class="tag">iphoneos-arm64</span></div>
+   </div>
+ </div>
+ <img class="banner" src="assets/callassist-banner.jpg" alt="顶栏时间 Assit">
 
-  <h2 role="header">Screenshots</h2>
-  <div class="shot">
-    <img src="https://cick.github.io/assist-repo/depictions/assets/shot-1-format.jpg" alt="状态栏时间格式">
-    <div class="cap"><b>① 状态栏时间格式</b> · 17 种内置格式 + 自定义，支持中英文、锁屏显示、跟随灵动岛。</div>
-  </div>
-  <div class="shot">
-    <img src="https://cick.github.io/assist-repo/depictions/assets/shot-2-float.jpg" alt="悬浮时间窗与停靠小图标">
-    <div class="cap"><b>② 悬浮时间窗与停靠小图标</b> · 双击收起成边缘小图标，点一下弹回；位置可选上 / 下 / 左 / 右 / 自由，支持横屏跟随。</div>
-  </div>
-  <div class="shot">
-    <img src="https://cick.github.io/assist-repo/depictions/assets/shot-3-eye.jpg" alt="眼睛动画与形象">
-    <div class="cap"><b>③ 眼睛动画与形象</b> · 眼睛大小 / 眨眼幅度 / 眨眼频率 / 动画速度可调；10 种眼动效。</div>
-  </div>
-  <div class="shot">
-    <img src="https://cick.github.io/assist-repo/depictions/assets/shot-4-widget.jpg" alt="天气小组件样式">
-    <div class="cap"><b>④ 天气小组件样式</b> · 胶囊 / 双栏 / 大卡渐变 / 逐小时 / 极光 / 雷达 / 15 天 等十余种任选。</div>
-  </div>
+ <h2>详情</h2>
+ <div class="card">
+   <p><b>顶栏时间 Assit</b> 接管 iOS 状态栏时间显示，并把网速、天气、电池图标、通话录音与通话体验整合进一套设置里，所有开关即时生效。v0.9.375 起还带上了「上岛来电」：来电卡、图片/视频背景与透明度、长按拖动位置、以及 5 种可自定义的来电边缘流光。</p>
+   <p class="muted">仅供学习研究，不含任何激活 / 授权 / 破解逻辑。</p>
+ </div>
 
-  <h2 role="header">Compatibility</h2>
-  <ul>
-    <li><p>iOS 15 – 16 · rootless（Dopamine 等）<br>依赖：mobilesubstrate、preferenceloader。</p></li>
-  </ul>
+ <h2>功能一览</h2>
+ <div class="card"><ul>
+   <li><b>状态栏时间</b>：内置多套时间格式（含中英文、锁屏 / 通知中心显示、跟随灵动岛），支持「自定格式」DSL 与整体缩放 / 字距 / 偏移等微调。</li>
+   <li><b>悬浮时间窗与停靠小图标</b>：可拖动的悬浮时间气泡，双击收起为屏幕边缘小图标，再点弹回；支持上 / 下 / 左 / 右 / 自由定位与横屏旋转。</li>
+   <li><b>7 种形象动画</b>：小眼睛 / 星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心，各自独立配置（眼睛主题另有大小、眨眼幅度 / 频率与 10 种眼动效）。</li>
+   <li><b>天气组件</b>：胶囊 / 双栏 / 大卡渐变 / 逐小时 / 极光 / 雷达 / 15 天等多种样式，实时天气按城市拉取。</li>
+   <li><b>电池与彩色图标</b>：电量数字、百分号、电池温度 / 电流 / 充电功率、低电量变色；可隐藏 10 个系统图标并显示彩色图标条（定位 / 蓝牙 / 闹钟 / 静音 / VPN / 专注 / 耳机 / 方向锁 / 录屏 / 音量等）。</li>
+   <li><b>上岛来电</b>：来电卡四按钮（拒接 / 免提接听 / 静音接听 / 正常听筒接听）；通讯录来电两行显示姓名+号码，陌生号码只显示号码；底部留白不贴边。支持图片 / 视频背景并可用滑块调整<b>背景透明度</b>，卡片文字自动加阴影保持清晰。</li>
+   <li><b>来电卡位置</b>：打开「长按拖动岛位置」后，按住来电卡约 0.3 秒即可拖动到屏幕任意位置，松手自动记住；「恢复默认位置」一键回到顶部居中。</li>
+   <li><b>来电流光（来电边缘灯效）</b>：5 种动画 —— 跑马（彗星拖尾）、呼吸、扩散、双向流光、彩虹；颜色、动画速度、灯带粗细、光晕强度可调；支持<b>联系人专属效果</b>（按姓名或号码后 5 位以上匹配，只覆盖动画与颜色）；内置<b>实时预览</b>页面；界面跟随系统语言中 / 英文切换。</li>
+   <li><b>来电与通话</b>：通话录音（自动 / 手动，录音列表可重命名 / 播放 / 删除）；最近通话详情按日期分组、微信通话与电话按通讯录身份合并；拨号盘图片 / 视频背景与号码白字、键帽染色等可读性优化。</li>
+   <li><b>其他</b>：时间卡片（今日步数 / 天气 / 网速）、节假日与纪念日提醒及到点全屏闹钟、悬浮气泡跑马灯、日历 / 节假日显示、CPU 频率等。</li>
+ </ul></div>
 
-  <h2 role="header">What's new? (v0.9.98)</h2>
-  <ul>
-    <li>
-      <p>• 修复「点击果冻主题当场死机 / 崩溃」<br>
-         • 新增 6 个造型主题（星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心），各自独立配置<br>
-         • 霓虹升级为彩色霓虹<br>
-         • 「关闭」动效移到列表末尾</p>
-    </li>
-  </ul>
+ <h2>截图</h2>
+ <div class="card">
+   <img class="shots" src="assets/callassist-shot-island.png" alt="上岛来电与来电流光">
+   <p class="cap">上岛来电 · 来电流光（真机预览卡渲染图）</p>
+   <img class="shots" src="assets/shot-1-format.jpg" alt="状态栏时间格式">
+   <p class="cap">状态栏时间格式设置</p>
+   <img class="shots" src="assets/shot-2-float.jpg" alt="悬浮时间窗与停靠小图标">
+   <p class="cap">悬浮时间窗、停靠小图标与动画形象</p>
+   <img class="shots" src="assets/shot-3-eye.jpg" alt="眼睛动画与形象">
+   <p class="cap">眼睛动画与 7 种形象</p>
+   <img class="shots" src="assets/shot-4-widget.jpg" alt="天气小组件样式">
+   <p class="cap">天气小组件样式</p>
+ </div>
 
-  <h2 role="header">使用说明</h2>
-  <ul>
-    <li>
-      <p><b>关闭悬浮窗：</b>在悬浮时间窗上「连点三下」可临时关闭；「连点四下」直接关闭悬浮窗模式。遇到异常请注销（respring）或把对应总开关关一下再开。</p>
-    </li>
-  </ul>
+ <h2>怎么用</h2>
+ <div class="card"><ol>
+   <li>Sileo 刷新源 → 安装 / 升级到 <b>0.9.375</b>。安装脚本会自动刷新偏好并重新加载相关进程；若未生效，打开「设置 → 顶栏时间Assit」点右上角「注销」。</li>
+   <li><b>时间</b>：设置 → 顶栏时间Assit →「时间和网速」，打开「时间格式总开关」后选一个预设格式（或开启自定格式）。</li>
+   <li><b>上岛来电</b>：设置 → 顶栏时间Assit →「上岛来电」，里面有上岛开关、上岛背景开关、背景透明度、背景 / 视频选择、预览、清理、打开素材目录、来电卡位置（长按拖动 / 恢复默认位置）以及「来电流光」入口。</li>
+   <li><b>来电流光</b>：在「来电流光」页开启后选动画类型、颜色与速度 / 粗细 / 光晕，点「实时预览」看效果；「添加联系人」可为特定联系人单独设动画和颜色。</li>
+   <li>遇到异常：把对应总开关关一下再开，或注销（respring）/ 重启桌面。关闭顶部总开关即完整恢复原生状态栏与默认来电界面。</li>
+ </ol></div>
 
-  <h2 role="header">Other</h2>
-  <ul>
-    <li><a href="https://cick.github.io/assist-repo/" target="_blank" role="button">访问源主页</a></li>
-  </ul>
-</main>
-</body>
-</html>
+ <h2>更新日志</h2>
+ <div class="card"><table class="log">
+   <tr><td class="ver">v0.9.375</td><td>修复真机「来电卡整张被灯光染成纯色」：柔光改为只保留卡片外侧的预渲染位图，呼吸 / 扩散 / 彩虹只在边框外发光，卡片内部保持深色，文字与按钮清晰可见。</td></tr>
+   <tr><td class="ver">v0.9.374</td><td>呼吸 / 扩散 / 彩虹改为「光效冲出边框」：呼吸加大向外柔光，扩散波纹一路放大到屏幕边缘再淡出，彩虹增加向外溢出的七色光晕与白色柔光底。</td></tr>
+   <tr><td class="ver">v0.9.373</td><td>设置页新增「上岛来电」统一目录；新增上岛背景 / 视频透明度；新增长按拖动来电卡位置并记忆 + 恢复默认位置；新增来电流光（跑马 / 呼吸 / 扩散 / 双向流光 / 彩虹，颜色 / 速度 / 粗细 / 光晕可调，联系人专属，实时预览，中英文界面）。</td></tr>
+   <tr><td class="ver">v0.9.372</td><td>上岛来电卡四按钮（最右为正常听筒接听）、底部留白；通讯录来电两行显示姓名 + 号码、陌生号码只显示号码；接听指令改由 InCallService 执行更稳定；设置新增「启用上岛背景」及素材选择 / 预览 / 清理 / 打开素材目录。</td></tr>
+   <tr><td class="ver">v0.9.369</td><td>总开关真正管住通话录音（守护进程读取总开关，关闭即停录 / 拒绝开录）；新增上岛适配开关，来电可静音接听 / 免提接听。</td></tr>
+   <tr><td class="ver">v0.9.365</td><td>悬浮气泡跑马灯按真实蒙版轮廓绘制（圆角 14、箭头位置 84），新增彩虹流光 4 种样式；纪念日到点全屏闹钟完善。</td></tr>
+   <tr><td class="ver">v0.9.350</td><td>稳定性基线：时间卡片步数改用 CoreMotion 计步并写缓存，天气城市与网速显示优化。</td></tr>
+ </table></div>
+
+ <h2>兼容性</h2>
+ <div class="card"><ul>
+   <li><b>无根 rootless</b>（Dopamine / palera1n 等）：包架构 <code>iphoneos-arm64</code>，包内路径 <code>/var/jb/…</code>。</li>
+   <li>iOS 15 – 16；依赖 <code>mobilesubstrate</code>、<code>preferenceloader</code>。</li>
+   <li>不适用于隐根 roothide 或其他系统版本。</li>
+ </ul></div>
+
+ <h2>声明与免责</h2>
+ <div class="card decl">
+   <div class="warn"><b>学习研究用途</b>：本插件是个人学习与研究产物，仅供学习交流及在自己设备上使用；请勿用于商业用途、二次分发或牟利。</div>
+   <ul>
+     <li><b>与「电话助手」的关系</b>：本插件是仿照其状态栏与图标模块功能行为的独立实现，仅参考其公开功能与工作原理进行学习研究，与原作者及原团队无任何关联；不包含、也不提供任何激活、授权、破解或绕过付费的功能。如需完整原版体验，请支持正版「电话助手」。</li>
+     <li><b>数据与隐私</b>：配置、录音、通话相关数据均仅保存在本机；除天气显示会请求公开天气接口（如 open-meteo）、来电归属地使用本地数据查询外，不上传任何个人数据，不含统计 / 埋点 / 后台上传。</li>
+     <li><b>风险提示</b>：越狱插件会修改系统界面与进程行为，可能导致设备不稳定、耗电增加、数据丢失或失去保修；请在充分了解风险后自行决定是否安装，作者不对使用后果承担责任。</li>
+     <li><b>素材与致谢</b>：图标、横幅与界面均为重绘 / 原创；感谢开源社区工具（Theos 等）以及所有提供反馈与测试的朋友。</li>
+   </ul>
+ </div>
+
+ <footer>顶栏时间 Assit v0.9.375 · Author AssitDev · Assist Repo</footer>
+</div></body></html>

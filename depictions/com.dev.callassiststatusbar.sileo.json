@@ -1,104 +1,202 @@
 {
-  "minVersion": "0.1",
-  "class": "DepictionTabView",
-  "tabs": [
+ "minVersion": "0.1",
+ "class": "DepictionTabView",
+ "headerImage": "https://cick.github.io/assist-repo/depictions/assets/callassist-banner.jpg",
+ "tintColor": "#5B55E6",
+ "tabs": [
+  {
+   "tabname": "详情",
+   "class": "DepictionStackView",
+   "views": [
     {
-      "tabname": "Details",
-      "views": [
-        {
-          "class": "DepictionSubheaderView",
-          "title": "顶栏时间 Assist"
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "接管 iOS 状态栏时间显示，并整合悬浮窗、边缘停靠小图标、动画主题与天气小组件，所有开关即时生效。仅供学习研究，不含任何激活 / 授权逻辑。"
-        },
-        {
-          "class": "DepictionScreenshotsView",
-          "screenshots": [
-            {
-              "url": "https://cick.github.io/assist-repo/depictions/assets/shot-1-format.jpg",
-              "accessibilityText": "状态栏时间格式"
-            },
-            {
-              "url": "https://cick.github.io/assist-repo/depictions/assets/shot-2-float.jpg",
-              "accessibilityText": "悬浮时间窗与停靠小图标"
-            },
-            {
-              "url": "https://cick.github.io/assist-repo/depictions/assets/shot-3-eye.jpg",
-              "accessibilityText": "眼睛动画与形象"
-            },
-            {
-              "url": "https://cick.github.io/assist-repo/depictions/assets/shot-4-widget.jpg",
-              "accessibilityText": "天气小组件样式"
-            }
-          ]
-        },
-        {
-          "class": "DepictionHeaderView",
-          "title": "兼容性"
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "**iOS 15 – 16 · rootless（Dopamine 等）**\n依赖：mobilesubstrate、preferenceloader。"
-        },
-        {
-          "class": "DepictionHeaderView",
-          "title": "更新要点 (v0.9.98)"
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "• 修复「点击果冻主题当场死机 / 崩溃」\n• 新增 6 个造型主题（星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心），各自独立配置\n• 霓虹升级为彩色霓虹\n• 「关闭」动效移到列表末尾"
-        },
-        {
-          "class": "DepictionHeaderView",
-          "title": "使用介绍"
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "**1 · 状态栏时间格式**\n先打开「时间格式总开关」，从 17 种内置格式里选一个，或打开「自定格式」自己写格式串；刘海 / 灵动岛机型可开「模块跟随灵动」。\n\n**2 · 悬浮时间窗 & 停靠小图标**\n打开「悬浮时间窗」后屏幕出现可拖动的时间气泡；开启「双击停靠小图标」后，气泡上双击收起成边缘小图标，点一下弹回。\n\n**3 · 动画主题与眼睛**\n形象共 7 种：小眼睛 / 星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心。选小眼睛时显示眼睛大小、眨眼闭合幅度、眨眼频率、动画速度及 10 种眼动效；选其它形象只显示该形象自己的设置。\n\n**4 · 天气小组件**\n在天气设置里挑选组件样式（胶囊、双栏、大卡渐变、逐小时、极光、雷达、15 天等）。"
-        },
-        {
-          "class": "DepictionHeaderView",
-          "title": "怎么关闭悬浮窗"
-        },
-        {
-          "class": "DepictionMarkdownView",
-          "markdown": "在悬浮时间窗上「连点三下」可临时关闭；「连点四下」直接关闭悬浮窗模式（状态栏恢复原生时间）。遇到异常请注销（respring）或把对应总开关关一下再开。"
-        }
-      ]
+     "class": "DepictionSubheaderView",
+     "title": "仿「电话助手」状态栏与图标模块",
+     "useBoldText": true,
+     "useBottomMargin": true
     },
     {
-      "tabname": "Changelog",
-      "views": [
-        {
-          "class": "DepictionHeaderView",
-          "title": "更新日志"
-        },
-        {
-          "class": "DepictionTableTextView",
-          "title": "v0.9.98",
-          "text": "修复「点击果冻主题当场死机 / 崩溃」；新增 6 个造型主题（星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心），每个主题独立配置且设置页按主题动态显示；霓虹升级为彩色霓虹；「关闭」动效移到列表末尾。"
-        },
-        {
-          "class": "DepictionSpacerView",
-          "spacing": 6
-        },
-        {
-          "class": "DepictionTableTextView",
-          "title": "v0.9.97",
-          "text": "新增 5 个动画主题；新增眼睛大小 / 眨眼闭合幅度 / 眨眼频率三个可调滑块（与原有动画速度相乘）。"
-        },
-        {
-          "class": "DepictionSpacerView",
-          "spacing": 6
-        },
-        {
-          "class": "DepictionTableTextView",
-          "title": "v0.9.96",
-          "text": "修复横屏全屏 App 内小图标丢失、竖屏网速窗不显示；新增眼球动效与速度设置。"
-        }
-      ]
+     "class": "DepictionMarkdownView",
+     "markdown": "**顶栏时间 Assit v0.9.375** 接管 iOS 状态栏时间显示，并把网速、天气、电池图标、通话录音与通话体验整合进一套设置。v0.9.375 起还带上了「上岛来电」：来电卡、图片 / 视频背景与透明度、长按拖动位置，以及 5 种可自定义的来电边缘流光。\n\n仅供学习研究，不含任何激活 / 授权 / 破解逻辑。",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionScreenshotsView",
+     "itemCornerRadius": 10,
+     "screenshots": [
+      {
+       "url": "https://cick.github.io/assist-repo/depictions/assets/callassist-shot-island.png",
+       "accessibilityText": "上岛来电与来电流光（真机预览卡渲染图）"
+      },
+      {
+       "url": "https://cick.github.io/assist-repo/depictions/assets/shot-1-format.jpg",
+       "accessibilityText": "状态栏时间格式设置"
+      },
+      {
+       "url": "https://cick.github.io/assist-repo/depictions/assets/shot-2-float.jpg",
+       "accessibilityText": "悬浮时间窗、停靠小图标与动画形象"
+      },
+      {
+       "url": "https://cick.github.io/assist-repo/depictions/assets/shot-3-eye.jpg",
+       "accessibilityText": "眼睛动画与形象"
+      },
+      {
+       "url": "https://cick.github.io/assist-repo/depictions/assets/shot-4-widget.jpg",
+       "accessibilityText": "天气小组件样式"
+      }
+     ]
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 8
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "功能一览"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "- **状态栏时间**：多套预设格式 + 自定义 DSL，支持中英文、锁屏 / 通知中心显示、跟随灵动岛\n- **悬浮时间窗与停靠小图标**：可拖动时间气泡，双击收起为边缘小图标，再点弹回\n- **7 种形象动画**：小眼睛 / 星舰 / 猫咪 / 机器人 / 水母 / 幽灵 / 爱心\n- **天气组件**：胶囊 / 双栏 / 大卡渐变 / 逐小时 / 极光 / 雷达 / 15 天等\n- **电池与彩色图标**：电量数字、温度 / 电流 / 充电功率、低电量变色；可隐藏 10 个系统图标并显示彩色图标条\n- **上岛来电**：来电卡四按钮（拒接 / 免提接听 / 静音接听 / 正常听筒接听）；通讯录两行、陌生号只显示号码；图片 / 视频背景与**透明度**调节\n- **来电卡位置**：长按卡片约 0.3 秒拖动、松手记忆；可一键「恢复默认位置」\n- **来电流光**：跑马 / 呼吸 / 扩散 / 双向流光 / 彩虹 5 种动画，颜色 / 速度 / 粗细 / 光晕可调；**联系人专属效果**；**实时预览**；中 / 英文界面\n- **通话录音**：自动 / 手动录音，录音列表重命名 / 播放 / 删除\n- **通话详情与拨号盘**：详情按日期分组、微信通话与电话按人合并；拨号盘图片 / 视频背景、号码白字与键帽染色\n- **其他**：时间卡片（步数 / 天气 / 网速）、节假日与纪念日到点全屏闹钟、悬浮气泡跑马灯、CPU 频率显示",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "怎么用"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "1. Sileo 刷新源 → 安装 / 升级到 **0.9.375**；未生效时在「设置 → 顶栏时间Assit」点右上角「注销」\n2. **时间**：设置 → 顶栏时间Assit →「时间和网速」，打开「时间格式总开关」后选格式\n3. **上岛来电**：设置 → 顶栏时间Assit →「上岛来电」，里面含上岛开关、上岛背景开关、背景透明度、背景 / 视频选择、预览、清理、打开素材目录、长按拖动 / 恢复默认位置，以及「来电流光」入口\n4. **来电流光**：开启后选动画、颜色与速度 / 粗细 / 光晕，点「实时预览」；「添加联系人」可为特定联系人单独设动画和颜色\n5. 遇到异常：将对应总开关关一下再开，或注销 / 重启桌面",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "兼容性"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "**iOS 15 – 16 · rootless（Dopamine / palera1n 等）**，架构 `iphoneos-arm64`。\n依赖：`mobilesubstrate`、`preferenceloader`。\n不适用于隐根 roothide 或其他系统版本。",
+     "useRawFormat": true
     }
-  ]
+   ]
+  },
+  {
+   "tabname": "更新日志",
+   "class": "DepictionStackView",
+   "views": [
+    {
+     "class": "DepictionHeaderView",
+     "title": "更新日志"
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.375",
+     "text": "修复真机「来电卡整张被灯光染成纯色」：柔光改为只保留卡片外侧的预渲染位图，呼吸 / 扩散 / 彩虹只在边框外发光，卡片内部保持深色，文字与按钮清晰可见。"
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 6
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.374",
+     "text": "呼吸 / 扩散 / 彩虹改为「光效冲出边框」：呼吸加大向外柔光，扩散波纹一路放大到屏幕边缘再淡出，彩虹增加向外溢出的七色光晕与白色柔光底。"
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 6
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.373",
+     "text": "设置页新增「上岛来电」统一目录；新增上岛背景 / 视频透明度；新增长按拖动来电卡位置并记忆 + 恢复默认位置；新增来电流光（跑马 / 呼吸 / 扩散 / 双向流光 / 彩虹，颜色 / 速度 / 粗细 / 光晕可调，联系人专属，实时预览，中英文界面）。"
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 6
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.372",
+     "text": "上岛来电卡四按钮（最右为正常听筒接听）、底部留白；通讯录来电两行显示姓名 + 号码、陌生号码只显示号码；接听指令改由 InCallService 执行更稳定；设置新增「启用上岛背景」及素材选择 / 预览 / 清理 / 打开素材目录。"
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 6
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.369",
+     "text": "总开关真正管住通话录音（守护进程读取总开关，关闭即停录 / 拒绝开录）；新增上岛适配开关，来电可静音接听 / 免提接听。"
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 6
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.365",
+     "text": "悬浮气泡跑马灯按真实蒙版轮廓绘制（圆角 14、箭头位置 84），新增彩虹流光 4 种样式；纪念日到点全屏闹钟完善。"
+    },
+    {
+     "class": "DepictionSpacerView",
+     "spacing": 6
+    },
+    {
+     "class": "DepictionTableTextView",
+     "title": "v0.9.350",
+     "text": "稳定性基线：时间卡片步数改用 CoreMotion 计步并写缓存，天气城市与网速显示优化。"
+    }
+   ]
+  },
+  {
+   "tabname": "声明",
+   "class": "DepictionStackView",
+   "views": [
+    {
+     "class": "DepictionHeaderView",
+     "title": "声明与免责"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "> **学习研究用途**：本插件是个人学习与研究产物，仅供学习交流及在自己设备上使用；请勿用于商业用途、二次分发或牟利。",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "与「电话助手」的关系"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "本插件是仿照其状态栏与图标模块功能行为的**独立实现**，仅参考其公开功能与工作原理进行学习研究，与原作者及原团队无任何关联；不包含、也不提供任何激活、授权、破解或绕过付费的功能。如需完整原版体验，请支持正版「电话助手」。",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "数据与隐私"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "配置、录音、通话相关数据均**仅保存在本机**；除天气显示会请求公开天气接口（如 open-meteo）、来电归属地使用本地数据查询外，不上传任何个人数据，不含统计 / 埋点 / 后台上传。",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "风险提示"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "越狱插件会修改系统界面与进程行为，可能导致设备不稳定、耗电增加、数据丢失或失去保修；请在充分了解风险后自行决定是否安装，作者不对使用后果承担责任。",
+     "useRawFormat": true
+    },
+    {
+     "class": "DepictionHeaderView",
+     "title": "素材与致谢"
+    },
+    {
+     "class": "DepictionMarkdownView",
+     "markdown": "图标、横幅与界面均为重绘 / 原创；感谢开源社区工具（Theos 等）以及所有提供反馈与测试的朋友。",
+     "useRawFormat": true
+    }
+   ]
+  }
+ ]
 }
