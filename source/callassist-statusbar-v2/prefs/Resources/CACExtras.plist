@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PreferenceSpecifiers</key>
+	<array>
+		<dict>
+			<key>File</key>
+			<string>CACStatusBarCommon</string>
+			<key>Title</key>
+			<string>状态栏通用（外观 / 位置）</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+			<key>cacIcon</key>
+			<string>slider.horizontal.3</string>
+			<key>cacTint</key>
+			<string>blue</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>label</key>
+			<string>状态栏通用（外观 / 位置）</string>
+		</dict>
+	</array>
+	<key>Title</key>
+	<string>其他增强设置</string>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cacIcon</key>
+			<string>slider.horizontal.3</string>
+			<key>cacTint</key>
+			<string>blue</string>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>detail</key>
+			<string>CACStatusBarCommon</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>isController</key>
+			<true/>
+			<key>label</key>
+			<string>状态栏通用（外观 / 位置）</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>其他增强设置</string>
+</dict>
+</plist>

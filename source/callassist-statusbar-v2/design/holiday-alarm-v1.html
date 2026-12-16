@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>纪念日闹钟弹窗 · 设计稿 v1</title>
+<style>
+  * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+  body {
+    margin: 0; padding: 40px 28px 80px;
+    background: #0d0e12; color: #e8e9ee;
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 6px; letter-spacing: .2px; }
+  .lead { color: #8b8f9a; font-size: 13.5px; line-height: 1.7; margin: 0 0 34px; }
+  h2 { font-size: 15px; font-weight: 600; margin: 52px 0 18px; color: #cfd2da;
+       padding-bottom: 10px; border-bottom: 1px solid #23252d; letter-spacing: .3px; }
+  h2 span { color: #6f7480; font-weight: 400; margin-left: 8px; font-size: 12.5px; }
+  .row { display: flex; gap: 26px; flex-wrap: wrap; align-items: flex-start; }
+
+  /* ---------- phone ---------- */
+  .phone {
+    width: 300px; height: 620px; border-radius: 42px; padding: 9px;
+    background: #1b1d24; box-shadow: 0 18px 40px rgba(0,0,0,.55);
+    flex: 0 0 auto; position: relative;
+  }
+  .screen {
+    width: 100%; height: 100%; border-radius: 34px; overflow: hidden;
+    position: relative; display: flex; flex-direction: column;
+  }
+  .notch {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    width: 92px; height: 24px; border-radius: 14px; background: #000;
+    z-index: 30; opacity: .92;
+  }
+  .cap { font-size: 12.5px; color: #8b8f9a; margin-top: 12px; line-height: 1.6; }
+  .cap b { color: #d6d9e0; font-weight: 500; display: block; margin-bottom: 2px; font-size: 13px; }
+
+  /* dark alarm screens */
+  .dark { background: radial-gradient(120% 70% at 50% 0%, #1d3357 0%, #0b1220 58%, #070a12 100%); color: #fff; }
+  .sakura { background: linear-gradient(170deg, #fff6f8 0%, #ffe9f0 52%, #ffdbe7 100%); color: #54182f; }
+  .today { background: radial-gradient(120% 70% at 50% 8%, #4a1013 0%, #170609 55%, #0a0406 100%); color: #fff; }
+
+  .sbar {
+    height: 46px; flex: 0 0 auto; display: flex; align-items: flex-end;
+    justify-content: space-between; padding: 0 24px 5px; font-size: 11px; opacity: .8;
+    letter-spacing: .3px;
+  }
+  .sbar .dots { display: flex; gap: 3px; align-items: flex-end; }
+  .sbar .dots i { display: block; width: 3px; background: currentColor; border-radius: 1px; opacity: .85; }
+
+  .top { display: flex; align-items: center; justify-content: space-between; padding: 4px 22px 0; flex: 0 0 auto; }
+  .badge {
+    font-size: 11px; letter-spacing: .4px; padding: 4px 10px; border-radius: 8px;
+    background: rgba(255,255,255,.14); font-weight: 500;
+  }
+  .sakura .badge { background: rgba(196,65,107,.12); color: #b03a63; }
+  .close { width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.14);
+           display: flex; align-items: center; justify-content: center; font-size: 13px; opacity: .8; }
+  .sakura .close { background: rgba(84,24,47,.10); }
+
+  .mid { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; padding: 0 26px; min-height: 0; }
+  .kicker { font-size: 12.5px; letter-spacing: 2px; opacity: .62; margin-bottom: 10px; }
+  .bigrow { display: flex; align-items: baseline; gap: 8px; }
+  .bignum { font-size: 92px; font-weight: 700; line-height: .92; letter-spacing: -4px; font-variant-numeric: tabular-nums; }
+  .bignum.word { font-size: 62px; letter-spacing: -1px; }
+  .unit { font-size: 24px; font-weight: 500; opacity: .78; }
+  .daytag { display: inline-block; margin-top: 12px; font-size: 12px; letter-spacing: 1px;
+            padding: 4px 10px; border-radius: 7px; background: rgba(255,255,255,.16); }
+  .sakura .daytag { background: rgba(196,65,107,.14); color: #b03a63; }
+  .name { font-size: 25px; font-weight: 600; margin-top: 18px; letter-spacing: .2px; }
+  .meta { font-size: 12.5px; opacity: .68; margin-top: 7px; }
+  .note {
+    margin-top: 16px; font-size: 12.5px; line-height: 1.65; opacity: .85;
+    padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.08);
+    max-height: 74px; overflow: hidden;
+  }
+  .sakura .note { background: rgba(255,255,255,.66); opacity: 1; color: #6b2439; }
+  .chips { display: flex; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+  .chip { font-size: 11px; padding: 4px 9px; border-radius: 7px;
+          border: 1px solid rgba(255,255,255,.26); opacity: .8; font-variant-numeric: tabular-nums; }
+  .chip.on { background: #fff; color: #101828; border-color: #fff; opacity: 1; font-weight: 600; }
+  .sakura .chip { border-color: rgba(84,24,47,.28); opacity: .85; }
+  .sakura .chip.on { background: #c2416b; color: #fff; border-color: #c2416b; }
+
+  .btns { flex: 0 0 auto; padding: 0 22px 26px; display: flex; gap: 10px; }
+  .btn { flex: 1; height: 48px; border-radius: 24px; display: flex; align-items: center;
+         justify-content: center; font-size: 14px; font-weight: 500; }
+  .btn.ghost { background: rgba(255,255,255,.12); }
+  .btn.fill { background: #fff; color: #101828; }
+  .sakura .btn.ghost { background: rgba(84,24,47,.08); }
+  .sakura .btn.fill { background: #c2416b; color: #fff; }
+  .today .btn.fill { background: #ff453a; color: #fff; }
+  .today .bignum { color: #ff6b61; }
+  .hint { text-align: center; font-size: 10.5px; opacity: .42; padding: 0 0 8px; }
+
+  /* progress for exam */
+  .prog { margin-top: 16px; }
+  .prog .bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; }
+  .prog .bar i { display: block; height: 100%; background: #6ea8fe; border-radius: 2px; }
+  .prog .txt { display: flex; justify-content: space-between; font-size: 11px; opacity: .6; margin-top: 6px; }
+
+  /* ---------- spec tables ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid #22242c; vertical-align: top; }
+  th { color: #8b8f9a; font-weight: 500; font-size: 11.5px; letter-spacing: .4px; }
+  td b { font-weight: 600; color: #fff; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #a8c7fa;
+         background: #171a22; padding: 1px 5px; border-radius: 4px; }
+  .spec { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  .card { background: #14161d; border: 1px solid #22252e; border-radius: 14px; padding: 16px 18px; }
+  .card h3 { font-size: 13px; font-weight: 600; margin: 0 0 10px; color: #e6e8ee; }
+  .card p, .card li { font-size: 12.5px; line-height: 1.75; color: #9aa0ad; margin: 0; }
+  .card ol, .card ul { margin: 0; padding-left: 18px; }
+  .k { color: #cfd3db; }
+  .swatch { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .sw { width: 30px; height: 30px; border-radius: 9px; border: 1px solid rgba(255,255,255,.14); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>纪念日闹钟弹窗 · 设计稿 v1</h1>
+  <p class="lead">
+    到点提醒用「全屏闹钟」形态，手动点气泡用「大卡片详情」形态，两者主题各自独立（<code>CACPopupTheme</code> / <code>CACBubblePanelTheme</code>）。
+    大数字只表示一种含义：未来 = 还有 N 天，当天 = 今天，已过 = 已经 N 天，不再混在一行里。
+  </p>
+
+  <h2>形态 A · 到点闹钟<span>全屏，走 CACPopupTheme；字段：倒数 / 正数 / 当天 / 考试区间</span></h2>
+  <div class="row">
+
+    <!-- 1 倒数日 -->
+    <div>
+      <div class="phone"><div class="notch"></div>
+        <div class="screen dark">
+          <div class="sbar"><span>9:41</span><div class="dots"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></div></div>
+          <div class="top"><span class="badge">生日 · 每年</span><span class="close">✕</span></div>
+          <div class="mid">
+            <div class="kicker">距离</div>
+            <div class="bigrow"><span class="bignum">128</span><span class="unit">天</span></div>
+            <div class="daytag">还有 128 天</div>
+            <div class="name">妈妈生日</div>
+            <div class="meta">2027 年 4 月 18 日 · 周日</div>
+            <div class="note">记得提前订蛋糕，晚上 7 点全家吃饭。</div>
+            <div class="chips"><span class="chip on">09:00</span><span class="chip">12:00</span><span class="chip">20:00</span></div>
+          </div>
+          <div class="btns"><div class="btn ghost">稍后 10 分钟</div><div class="btn fill">知道了</div></div>
+          <div class="hint">纪念日 · 顶栏时间 Assit</div>
+        </div>
+      </div>
+      <div class="cap"><b>① 倒数日（未来）</b>大数字 + 还有 N 天，蓝调；已响的时间点实心。</div>
+    </div>
+
+    <!-- 2 正数日 -->
+    <div>
+      <div class="phone"><div class="notch"></div>
+        <div class="screen sakura">
+          <div class="sbar"><span>9:41</span><div class="dots"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></div></div>
+          <div class="top"><span class="badge">纪念日 · 恋爱</span><span class="close">✕</span></div>
+          <div class="mid">
+            <div class="kicker">已经</div>
+            <div class="bigrow"><span class="bignum">36</span><span class="unit">天</span></div>
+            <div class="daytag">DAY +36 · 已 36 天</div>
+            <div class="name">和小林在一起</div>
+            <div class="meta">2026 年 11 月 5 日 · 周四</div>
+            <div class="note">第一次一起去看海，风很大，照片全糊了。</div>
+          </div>
+          <div class="btns"><div class="btn ghost">写点什么</div><div class="btn fill">关闭</div></div>
+          <div class="hint">纪念日 · 顶栏时间 Assit</div>
+        </div>
+      </div>
+      <div class="cap"><b>② 正数日（已过）</b>改用「已经」+ 粉色，DAY +N 副标签；没有提醒时间点。</div>
+    </div>
+
+    <!-- 3 当天 -->
+    <div>
+      <div class="phone"><div class="notch"></div>
+        <div class="screen today">
+          <div class="sbar"><span>9:41</span><div class="dots"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></div></div>
+          <div class="top"><span class="badge">纪念日 · 每年</span><span class="close">✕</span></div>
+          <div class="mid">
+            <div class="kicker">就是</div>
+            <div class="bigrow"><span class="bignum word">今天</span></div>
+            <div class="daytag">第 5 周年</div>
+            <div class="name">结婚纪念日</div>
+            <div class="meta">2026 年 12 月 11 日 · 周五</div>
+            <div class="note">晚上 8 点老地方，别加班。</div>
+            <div class="chips"><span class="chip on">09:00</span></div>
+          </div>
+          <div class="btns"><div class="btn ghost">打开纪念日</div><div class="btn fill">知道了</div></div>
+          <div class="hint">纪念日 · 顶栏时间 Assit</div>
+        </div>
+      </div>
+      <div class="cap"><b>③ 当天</b>大数字换成文字「今天」，红色警示；标签位显示周年数。</div>
+    </div>
+  </div>
+
+  <h2>形态 A · 考试区间<span>区间内每天提醒，显示第几天 / 共几天 + 当天多个时间点</span></h2>
+  <div class="row">
+    <div>
+      <div class="phone"><div class="notch"></div>
+        <div class="screen dark">
+          <div class="sbar"><span>8:30</span><div class="dots"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:10px"></i></div></div>
+          <div class="top"><span class="badge">考试 · 区间 5 天</span><span class="close">✕</span></div>
+          <div class="mid">
+            <div class="kicker">今天是第</div>
+            <div class="bigrow"><span class="bignum">2</span><span class="unit">/ 5 天</span></div>
+            <div class="daytag">08:30 进场 · 还剩 3 天考完</div>
+            <div class="name">研究生入学考试</div>
+            <div class="meta">2026 年 12 月 10 日 — 12 月 14 日</div>
+            <div class="prog">
+              <div class="bar"><i style="width:40%"></i></div>
+              <div class="txt"><span>12/10 开始</span><span>12/14 结束</span></div>
+            </div>
+            <div class="chips"><span class="chip on">08:30</span><span class="chip">13:00</span><span class="chip">19:00</span></div>
+          </div>
+          <div class="btns"><div class="btn ghost">稍后 10 分钟</div><div class="btn fill">知道了</div></div>
+          <div class="hint">考试 · 顶栏时间 Assit</div>
+        </div>
+      </div>
+      <div class="cap"><b>④ 考试区间</b>大数字 = 第几天，右侧 / 共几天；进度条 + 三个时间点，当天全部可响。</div>
+    </div>
+
+    <div style="flex:1 1 420px; min-width: 320px;">
+      <div class="card" style="margin-bottom:16px;">
+        <h3>状态文案矩阵</h3>
+        <table style="font-size:12px;">
+          <tr><th>状态</th><th>上方小字</th><th>大数字</th><th>副标签</th><th>主色</th></tr>
+          <tr><td>未来</td><td>距离</td><td>N 天</td><td>还有 N 天</td><td>主题色 / 蓝</td></tr>
+          <tr><td>当天</td><td>就是</td><td>今天</td><td>第 N 周年 / 今天</td><td>红</td></tr>
+          <tr><td>已过</td><td>已经</td><td>N 天</td><td>DAY +N</td><td>粉</td></tr>
+          <tr><td>考试区间</td><td>今天是第</td><td>N / 共 M 天</td><td>进场时间 · 还剩 M 天</td><td>主题色 + 进度条</td></tr>
+        </table>
+      </div>
+      <div class="card">
+        <h3>按钮规则</h3>
+        <ul>
+          <li><span class="k">开了闹钟（alarm=1）</span>：左「稍后 10 分钟」，右「停止响铃 / 知道了」</li>
+          <li><span class="k">只是提醒</span>：左「打开纪念日」，右「知道了」</li>
+          <li><span class="k">已过（正数日）</span>：左「写点什么」，右「关闭」</li>
+          <li><span class="k">稍后时长</span>在设置里可选 5 / 10 / 30 分钟</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <h2>形态 B · 手动点击气泡<span>大卡片详情，走 CACBubblePanelTheme，列表可选</span></h2>
+  <div class="row">
+    <div>
+      <div class="phone"><div class="notch"></div>
+        <div class="screen" style="background: rgba(0,0,0,.62); justify-content:center;">
+          <div style="margin: 0 18px; border-radius: 30px; background: linear-gradient(175deg,#1b2a44,#0d1524); padding: 22px 20px 18px; color:#fff; box-shadow: 0 24px 60px rgba(0,0,0,.5);">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="badge">生日 · 每年</span><span class="close">✕</span>
+            </div>
+            <div style="text-align:center; margin: 18px 0 4px;">
+              <div style="font-size: 66px; font-weight:700; line-height:1; letter-spacing:-3px;">128</div>
+              <div style="font-size:12px; letter-spacing:3px; opacity:.6; margin-top:6px;">DAYS LEFT</div>
+            </div>
+            <div style="text-align:center; font-size:19px; font-weight:600; margin-top:10px;">妈妈生日</div>
+            <div style="text-align:center; font-size:12px; opacity:.6; margin-top:5px;">2027 年 4 月 18 日 · 周日</div>
+            <div class="note" style="font-size:12px;">记得提前订蛋糕，晚上 7 点全家吃饭。</div>
+            <div class="chips"><span class="chip">09:00</span><span class="chip">12:00</span><span class="chip">20:00</span></div>
+            <div style="display:flex; gap:8px; margin-top:16px;">
+              <div class="btn ghost" style="height:42px; border-radius:21px; font-size:13px;">修改</div>
+              <div class="btn fill" style="height:42px; border-radius:21px; font-size:13px;">关闭</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="cap"><b>⑤ 卡片详情</b>黑底 + 居中大数字，底部「修改 / 关闭」，与闹钟主题互不影响。</div>
+    </div>
+
+    <div style="flex:1 1 420px; min-width: 320px;">
+      <div class="card" style="margin-bottom:16px;">
+        <h3>两种形态的分工</h3>
+        <table style="font-size:12px;">
+          <tr><th></th><th>到点闹钟</th><th>点击气泡</th></tr>
+          <tr><td>形态</td><td>全屏（可切大卡片）</td><td>居中大卡片</td></tr>
+          <tr><td>主题键</td><td><code>CACPopupTheme</code></td><td><code>CACBubblePanelTheme</code></td></tr>
+          <tr><td>内容</td><td>只显示当次那一条</td><td>单条详情，返回可看列表</td></tr>
+          <tr><td>透明度</td><td><code>popupOpacity</code></td><td><code>CACBubblePanelOpacity</code></td></tr>
+          <tr><td>按钮</td><td>稍后 / 知道了</td><td>修改 / 关闭</td></tr>
+        </table>
+      </div>
+      <div class="card">
+        <h3>主题色板（沿用现有 8 套）</h3>
+        <p style="margin-bottom:4px;">深色 / 浅色 / 午夜 / 霓虹 / 纸感 / 森林 / 樱粉 / 液态玻璃</p>
+        <div class="swatch">
+          <div class="sw" style="background:#12161f"></div>
+          <div class="sw" style="background:#f2f2f7"></div>
+          <div class="sw" style="background:#0b1322"></div>
+          <div class="sw" style="background:#08090c"></div>
+          <div class="sw" style="background:#f7f3ea"></div>
+          <div class="sw" style="background:#0f2a1e"></div>
+          <div class="sw" style="background:#ffeef3"></div>
+          <div class="sw" style="background:linear-gradient(135deg,#cfd8ff,#ffffff,#ffd9e6)"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>设置项<span>插件设置 → 纪念日 / 考试 → 弹窗</span></h2>
+  <div class="row">
+    <div class="phone" style="width:300px; padding:9px;">
+      <div class="screen" style="background:#f2f2f7; color:#111; border-radius:34px; padding: 0;">
+        <div class="sbar" style="color:#111; opacity:1;"><span>9:41</span><span>100%</span></div>
+        <div style="padding: 6px 18px 0; font-size: 26px; font-weight: 700;">弹窗</div>
+        <div style="margin: 14px 14px 0; background:#fff; border-radius: 12px; overflow:hidden;">
+          <div style="display:flex; justify-content:space-between; padding: 12px 14px; font-size:14px; border-bottom:1px solid #e5e5ea;">
+            <span>弹窗主题</span><span style="color:#8e8e93;">午夜蓝 ›</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 12px 14px; font-size:14px; border-bottom:1px solid #e5e5ea;">
+            <span>形态</span><span style="color:#8e8e93;">全屏闹钟 ›</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; padding: 12px 14px; font-size:14px; border-bottom:1px solid #e5e5ea;">
+            <span>透明度</span>
+            <span style="display:flex; align-items:center; gap:8px;"><span style="width:96px; height:4px; border-radius:2px; background:#e5e5ea; position:relative;"><i style="position:absolute; left:0; top:0; width:72%; height:4px; background:#0a84ff; border-radius:2px;"></i><i style="position:absolute; left:68%; top:-4px; width:12px; height:12px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3);"></i></span><span style="color:#8e8e93; font-size:12px;">92%</span></span>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding: 12px 14px; font-size:14px; border-bottom:1px solid #e5e5ea;">
+            <span>稍后提醒</span><span style="color:#8e8e93;">10 分钟 ›</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; padding: 12px 14px; font-size:14px;">
+            <span>显示备注全文</span><span style="width:40px; height:24px; border-radius:12px; background:#34c759; position:relative;"><i style="position:absolute; right:2px; top:2px; width:20px; height:20px; border-radius:50%; background:#fff;"></i></span>
+          </div>
+        </div>
+        <div style="margin: 16px 14px 0; background:#fff; border-radius:12px; padding: 12px 14px; font-size:13px; color:#8e8e93; line-height:1.7;">
+          「形态」可选：全屏闹钟 / 大卡片 / 跟随系统（锁屏用全屏，应用内用卡片）
+        </div>
+      </div>
+    </div>
+
+    <div style="flex:1 1 420px; min-width: 320px;">
+      <div class="card" style="margin-bottom:16px;">
+        <h3>新增设置项</h3>
+        <table style="font-size:12px;">
+          <tr><th>键</th><th>说明</th></tr>
+          <tr><td><code>CACPopupTheme</code></td><td>弹窗主题 0–7，-1 = 跟随条目类型色（已有）</td></tr>
+          <tr><td><code>CACPopupForm</code></td><td>0 全屏闹钟 / 1 大卡片 / 2 跟随场景</td></tr>
+          <tr><td><code>CACPopupOpacity</code></td><td>0.35–1.0，默认 0.92</td></tr>
+          <tr><td><code>CACSnoozeMinutes</code></td><td>5 / 10 / 30，默认 10</td></tr>
+          <tr><td><code>CACPopupShowNote</code></td><td>备注是否展示，默认开</td></tr>
+        </table>
+      </div>
+      <div class="card">
+        <h3>本轮开发范围（不改数据模型）</h3>
+        <ol>
+          <li>把 <code>CACAHFire</code> 的 <code>UIAlertController</code> 换成全屏闹钟视图 <code>CACAlarmFullScreen</code></li>
+          <li>新增正/倒数/当天三套文案（复用 <code>CACBXHolidayDays</code> 的负数语义）</li>
+          <li>考试区间显示第 N / 共 M 天 + 进度条 + 当天时间点</li>
+          <li>设置页加「弹窗」分组（主题 / 形态 / 透明度 / 稍后时长）</li>
+          <li>手动点气泡 → 大卡片详情单条，返回列表；列表面板保留</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

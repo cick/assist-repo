@@ -1,5 +1,11 @@
 # 源码存档
 
+> **`callassist-statusbar-v2/`（顶栏时间 Assit / CallAssist 状态栏与图标 v2）也是完整 Theos 工程**，
+> 当前版本 **0.9.375**：`export THEOS=... && make package FINALPACKAGE=1` 可构建。
+> 含状态栏时间/电池/图标、通话录音、通话详情与拨号背景、微信通话合并、
+> 上岛来电（来电卡 / 背景视频与透明度 / 长按拖动位置 / 来电流光 5 种动画与联系人专属 / 实时预览 / 中英文）。
+> 细节见 [`callassist-statusbar-v2/README.md`](callassist-statusbar-v2/README.md)。
+>
 > **`QujianKuaiMa/`（取件快码 Assit）是完整、可直接编译的 Theos 工程**，
 > 与本页下面描述的历史存档不同：它带 `Makefile` / `control` / `build.sh` /
 > `mod/roothide`，`bash build.sh` 出无根包，`bash build.sh roothide` 出隐根包。

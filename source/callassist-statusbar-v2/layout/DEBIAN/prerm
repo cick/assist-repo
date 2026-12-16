@@ -1,0 +1,6 @@
+#!/var/jb/bin/sh
+LCTL=/var/jb/usr/bin/launchctl
+[ -x "$LCTL" ] || LCTL=/bin/launchctl
+PLIST=/var/jb/Library/LaunchDaemons/com.dev.callassiststatusbar.recdaemon.plist
+"$LCTL" bootout system "$PLIST" >/dev/null 2>&1
+exit 0

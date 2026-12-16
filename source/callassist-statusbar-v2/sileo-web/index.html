@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>顶部状态栏Assit时间</title>
+<style>
+  :root{
+    --bg:#f2f2f7; --card:#ffffff; --text:#1c1c1e; --sub:#6e6e73;
+    --line:#e5e5ea; --accent:#5e5ce6; --accent2:#0a84ff; --chip:#eef0ff;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#000000; --card:#1c1c1e; --text:#f2f2f7; --sub:#98989d;
+      --line:#2c2c2e; --accent:#7d7aff; --accent2:#409cff; --chip:#232338;
+    }
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{
+    margin:0;padding:28px 18px 48px;background:var(--bg);color:var(--text);
+    font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+    max-width:720px;margin-inline:auto;
+  }
+  .hero{display:flex;align-items:center;gap:16px;margin-bottom:22px}
+  .hero img{width:84px;height:84px;border-radius:19px;flex:none;
+    box-shadow:0 8px 22px rgba(94,92,230,.32)}
+  .hero h1{margin:0 0 6px;font-size:23px;letter-spacing:.2px}
+  .meta{color:var(--sub);font-size:14px}
+  .meta b{color:var(--text);font-weight:600}
+  .badge{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;
+    background:var(--chip);color:var(--accent);font-size:12px;font-weight:600;vertical-align:1px}
+  .card{background:var(--card);border-radius:16px;padding:20px 20px 6px;margin-bottom:16px;
+    box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  @media (prefers-color-scheme: dark){.card{box-shadow:none;border:1px solid var(--line)}}
+  h2{font-size:13px;letter-spacing:1.4px;text-transform:uppercase;color:var(--sub);
+    margin:0 0 14px;font-weight:600}
+  ul{list-style:none;margin:0;padding:0}
+  li{position:relative;padding:0 0 14px 22px;font-size:15px}
+  li::before{content:"";position:absolute;left:4px;top:9px;width:7px;height:7px;border-radius:50%;
+    background:linear-gradient(135deg,var(--accent2),var(--accent))}
+  li b{font-weight:600}
+  li span{color:var(--sub)}
+  .ver{font-weight:700;color:var(--accent);font-size:15px;margin:0 0 10px}
+  .ver small{color:var(--sub);font-weight:400;font-size:13px;margin-left:8px}
+  .foot{color:var(--sub);font-size:13px;text-align:center;margin-top:26px;line-height:1.8}
+  code{background:var(--chip);border-radius:6px;padding:1px 6px;font-size:13px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--accent)}
+</style>
+</head>
+<body>
+
+  <div class="hero">
+    <img src="icon.png" alt="顶部状态栏Assit时间">
+    <div>
+      <h1>顶栏时间<span class="badge">Assit</span></h1>
+      <div class="meta">AssitDev · <b>0.9.10</b> · iOS 15 ~ 16.x</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>功能一览</h2>
+    <ul>
+      <li><b>时间接管</b> — <span>接管系统状态栏时间标签，任意 App 内均显示插件时间，不会出现双时间</span></li>
+      <li><b>预设格式</b> — <span>格式一 ~ 十三共 13 套预设，选中即生效</span></li>
+      <li><b>自定义代码</b> — <span>完整 DSL：<code>格式 / 大小 / 加粗 / 文字颜色 / 背景 / 圆角 / 换行 / 偏移 / 字距</code>，支持彩色色块与竖排文字</span></li>
+      <li><b>网速显示</b> — <span>状态栏 / 悬浮窗两种模式，悬浮窗触摸穿透、不挡操作</span></li>
+      <li><b>电池与图标</b> — <span>灵动岛电池、数字电量、温度电流、彩色系统图标，设置页与原版 1:1</span></li>
+      <li><b>显示范围</b> — <span>锁屏与通知中心受控显示，总开关关闭即完整还原原生状态栏</span></li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>使用方法</h2>
+    <ul>
+      <li>安装后注销（respring）生效</li>
+      <li>打开「设置 → 顶部状态栏Assit时间」</li>
+      <li>在「时间和网速」页点选格式一 ~ 十三，或打开自定义开关粘贴格式代码</li>
+      <li>自定义代码语法见设置页底部「格式说明」</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>更新日志</h2>
+
+    <p class="ver">v0.9.10<small>程序图标改用 @2x</small></p>
+    <ul><li>设置入口与包列表图标统一为 <code>AssitTimeBarIcon@2x.png</code></li></ul>
+
+    <p class="ver">v0.9.9</p>
+    <ul><li>包详情与更新日志分栏排版优化</li></ul>
+
+    <p class="ver">v0.9.8</p>
+    <ul>
+      <li>修复格式十三：盲文字符 <code>⢯⣮⢰⢱</code> 等在原版中是色块 / 竖排占位标记，现按原版渲染为彩色块与竖排「时间」「周X」</li>
+      <li>修复格式十二的三组小色帽与深色圆角块</li>
+      <li>自定义代码与预设共用同一渲染管线</li>
+      <li>格式选择器一行 6 个、多余自动换行</li>
+    </ul>
+
+    <p class="ver">v0.9.7</p>
+    <ul><li>新增预设格式十二 / 十三与自定义代码模式；格式选择器改为按钮网格</li></ul>
+
+    <p class="ver">v0.9.6</p>
+    <ul><li>补全系统图标主色调与电池框加深描边的渲染；修复悬浮网速窗口触摸穿透</li></ul>
+
+    <p class="ver">v0.9.5</p>
+    <ul><li>新增格式十 / 11 / 12 预设与「使用原生字体」开关；电池页与图标页按原版 1:1 补齐</li></ul>
+
+    <p class="ver">v0.9.0 ~ 0.9.4</p>
+    <ul><li>按原版反汇编 1:1 复刻逐段背景绘制；根治白屏、修复时间透明与显示范围</li></ul>
+  </div>
+
+  <div class="foot">
+    仅供学习研究使用 · 不含激活 / 授权逻辑<br>
+    请于 24 小时内自行删除，请勿用于商业用途
+  </div>
+
+</body>
+</html>

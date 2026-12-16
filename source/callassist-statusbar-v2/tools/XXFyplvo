@@ -1,0 +1,66 @@
+#!/bin/bash
+# 打包 v2：tweak dylib + 设置 bundle -> rootless deb
+# 关键点：
+#   1) dm.pl 不会自动做 rootless 重映射，staging 必须自己写成 var/jb/Library/...
+#   2) 打包前对 bundle 里的 plist 做双格式镜像（mkdual.py）
+#   3) 用 -Zxz 压缩，规避 Sileo "could not be read"
+set -e
+
+PROJ="/Users/mac/WorkBuddy/2026-09-12-23-25-18/callassist-reverse/callassist-statusbar-v2"
+VERSION="0.9.17"
+OUT="$PROJ/packages/com.dev.callassiststatusbar_${VERSION}+debug_iphoneos-arm64.deb"
+
+cd "$PROJ"
+
+echo "=== 1. 检查编译产物 ==="
+DY="$PROJ/.theos/obj/debug/CallAssistStatusBar.dylib"
+BUNDLE="$PROJ/.theos/obj/debug/CACPrefs.bundle"
+[ -f "$DY" ] || { echo "缺少 dylib: $DY"; exit 1; }
+[ -d "$BUNDLE" ] || { echo "缺少 bundle: $BUNDLE"; exit 1; }
+file "$DY" | head -1
+echo "bundle:"
+ls -la "$BUNDLE"
+
+echo ""
+echo "=== 2. 给 bundle 的 plist 做双格式镜像 ==="
+/Users/mac/.workbuddy/binaries/python/versions/3.13.12/bin/python3 "$PROJ/tools/mkdual.py" "$BUNDLE"
+
+echo ""
+echo "=== 3. 重建 staging（rootless 的 var/jb 路径）==="
+rm -rf "$PROJ/.theos/_"
+mkdir -p "$PROJ/.theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries" \
+         "$PROJ/.theos/_/var/jb/Library/PreferenceBundles" \
+         "$PROJ/.theos/_/var/jb/Library/PreferenceLoader/Preferences" \
+         "$PROJ/.theos/_/DEBIAN"
+
+cp "$DY" "$PROJ/.theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/CallAssistStatusBar.dylib"
+cp "$PROJ/CallAssistStatusBar.plist" "$PROJ/.theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/CallAssistStatusBar.plist"
+cp -R "$BUNDLE" "$PROJ/.theos/_/var/jb/Library/PreferenceBundles/CACPrefs.bundle"
+cp "$PROJ/layout/Library/PreferenceLoader/Preferences/com.dev.callassiststatusbar.plist" \
+   "$PROJ/.theos/_/var/jb/Library/PreferenceLoader/Preferences/com.dev.callassiststatusbar.plist"
+# 入口图标：原版把图标放进 PreferenceBundle、入口 plist 写「带 @3x 后缀的文件名」。
+# 这里额外在入口 plist 同目录也放一份（双保险，PreferenceLoader 两种查找路径都覆盖到）。
+cp "$PROJ/layout/Library/PreferenceLoader/Preferences/"*.png \
+   "$PROJ/.theos/_/var/jb/Library/PreferenceLoader/Preferences/" 2>/dev/null || true
+cp "$PROJ/control" "$PROJ/.theos/_/DEBIAN/control"
+
+# 清理历史残留（旧名 plist / 旧 bundle）
+cat > "$PROJ/.theos/_/DEBIAN/postinst" <<'EOF'
+#!/bin/bash
+rm -f  /var/jb/Library/PreferenceLoader/Preferences/CallAssistStatusBar.plist
+rm -rf /var/jb/Library/PreferenceBundles/CallAssistStatusBar.bundle
+exit 0
+EOF
+chmod 0755 "$PROJ/.theos/_/DEBIAN/postinst"
+
+echo "staging 文件树："
+cd "$PROJ/.theos/_" && find . -type f | sort
+
+echo ""
+echo "=== 4. 打包（xz）==="
+mkdir -p "$PROJ/packages"
+rm -f "$OUT"
+perl /Users/mac/theos/bin/dm.pl -Zxz -b "$PROJ/.theos/_" "$OUT"
+echo "EXIT=$?"
+ls -lh "$OUT"
+ar -t "$OUT"

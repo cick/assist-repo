@@ -1,0 +1,5066 @@
+[
+ {
+  "name": "DIOverlayRootView",
+  "superclass": "UIView",
+  "ivars": [
+   {
+    "name": "_overlay",
+    "type": "DIOverlayWindow *"
+   }
+  ],
+  "props": [
+   {
+    "name": "overlay",
+    "attr": "T@\"DIOverlayWindow\",W,N,V_overlay"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "pointInside:withEvent:",
+    "types": "B40@0:8{CGPoint=dd}16@32",
+    "imp": 33580
+   },
+   {
+    "sel": "touchesEnded:withEvent:",
+    "types": "v32@0:8@16@24",
+    "imp": 33828
+   },
+   {
+    "sel": "layoutSubviews",
+    "types": "v16@0:8",
+    "imp": 34144
+   },
+   {
+    "sel": "overlay",
+    "types": "@16@0:8",
+    "imp": 34328
+   },
+   {
+    "sel": "setOverlay:",
+    "types": "v24@0:8@16",
+    "imp": 34360
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 34380
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIOverlayWindow",
+  "superclass": "UIWindow",
+  "ivars": [
+   {
+    "name": "_rootView",
+    "type": "DIOverlayRootView *"
+   },
+   {
+    "name": "_targetOrientation",
+    "type": "long long"
+   },
+   {
+    "name": "_passThroughOutsideBubble",
+    "type": "BOOL"
+   },
+   {
+    "name": "_onTapOutside",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_onLayout",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_bubbleView",
+    "type": "UIView *"
+   }
+  ],
+  "props": [
+   {
+    "name": "onTapOutside",
+    "attr": "T@?,C,N,V_onTapOutside"
+   },
+   {
+    "name": "onLayout",
+    "attr": "T@?,C,N,V_onLayout"
+   },
+   {
+    "name": "bubbleView",
+    "attr": "T@\"UIView\",&,N,V_bubbleView"
+   },
+   {
+    "name": "passThroughOutsideBubble",
+    "attr": "TB,N,V_passThroughOutsideBubble"
+   },
+   {
+    "name": "targetOrientation",
+    "attr": "Tq,R,N"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "targetOrientation",
+    "types": "q16@0:8",
+    "imp": 34396
+   },
+   {
+    "sel": "di_commonInit",
+    "types": "v16@0:8",
+    "imp": 34412
+   },
+   {
+    "sel": "initWithFrame:",
+    "types": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+    "imp": 34708
+   },
+   {
+    "sel": "initWithWindowScene:",
+    "types": "@24@0:8@16",
+    "imp": 34788
+   },
+   {
+    "sel": "screenBounds",
+    "types": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",
+    "imp": 35100
+   },
+   {
+    "sel": "configureForTargetOrientation:orientedFrame:",
+    "types": "v56@0:8q16{CGRect={CGPoint=dd}{CGSize=dd}}24",
+    "imp": 35300
+   },
+   {
+    "sel": "pointInside:withEvent:",
+    "types": "B40@0:8{CGPoint=dd}16@32",
+    "imp": 36108
+   },
+   {
+    "sel": "presentBubble:",
+    "types": "v24@0:8@16",
+    "imp": 36364
+   },
+   {
+    "sel": "onTapOutside",
+    "types": "@?16@0:8",
+    "imp": 36440
+   },
+   {
+    "sel": "setOnTapOutside:",
+    "types": "v24@0:8@?16",
+    "imp": 36456
+   },
+   {
+    "sel": "onLayout",
+    "types": "@?16@0:8",
+    "imp": 36468
+   },
+   {
+    "sel": "setOnLayout:",
+    "types": "v24@0:8@?16",
+    "imp": 36484
+   },
+   {
+    "sel": "bubbleView",
+    "types": "@16@0:8",
+    "imp": 36496
+   },
+   {
+    "sel": "setBubbleView:",
+    "types": "v24@0:8@16",
+    "imp": 36512
+   },
+   {
+    "sel": "passThroughOutsideBubble",
+    "types": "B16@0:8",
+    "imp": 36532
+   },
+   {
+    "sel": "setPassThroughOutsideBubble:",
+    "types": "v20@0:8B16",
+    "imp": 36548
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 36564
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIDailyBarView",
+  "superclass": "UIView",
+  "ivars": [
+   {
+    "name": "_shadowDark",
+    "type": "BOOL"
+   },
+   {
+    "name": "_shadowView",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_gradient",
+    "type": "CAGradientLayer *"
+   }
+  ],
+  "props": [
+   {
+    "name": "shadowView",
+    "attr": "T@\"UIImageView\",R,N,V_shadowView"
+   },
+   {
+    "name": "gradient",
+    "attr": "T@\"CAGradientLayer\",R,N,V_gradient"
+   },
+   {
+    "name": "shadowDark",
+    "attr": "TB,N,V_shadowDark"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "initWithFrame:",
+    "types": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+    "imp": 36668
+   },
+   {
+    "sel": "layoutSubviews",
+    "types": "v16@0:8",
+    "imp": 37056
+   },
+   {
+    "sel": "updateShadowForDark:",
+    "types": "v20@0:8B16",
+    "imp": 38112
+   },
+   {
+    "sel": "applyLow:high:rangeMin:rangeMax:lowColor:highColor:",
+    "types": "v64@0:8d16d24d32d40@48@56",
+    "imp": 38316
+   },
+   {
+    "sel": "shadowView",
+    "types": "@16@0:8",
+    "imp": 38796
+   },
+   {
+    "sel": "gradient",
+    "types": "@16@0:8",
+    "imp": 38812
+   },
+   {
+    "sel": "shadowDark",
+    "types": "B16@0:8",
+    "imp": 38828
+   },
+   {
+    "sel": "setShadowDark:",
+    "types": "v20@0:8B16",
+    "imp": 38844
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 38860
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIHolidayPillView",
+  "superclass": "UIView",
+  "ivars": [
+   {
+    "name": "_loading",
+    "type": "BOOL"
+   },
+   {
+    "name": "_items",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_leftLabels",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_rightLabels",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_centerDivider",
+    "type": "UIView *"
+   }
+  ],
+  "props": [
+   {
+    "name": "items",
+    "attr": "T@\"NSArray\",C,N,V_items"
+   },
+   {
+    "name": "leftLabels",
+    "attr": "T@\"NSArray\",&,N,V_leftLabels"
+   },
+   {
+    "name": "rightLabels",
+    "attr": "T@\"NSArray\",&,N,V_rightLabels"
+   },
+   {
+    "name": "centerDivider",
+    "attr": "T@\"UIView\",&,N,V_centerDivider"
+   },
+   {
+    "name": "loading",
+    "attr": "TB,N,V_loading"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "initWithFrame:",
+    "types": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+    "imp": 38924
+   },
+   {
+    "sel": "applyStyleForDark:",
+    "types": "v20@0:8B16",
+    "imp": 39572
+   },
+   {
+    "sel": "di_makeLabel",
+    "types": "@16@0:8",
+    "imp": 39748
+   },
+   {
+    "sel": "setCountdowns:loading:",
+    "types": "v28@0:8@16B24",
+    "imp": 39904
+   },
+   {
+    "sel": "layoutSubviews",
+    "types": "v16@0:8",
+    "imp": 41132
+   },
+   {
+    "sel": "di_attributedTextForIndex:",
+    "types": "@24@0:8Q16",
+    "imp": 41940
+   },
+   {
+    "sel": "items",
+    "types": "@16@0:8",
+    "imp": 43212
+   },
+   {
+    "sel": "setItems:",
+    "types": "v24@0:8@16",
+    "imp": 43228
+   },
+   {
+    "sel": "leftLabels",
+    "types": "@16@0:8",
+    "imp": 43240
+   },
+   {
+    "sel": "setLeftLabels:",
+    "types": "v24@0:8@16",
+    "imp": 43256
+   },
+   {
+    "sel": "rightLabels",
+    "types": "@16@0:8",
+    "imp": 43276
+   },
+   {
+    "sel": "setRightLabels:",
+    "types": "v24@0:8@16",
+    "imp": 43292
+   },
+   {
+    "sel": "centerDivider",
+    "types": "@16@0:8",
+    "imp": 43312
+   },
+   {
+    "sel": "setCenterDivider:",
+    "types": "v24@0:8@16",
+    "imp": 43328
+   },
+   {
+    "sel": "loading",
+    "types": "B16@0:8",
+    "imp": 43348
+   },
+   {
+    "sel": "setLoading:",
+    "types": "v20@0:8B16",
+    "imp": 43364
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 43380
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DISystemToolsCardView",
+  "superclass": "UIView",
+  "ivars": [
+   {
+    "name": "_chargingExpanded",
+    "type": "BOOL"
+   },
+   {
+    "name": "_hasValidIP",
+    "type": "BOOL"
+   },
+   {
+    "name": "_showingIPCopied",
+    "type": "BOOL"
+   },
+   {
+    "name": "_toolsMask",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_sepTop",
+    "type": "UIView *"
+   },
+   {
+    "name": "_chargingIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_chargingTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_chargingMidDivider",
+    "type": "UIView *"
+   },
+   {
+    "name": "_chargingCellPower",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_chargingCellMode",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_chargingCellActual",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_chargingCellVoltage",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_batteryHeaderTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryMidDivider",
+    "type": "UIView *"
+   },
+   {
+    "name": "_batteryCellLevel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryCellHealth",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryCellTemp",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryCellCycle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryCellCurrent",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_batteryCellRemain",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_btIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_btHeaderTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_btEmptyLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_btDeviceNameLabels",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_btDevicePctLabels",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_btDeviceCount",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_cpuIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_cpuTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_cpuValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_memIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_memTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_memValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_storageIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_storageTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_storageValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_thermalIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_thermalTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_thermalValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_ipIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_ipTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_ipValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_currentIPAddress",
+    "type": "NSString *"
+   },
+   {
+    "name": "_ipCopyGeneration",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_stepsIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_stepsTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_stepsValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_uptimeIcon",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_uptimeTitle",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_uptimeValue",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_sepAfterCharging",
+    "type": "UIView *"
+   },
+   {
+    "name": "_sepAfterBattery",
+    "type": "UIView *"
+   },
+   {
+    "name": "_sepAfterBluetooth",
+    "type": "UIView *"
+   },
+   {
+    "name": "_lastBatteryLevel",
+    "type": "long long"
+   },
+   {
+    "name": "_ipRowRect",
+    "type": "struct CGRect"
+   }
+  ],
+  "props": [
+   {
+    "name": "toolsMask",
+    "attr": "TQ,N,V_toolsMask"
+   },
+   {
+    "name": "sepTop",
+    "attr": "T@\"UIView\",&,N,V_sepTop"
+   },
+   {
+    "name": "chargingIcon",
+    "attr": "T@\"UIImageView\",&,N,V_chargingIcon"
+   },
+   {
+    "name": "chargingTitle",
+    "attr": "T@\"UILabel\",&,N,V_chargingTitle"
+   },
+   {
+    "name": "chargingMidDivider",
+    "attr": "T@\"UIView\",&,N,V_chargingMidDivider"
+   },
+   {
+    "name": "chargingCellPower",
+    "attr": "T@\"UILabel\",&,N,V_chargingCellPower"
+   },
+   {
+    "name": "chargingCellMode",
+    "attr": "T@\"UILabel\",&,N,V_chargingCellMode"
+   },
+   {
+    "name": "chargingCellActual",
+    "attr": "T@\"UILabel\",&,N,V_chargingCellActual"
+   },
+   {
+    "name": "chargingCellVoltage",
+    "attr": "T@\"UILabel\",&,N,V_chargingCellVoltage"
+   },
+   {
+    "name": "chargingExpanded",
+    "attr": "TB,N,V_chargingExpanded"
+   },
+   {
+    "name": "batteryIcon",
+    "attr": "T@\"UIImageView\",&,N,V_batteryIcon"
+   },
+   {
+    "name": "batteryHeaderTitle",
+    "attr": "T@\"UILabel\",&,N,V_batteryHeaderTitle"
+   },
+   {
+    "name": "batteryMidDivider",
+    "attr": "T@\"UIView\",&,N,V_batteryMidDivider"
+   },
+   {
+    "name": "batteryCellLevel",
+    "attr": "T@\"UILabel\",&,N,V_batteryCellLevel"
+   },
+   {
+    "name": "batteryCellHealth",
+    "attr": "T@\"UILabel\",&,N,V_batteryCellHealth"
+   },
+   {
+    "name": "batteryCellTemp",
+    "attr": "T@\"UILabel\",&,N,V_batteryCellTemp"
+   },
+   {
+    "name": "batteryCellCycle",
+    "attr": "T@\"UILabel\",&,N,V_batteryCellCycle"
+   },
+   {
+    "name": "batteryCellCurrent",
+    "attr": "T@\"UILabel\",&,N,V_batteryCellCurrent"
+   },
+   {
+    "name": "batteryCellRemain",
+    "attr": "T@\"UILabel\",&,N,V_batteryCellRemain"
+   },
+   {
+    "name": "btIcon",
+    "attr": "T@\"UIImageView\",&,N,V_btIcon"
+   },
+   {
+    "name": "btHeaderTitle",
+    "attr": "T@\"UILabel\",&,N,V_btHeaderTitle"
+   },
+   {
+    "name": "btEmptyLabel",
+    "attr": "T@\"UILabel\",&,N,V_btEmptyLabel"
+   },
+   {
+    "name": "btDeviceNameLabels",
+    "attr": "T@\"NSArray\",&,N,V_btDeviceNameLabels"
+   },
+   {
+    "name": "btDevicePctLabels",
+    "attr": "T@\"NSArray\",&,N,V_btDevicePctLabels"
+   },
+   {
+    "name": "btDeviceCount",
+    "attr": "TQ,N,V_btDeviceCount"
+   },
+   {
+    "name": "cpuIcon",
+    "attr": "T@\"UIImageView\",&,N,V_cpuIcon"
+   },
+   {
+    "name": "cpuTitle",
+    "attr": "T@\"UILabel\",&,N,V_cpuTitle"
+   },
+   {
+    "name": "cpuValue",
+    "attr": "T@\"UILabel\",&,N,V_cpuValue"
+   },
+   {
+    "name": "memIcon",
+    "attr": "T@\"UIImageView\",&,N,V_memIcon"
+   },
+   {
+    "name": "memTitle",
+    "attr": "T@\"UILabel\",&,N,V_memTitle"
+   },
+   {
+    "name": "memValue",
+    "attr": "T@\"UILabel\",&,N,V_memValue"
+   },
+   {
+    "name": "storageIcon",
+    "attr": "T@\"UIImageView\",&,N,V_storageIcon"
+   },
+   {
+    "name": "storageTitle",
+    "attr": "T@\"UILabel\",&,N,V_storageTitle"
+   },
+   {
+    "name": "storageValue",
+    "attr": "T@\"UILabel\",&,N,V_storageValue"
+   },
+   {
+    "name": "thermalIcon",
+    "attr": "T@\"UIImageView\",&,N,V_thermalIcon"
+   },
+   {
+    "name": "thermalTitle",
+    "attr": "T@\"UILabel\",&,N,V_thermalTitle"
+   },
+   {
+    "name": "thermalValue",
+    "attr": "T@\"UILabel\",&,N,V_thermalValue"
+   },
+   {
+    "name": "ipIcon",
+    "attr": "T@\"UIImageView\",&,N,V_ipIcon"
+   },
+   {
+    "name": "ipTitle",
+    "attr": "T@\"UILabel\",&,N,V_ipTitle"
+   },
+   {
+    "name": "ipValue",
+    "attr": "T@\"UILabel\",&,N,V_ipValue"
+   },
+   {
+    "name": "currentIPAddress",
+    "attr": "T@\"NSString\",C,N,V_currentIPAddress"
+   },
+   {
+    "name": "hasValidIP",
+    "attr": "TB,N,V_hasValidIP"
+   },
+   {
+    "name": "showingIPCopied",
+    "attr": "TB,N,V_showingIPCopied"
+   },
+   {
+    "name": "ipCopyGeneration",
+    "attr": "TQ,N,V_ipCopyGeneration"
+   },
+   {
+    "name": "ipRowRect",
+    "attr": "T{CGRect={CGPoint=dd}{CGSize=dd}},N,V_ipRowRect"
+   },
+   {
+    "name": "stepsIcon",
+    "attr": "T@\"UIImageView\",&,N,V_stepsIcon"
+   },
+   {
+    "name": "stepsTitle",
+    "attr": "T@\"UILabel\",&,N,V_stepsTitle"
+   },
+   {
+    "name": "stepsValue",
+    "attr": "T@\"UILabel\",&,N,V_stepsValue"
+   },
+   {
+    "name": "uptimeIcon",
+    "attr": "T@\"UIImageView\",&,N,V_uptimeIcon"
+   },
+   {
+    "name": "uptimeTitle",
+    "attr": "T@\"UILabel\",&,N,V_uptimeTitle"
+   },
+   {
+    "name": "uptimeValue",
+    "attr": "T@\"UILabel\",&,N,V_uptimeValue"
+   },
+   {
+    "name": "sepAfterCharging",
+    "attr": "T@\"UIView\",&,N,V_sepAfterCharging"
+   },
+   {
+    "name": "sepAfterBattery",
+    "attr": "T@\"UIView\",&,N,V_sepAfterBattery"
+   },
+   {
+    "name": "sepAfterBluetooth",
+    "attr": "T@\"UIView\",&,N,V_sepAfterBluetooth"
+   },
+   {
+    "name": "lastBatteryLevel",
+    "attr": "Tq,N,V_lastBatteryLevel"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "preferredHeight",
+    "types": "d16@0:8",
+    "imp": 43776
+   },
+   {
+    "sel": "initWithFrame:",
+    "types": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+    "imp": 43864
+   },
+   {
+    "sel": "applyStyleForDark:",
+    "types": "v20@0:8B16",
+    "imp": 48872
+   },
+   {
+    "sel": "applyMask:",
+    "types": "v24@0:8Q16",
+    "imp": 49256
+   },
+   {
+    "sel": "updateSnapshot:",
+    "types": "B24@0:8@16",
+    "imp": 51492
+   },
+   {
+    "sel": "handleTapAtLocalPoint:",
+    "types": "B32@0:8{CGPoint=dd}16",
+    "imp": 55428
+   },
+   {
+    "sel": "di_layoutRowAtY:width:icon:title:value:",
+    "types": "v56@0:8d16d24@32@40@48",
+    "imp": 56376
+   },
+   {
+    "sel": "layoutSubviews",
+    "types": "v16@0:8",
+    "imp": 56620
+   },
+   {
+    "sel": "toolsMask",
+    "types": "Q16@0:8",
+    "imp": 60032
+   },
+   {
+    "sel": "setToolsMask:",
+    "types": "v24@0:8Q16",
+    "imp": 60048
+   },
+   {
+    "sel": "sepTop",
+    "types": "@16@0:8",
+    "imp": 60064
+   },
+   {
+    "sel": "setSepTop:",
+    "types": "v24@0:8@16",
+    "imp": 60080
+   },
+   {
+    "sel": "chargingIcon",
+    "types": "@16@0:8",
+    "imp": 60100
+   },
+   {
+    "sel": "setChargingIcon:",
+    "types": "v24@0:8@16",
+    "imp": 60116
+   },
+   {
+    "sel": "chargingTitle",
+    "types": "@16@0:8",
+    "imp": 60136
+   },
+   {
+    "sel": "setChargingTitle:",
+    "types": "v24@0:8@16",
+    "imp": 60152
+   },
+   {
+    "sel": "chargingMidDivider",
+    "types": "@16@0:8",
+    "imp": 60172
+   },
+   {
+    "sel": "setChargingMidDivider:",
+    "types": "v24@0:8@16",
+    "imp": 60188
+   },
+   {
+    "sel": "chargingCellPower",
+    "types": "@16@0:8",
+    "imp": 60208
+   },
+   {
+    "sel": "setChargingCellPower:",
+    "types": "v24@0:8@16",
+    "imp": 60224
+   },
+   {
+    "sel": "chargingCellMode",
+    "types": "@16@0:8",
+    "imp": 60244
+   },
+   {
+    "sel": "setChargingCellMode:",
+    "types": "v24@0:8@16",
+    "imp": 60260
+   },
+   {
+    "sel": "chargingCellActual",
+    "types": "@16@0:8",
+    "imp": 60280
+   },
+   {
+    "sel": "setChargingCellActual:",
+    "types": "v24@0:8@16",
+    "imp": 60296
+   },
+   {
+    "sel": "chargingCellVoltage",
+    "types": "@16@0:8",
+    "imp": 60316
+   },
+   {
+    "sel": "setChargingCellVoltage:",
+    "types": "v24@0:8@16",
+    "imp": 60332
+   },
+   {
+    "sel": "chargingExpanded",
+    "types": "B16@0:8",
+    "imp": 60352
+   },
+   {
+    "sel": "setChargingExpanded:",
+    "types": "v20@0:8B16",
+    "imp": 60368
+   },
+   {
+    "sel": "batteryIcon",
+    "types": "@16@0:8",
+    "imp": 60384
+   },
+   {
+    "sel": "setBatteryIcon:",
+    "types": "v24@0:8@16",
+    "imp": 60400
+   },
+   {
+    "sel": "batteryHeaderTitle",
+    "types": "@16@0:8",
+    "imp": 60420
+   },
+   {
+    "sel": "setBatteryHeaderTitle:",
+    "types": "v24@0:8@16",
+    "imp": 60436
+   },
+   {
+    "sel": "batteryMidDivider",
+    "types": "@16@0:8",
+    "imp": 60456
+   },
+   {
+    "sel": "setBatteryMidDivider:",
+    "types": "v24@0:8@16",
+    "imp": 60472
+   },
+   {
+    "sel": "batteryCellLevel",
+    "types": "@16@0:8",
+    "imp": 60492
+   },
+   {
+    "sel": "setBatteryCellLevel:",
+    "types": "v24@0:8@16",
+    "imp": 60508
+   },
+   {
+    "sel": "batteryCellHealth",
+    "types": "@16@0:8",
+    "imp": 60528
+   },
+   {
+    "sel": "setBatteryCellHealth:",
+    "types": "v24@0:8@16",
+    "imp": 60544
+   },
+   {
+    "sel": "batteryCellTemp",
+    "types": "@16@0:8",
+    "imp": 60564
+   },
+   {
+    "sel": "setBatteryCellTemp:",
+    "types": "v24@0:8@16",
+    "imp": 60580
+   },
+   {
+    "sel": "batteryCellCycle",
+    "types": "@16@0:8",
+    "imp": 60600
+   },
+   {
+    "sel": "setBatteryCellCycle:",
+    "types": "v24@0:8@16",
+    "imp": 60616
+   },
+   {
+    "sel": "batteryCellCurrent",
+    "types": "@16@0:8",
+    "imp": 60636
+   },
+   {
+    "sel": "setBatteryCellCurrent:",
+    "types": "v24@0:8@16",
+    "imp": 60652
+   },
+   {
+    "sel": "batteryCellRemain",
+    "types": "@16@0:8",
+    "imp": 60672
+   },
+   {
+    "sel": "setBatteryCellRemain:",
+    "types": "v24@0:8@16",
+    "imp": 60688
+   },
+   {
+    "sel": "btIcon",
+    "types": "@16@0:8",
+    "imp": 60708
+   },
+   {
+    "sel": "setBtIcon:",
+    "types": "v24@0:8@16",
+    "imp": 60724
+   },
+   {
+    "sel": "btHeaderTitle",
+    "types": "@16@0:8",
+    "imp": 60744
+   },
+   {
+    "sel": "setBtHeaderTitle:",
+    "types": "v24@0:8@16",
+    "imp": 60760
+   },
+   {
+    "sel": "btEmptyLabel",
+    "types": "@16@0:8",
+    "imp": 60780
+   },
+   {
+    "sel": "setBtEmptyLabel:",
+    "types": "v24@0:8@16",
+    "imp": 60796
+   },
+   {
+    "sel": "btDeviceNameLabels",
+    "types": "@16@0:8",
+    "imp": 60816
+   },
+   {
+    "sel": "setBtDeviceNameLabels:",
+    "types": "v24@0:8@16",
+    "imp": 60832
+   },
+   {
+    "sel": "btDevicePctLabels",
+    "types": "@16@0:8",
+    "imp": 60852
+   },
+   {
+    "sel": "setBtDevicePctLabels:",
+    "types": "v24@0:8@16",
+    "imp": 60868
+   },
+   {
+    "sel": "btDeviceCount",
+    "types": "Q16@0:8",
+    "imp": 60888
+   },
+   {
+    "sel": "setBtDeviceCount:",
+    "types": "v24@0:8Q16",
+    "imp": 60904
+   },
+   {
+    "sel": "cpuIcon",
+    "types": "@16@0:8",
+    "imp": 60920
+   },
+   {
+    "sel": "setCpuIcon:",
+    "types": "v24@0:8@16",
+    "imp": 60936
+   },
+   {
+    "sel": "cpuTitle",
+    "types": "@16@0:8",
+    "imp": 60956
+   },
+   {
+    "sel": "setCpuTitle:",
+    "types": "v24@0:8@16",
+    "imp": 60972
+   },
+   {
+    "sel": "cpuValue",
+    "types": "@16@0:8",
+    "imp": 60992
+   },
+   {
+    "sel": "setCpuValue:",
+    "types": "v24@0:8@16",
+    "imp": 61008
+   },
+   {
+    "sel": "memIcon",
+    "types": "@16@0:8",
+    "imp": 61028
+   },
+   {
+    "sel": "setMemIcon:",
+    "types": "v24@0:8@16",
+    "imp": 61044
+   },
+   {
+    "sel": "memTitle",
+    "types": "@16@0:8",
+    "imp": 61064
+   },
+   {
+    "sel": "setMemTitle:",
+    "types": "v24@0:8@16",
+    "imp": 61080
+   },
+   {
+    "sel": "memValue",
+    "types": "@16@0:8",
+    "imp": 61100
+   },
+   {
+    "sel": "setMemValue:",
+    "types": "v24@0:8@16",
+    "imp": 61116
+   },
+   {
+    "sel": "storageIcon",
+    "types": "@16@0:8",
+    "imp": 61136
+   },
+   {
+    "sel": "setStorageIcon:",
+    "types": "v24@0:8@16",
+    "imp": 61152
+   },
+   {
+    "sel": "storageTitle",
+    "types": "@16@0:8",
+    "imp": 61172
+   },
+   {
+    "sel": "setStorageTitle:",
+    "types": "v24@0:8@16",
+    "imp": 61188
+   },
+   {
+    "sel": "storageValue",
+    "types": "@16@0:8",
+    "imp": 61208
+   },
+   {
+    "sel": "setStorageValue:",
+    "types": "v24@0:8@16",
+    "imp": 61224
+   },
+   {
+    "sel": "thermalIcon",
+    "types": "@16@0:8",
+    "imp": 61244
+   },
+   {
+    "sel": "setThermalIcon:",
+    "types": "v24@0:8@16",
+    "imp": 61260
+   },
+   {
+    "sel": "thermalTitle",
+    "types": "@16@0:8",
+    "imp": 61280
+   },
+   {
+    "sel": "setThermalTitle:",
+    "types": "v24@0:8@16",
+    "imp": 61296
+   },
+   {
+    "sel": "thermalValue",
+    "types": "@16@0:8",
+    "imp": 61316
+   },
+   {
+    "sel": "setThermalValue:",
+    "types": "v24@0:8@16",
+    "imp": 61332
+   },
+   {
+    "sel": "ipIcon",
+    "types": "@16@0:8",
+    "imp": 61352
+   },
+   {
+    "sel": "setIpIcon:",
+    "types": "v24@0:8@16",
+    "imp": 61368
+   },
+   {
+    "sel": "ipTitle",
+    "types": "@16@0:8",
+    "imp": 61388
+   },
+   {
+    "sel": "setIpTitle:",
+    "types": "v24@0:8@16",
+    "imp": 61404
+   },
+   {
+    "sel": "ipValue",
+    "types": "@16@0:8",
+    "imp": 61424
+   },
+   {
+    "sel": "setIpValue:",
+    "types": "v24@0:8@16",
+    "imp": 61440
+   },
+   {
+    "sel": "currentIPAddress",
+    "types": "@16@0:8",
+    "imp": 61460
+   },
+   {
+    "sel": "setCurrentIPAddress:",
+    "types": "v24@0:8@16",
+    "imp": 61476
+   },
+   {
+    "sel": "hasValidIP",
+    "types": "B16@0:8",
+    "imp": 61488
+   },
+   {
+    "sel": "setHasValidIP:",
+    "types": "v20@0:8B16",
+    "imp": 61504
+   },
+   {
+    "sel": "showingIPCopied",
+    "types": "B16@0:8",
+    "imp": 61520
+   },
+   {
+    "sel": "setShowingIPCopied:",
+    "types": "v20@0:8B16",
+    "imp": 61536
+   },
+   {
+    "sel": "ipCopyGeneration",
+    "types": "Q16@0:8",
+    "imp": 61552
+   },
+   {
+    "sel": "setIpCopyGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 61568
+   },
+   {
+    "sel": "ipRowRect",
+    "types": "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",
+    "imp": 61584
+   },
+   {
+    "sel": "setIpRowRect:",
+    "types": "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+    "imp": 61608
+   },
+   {
+    "sel": "stepsIcon",
+    "types": "@16@0:8",
+    "imp": 61632
+   },
+   {
+    "sel": "setStepsIcon:",
+    "types": "v24@0:8@16",
+    "imp": 61648
+   },
+   {
+    "sel": "stepsTitle",
+    "types": "@16@0:8",
+    "imp": 61668
+   },
+   {
+    "sel": "setStepsTitle:",
+    "types": "v24@0:8@16",
+    "imp": 61684
+   },
+   {
+    "sel": "stepsValue",
+    "types": "@16@0:8",
+    "imp": 61704
+   },
+   {
+    "sel": "setStepsValue:",
+    "types": "v24@0:8@16",
+    "imp": 61720
+   },
+   {
+    "sel": "uptimeIcon",
+    "types": "@16@0:8",
+    "imp": 61740
+   },
+   {
+    "sel": "setUptimeIcon:",
+    "types": "v24@0:8@16",
+    "imp": 61756
+   },
+   {
+    "sel": "uptimeTitle",
+    "types": "@16@0:8",
+    "imp": 61776
+   },
+   {
+    "sel": "setUptimeTitle:",
+    "types": "v24@0:8@16",
+    "imp": 61792
+   },
+   {
+    "sel": "uptimeValue",
+    "types": "@16@0:8",
+    "imp": 61812
+   },
+   {
+    "sel": "setUptimeValue:",
+    "types": "v24@0:8@16",
+    "imp": 61828
+   },
+   {
+    "sel": "sepAfterCharging",
+    "types": "@16@0:8",
+    "imp": 61848
+   },
+   {
+    "sel": "setSepAfterCharging:",
+    "types": "v24@0:8@16",
+    "imp": 61864
+   },
+   {
+    "sel": "sepAfterBattery",
+    "types": "@16@0:8",
+    "imp": 61884
+   },
+   {
+    "sel": "setSepAfterBattery:",
+    "types": "v24@0:8@16",
+    "imp": 61900
+   },
+   {
+    "sel": "sepAfterBluetooth",
+    "types": "@16@0:8",
+    "imp": 61920
+   },
+   {
+    "sel": "setSepAfterBluetooth:",
+    "types": "v24@0:8@16",
+    "imp": 61936
+   },
+   {
+    "sel": "lastBatteryLevel",
+    "types": "q16@0:8",
+    "imp": 61956
+   },
+   {
+    "sel": "setLastBatteryLevel:",
+    "types": "v24@0:8q16",
+    "imp": 61972
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 61988
+   }
+  ],
+  "cmethods": [
+   {
+    "sel": "preferredHeightForMask:chargingExpanded:btDeviceCount:",
+    "types": "d36@0:8Q16B24Q28",
+    "imp": 43484
+   }
+  ]
+ },
+ {
+  "name": "DIBubbleView",
+  "superclass": "UIView",
+  "ivars": [
+   {
+    "name": "_holidayLoading",
+    "type": "BOOL"
+   },
+   {
+    "name": "_weatherVisible",
+    "type": "BOOL"
+   },
+   {
+    "name": "_networkSpeedVisible",
+    "type": "BOOL"
+   },
+   {
+    "name": "_weatherHasData",
+    "type": "BOOL"
+   },
+   {
+    "name": "_onSwipeUpDismiss",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_onPreferredSizeChanged",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_contentView",
+    "type": "UIView *"
+   },
+   {
+    "name": "_blurView",
+    "type": "UIVisualEffectView *"
+   },
+   {
+    "name": "_tintView",
+    "type": "UIView *"
+   },
+   {
+    "name": "_speedBand",
+    "type": "UIView *"
+   },
+   {
+    "name": "_weatherSeparator",
+    "type": "UIView *"
+   },
+   {
+    "name": "_forecastSeparator",
+    "type": "UIView *"
+   },
+   {
+    "name": "_dateLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_lastDateLine",
+    "type": "NSString *"
+   },
+   {
+    "name": "_lastTimeLine",
+    "type": "NSString *"
+   },
+   {
+    "name": "_lastLunar",
+    "type": "NSString *"
+   },
+   {
+    "name": "_timeLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_headerStyle",
+    "type": "long long"
+   },
+   {
+    "name": "_weatherIconView",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_rawWeatherIcon",
+    "type": "UIImage *"
+   },
+   {
+    "name": "_weatherMainLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_weatherDescLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_weatherRangeLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_locationPinView",
+    "type": "UIImageView *"
+   },
+   {
+    "name": "_cityLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_aqiBadgeView",
+    "type": "UIView *"
+   },
+   {
+    "name": "_aqiDotView",
+    "type": "UIView *"
+   },
+   {
+    "name": "_weatherAQILabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_weatherTrendLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_weatherUpdateLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_speedLabel",
+    "type": "UILabel *"
+   },
+   {
+    "name": "_holidayPill",
+    "type": "DIHolidayPillView *"
+   },
+   {
+    "name": "_systemToolsCard",
+    "type": "DISystemToolsCardView *"
+   },
+   {
+    "name": "_holidayCountdowns",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_holidayRowCount",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_systemToolsMask",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_dailyForecasts",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_dayLabels",
+    "type": "NSMutableArray *"
+   },
+   {
+    "name": "_dayIcons",
+    "type": "NSMutableArray *"
+   },
+   {
+    "name": "_dayLowLabels",
+    "type": "NSMutableArray *"
+   },
+   {
+    "name": "_dayHighLabels",
+    "type": "NSMutableArray *"
+   },
+   {
+    "name": "_dayBars",
+    "type": "NSMutableArray *"
+   },
+   {
+    "name": "_shapeMask",
+    "type": "CALayer *"
+   },
+   {
+    "name": "_cardMask",
+    "type": "CALayer *"
+   },
+   {
+    "name": "_arrowMask",
+    "type": "CAShapeLayer *"
+   },
+   {
+    "name": "_arrowX",
+    "type": "double"
+   },
+   {
+    "name": "_swipeUpGesture",
+    "type": "UISwipeGestureRecognizer *"
+   },
+   {
+    "name": "_tapGesture",
+    "type": "UITapGestureRecognizer *"
+   }
+  ],
+  "props": [
+   {
+    "name": "contentView",
+    "attr": "T@\"UIView\",&,N,V_contentView"
+   },
+   {
+    "name": "blurView",
+    "attr": "T@\"UIVisualEffectView\",&,N,V_blurView"
+   },
+   {
+    "name": "tintView",
+    "attr": "T@\"UIView\",&,N,V_tintView"
+   },
+   {
+    "name": "speedBand",
+    "attr": "T@\"UIView\",&,N,V_speedBand"
+   },
+   {
+    "name": "weatherSeparator",
+    "attr": "T@\"UIView\",&,N,V_weatherSeparator"
+   },
+   {
+    "name": "forecastSeparator",
+    "attr": "T@\"UIView\",&,N,V_forecastSeparator"
+   },
+   {
+    "name": "dateLabel",
+    "attr": "T@\"UILabel\",&,N,V_dateLabel"
+   },
+   {
+    "name": "lastDateLine",
+    "attr": "T@\"NSString\",C,N,V_lastDateLine"
+   },
+   {
+    "name": "lastTimeLine",
+    "attr": "T@\"NSString\",C,N,V_lastTimeLine"
+   },
+   {
+    "name": "lastLunar",
+    "attr": "T@\"NSString\",C,N,V_lastLunar"
+   },
+   {
+    "name": "timeLabel",
+    "attr": "T@\"UILabel\",&,N,V_timeLabel"
+   },
+   {
+    "name": "headerStyle",
+    "attr": "Tq,N,V_headerStyle"
+   },
+   {
+    "name": "weatherIconView",
+    "attr": "T@\"UIImageView\",&,N,V_weatherIconView"
+   },
+   {
+    "name": "rawWeatherIcon",
+    "attr": "T@\"UIImage\",&,N,V_rawWeatherIcon"
+   },
+   {
+    "name": "weatherMainLabel",
+    "attr": "T@\"UILabel\",&,N,V_weatherMainLabel"
+   },
+   {
+    "name": "weatherDescLabel",
+    "attr": "T@\"UILabel\",&,N,V_weatherDescLabel"
+   },
+   {
+    "name": "weatherRangeLabel",
+    "attr": "T@\"UILabel\",&,N,V_weatherRangeLabel"
+   },
+   {
+    "name": "locationPinView",
+    "attr": "T@\"UIImageView\",&,N,V_locationPinView"
+   },
+   {
+    "name": "cityLabel",
+    "attr": "T@\"UILabel\",&,N,V_cityLabel"
+   },
+   {
+    "name": "aqiBadgeView",
+    "attr": "T@\"UIView\",&,N,V_aqiBadgeView"
+   },
+   {
+    "name": "aqiDotView",
+    "attr": "T@\"UIView\",&,N,V_aqiDotView"
+   },
+   {
+    "name": "weatherAQILabel",
+    "attr": "T@\"UILabel\",&,N,V_weatherAQILabel"
+   },
+   {
+    "name": "weatherTrendLabel",
+    "attr": "T@\"UILabel\",&,N,V_weatherTrendLabel"
+   },
+   {
+    "name": "weatherUpdateLabel",
+    "attr": "T@\"UILabel\",&,N,V_weatherUpdateLabel"
+   },
+   {
+    "name": "speedLabel",
+    "attr": "T@\"UILabel\",&,N,V_speedLabel"
+   },
+   {
+    "name": "holidayPill",
+    "attr": "T@\"DIHolidayPillView\",&,N,V_holidayPill"
+   },
+   {
+    "name": "systemToolsCard",
+    "attr": "T@\"DISystemToolsCardView\",&,N,V_systemToolsCard"
+   },
+   {
+    "name": "holidayCountdowns",
+    "attr": "T@\"NSArray\",C,N,V_holidayCountdowns"
+   },
+   {
+    "name": "holidayLoading",
+    "attr": "TB,N,V_holidayLoading"
+   },
+   {
+    "name": "holidayRowCount",
+    "attr": "TQ,N,V_holidayRowCount"
+   },
+   {
+    "name": "weatherVisible",
+    "attr": "TB,N,V_weatherVisible"
+   },
+   {
+    "name": "networkSpeedVisible",
+    "attr": "TB,N,V_networkSpeedVisible"
+   },
+   {
+    "name": "systemToolsMask",
+    "attr": "TQ,N,V_systemToolsMask"
+   },
+   {
+    "name": "weatherHasData",
+    "attr": "TB,N,V_weatherHasData"
+   },
+   {
+    "name": "dailyForecasts",
+    "attr": "T@\"NSArray\",C,N,V_dailyForecasts"
+   },
+   {
+    "name": "dayLabels",
+    "attr": "T@\"NSMutableArray\",&,N,V_dayLabels"
+   },
+   {
+    "name": "dayIcons",
+    "attr": "T@\"NSMutableArray\",&,N,V_dayIcons"
+   },
+   {
+    "name": "dayLowLabels",
+    "attr": "T@\"NSMutableArray\",&,N,V_dayLowLabels"
+   },
+   {
+    "name": "dayHighLabels",
+    "attr": "T@\"NSMutableArray\",&,N,V_dayHighLabels"
+   },
+   {
+    "name": "dayBars",
+    "attr": "T@\"NSMutableArray\",&,N,V_dayBars"
+   },
+   {
+    "name": "shapeMask",
+    "attr": "T@\"CALayer\",&,N,V_shapeMask"
+   },
+   {
+    "name": "cardMask",
+    "attr": "T@\"CALayer\",&,N,V_cardMask"
+   },
+   {
+    "name": "arrowMask",
+    "attr": "T@\"CAShapeLayer\",&,N,V_arrowMask"
+   },
+   {
+    "name": "arrowX",
+    "attr": "Td,N,V_arrowX"
+   },
+   {
+    "name": "swipeUpGesture",
+    "attr": "T@\"UISwipeGestureRecognizer\",&,N,V_swipeUpGesture"
+   },
+   {
+    "name": "tapGesture",
+    "attr": "T@\"UITapGestureRecognizer\",&,N,V_tapGesture"
+   },
+   {
+    "name": "onSwipeUpDismiss",
+    "attr": "T@?,C,N,V_onSwipeUpDismiss"
+   },
+   {
+    "name": "onPreferredSizeChanged",
+    "attr": "T@?,C,N,V_onPreferredSizeChanged"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "initWithFrame:",
+    "types": "@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+    "imp": 62952
+   },
+   {
+    "sel": "weatherTrendExtraHeight",
+    "types": "d16@0:8",
+    "imp": 68008
+   },
+   {
+    "sel": "preferredSize",
+    "types": "{CGSize=dd}16@0:8",
+    "imp": 68148
+   },
+   {
+    "sel": "activeSize",
+    "types": "{CGSize=dd}16@0:8",
+    "imp": 68444
+   },
+   {
+    "sel": "holidayExtraHeight",
+    "types": "d16@0:8",
+    "imp": 68448
+   },
+   {
+    "sel": "activeCardHeight",
+    "types": "d16@0:8",
+    "imp": 68560
+   },
+   {
+    "sel": "arrowPath",
+    "types": "@16@0:8",
+    "imp": 68588
+   },
+   {
+    "sel": "silhouettePath",
+    "types": "@16@0:8",
+    "imp": 68764
+   },
+   {
+    "sel": "setArrowCenterX:",
+    "types": "v24@0:8d16",
+    "imp": 68904
+   },
+   {
+    "sel": "placeWithLeft:top:arrowCenterX:",
+    "types": "v40@0:8d16d24d32",
+    "imp": 69080
+   },
+   {
+    "sel": "setHeaderStyle:",
+    "types": "v24@0:8q16",
+    "imp": 69276
+   },
+   {
+    "sel": "setWeatherVisible:",
+    "types": "v20@0:8B16",
+    "imp": 69464
+   },
+   {
+    "sel": "setNetworkSpeedVisible:",
+    "types": "v20@0:8B16",
+    "imp": 69752
+   },
+   {
+    "sel": "setSystemToolsMask:",
+    "types": "v24@0:8Q16",
+    "imp": 69864
+   },
+   {
+    "sel": "updateSystemSnapshot:",
+    "types": "v24@0:8@16",
+    "imp": 69952
+   },
+   {
+    "sel": "holidayRowsForCountdowns:loading:",
+    "types": "Q28@0:8@16B24",
+    "imp": 70080
+   },
+   {
+    "sel": "refreshHolidayRows",
+    "types": "v16@0:8",
+    "imp": 70168
+   },
+   {
+    "sel": "updateHolidayCountdowns:",
+    "types": "v24@0:8@16",
+    "imp": 70304
+   },
+   {
+    "sel": "setHolidayLoading:",
+    "types": "v20@0:8B16",
+    "imp": 70428
+   },
+   {
+    "sel": "refreshAQIBadgeVisibility",
+    "types": "v16@0:8",
+    "imp": 70580
+   },
+   {
+    "sel": "setForecastStripVisible:",
+    "types": "v20@0:8B16",
+    "imp": 70800
+   },
+   {
+    "sel": "updateWeatherSnapshot:",
+    "types": "v24@0:8@16",
+    "imp": 71708
+   },
+   {
+    "sel": "updateDateLine:timeLine:uploadLine:downloadLine:",
+    "types": "v48@0:8@16@24@32@40",
+    "imp": 74092
+   },
+   {
+    "sel": "presentAnimated",
+    "types": "v16@0:8",
+    "imp": 77456
+   },
+   {
+    "sel": "dismissAnimatedWithCompletion:",
+    "types": "v24@0:8@?16",
+    "imp": 77816
+   },
+   {
+    "sel": "handleSwipeUp:",
+    "types": "v24@0:8@16",
+    "imp": 78204
+   },
+   {
+    "sel": "handleBubbleTap:",
+    "types": "v24@0:8@16",
+    "imp": 78360
+   },
+   {
+    "sel": "applyStyleForTraitCollection:",
+    "types": "v24@0:8@16",
+    "imp": 78560
+   },
+   {
+    "sel": "refreshWeatherIconShadowsForDark:",
+    "types": "v20@0:8B16",
+    "imp": 80936
+   },
+   {
+    "sel": "traitCollectionDidChange:",
+    "types": "v24@0:8@16",
+    "imp": 81908
+   },
+   {
+    "sel": "layoutSubviews",
+    "types": "v16@0:8",
+    "imp": 82104
+   },
+   {
+    "sel": "layoutWeatherContentWithTop:contentWidth:",
+    "types": "v32@0:8d16d24",
+    "imp": 84512
+   },
+   {
+    "sel": "onSwipeUpDismiss",
+    "types": "@?16@0:8",
+    "imp": 88436
+   },
+   {
+    "sel": "setOnSwipeUpDismiss:",
+    "types": "v24@0:8@?16",
+    "imp": 88452
+   },
+   {
+    "sel": "onPreferredSizeChanged",
+    "types": "@?16@0:8",
+    "imp": 88464
+   },
+   {
+    "sel": "setOnPreferredSizeChanged:",
+    "types": "v24@0:8@?16",
+    "imp": 88480
+   },
+   {
+    "sel": "contentView",
+    "types": "@16@0:8",
+    "imp": 88492
+   },
+   {
+    "sel": "setContentView:",
+    "types": "v24@0:8@16",
+    "imp": 88508
+   },
+   {
+    "sel": "blurView",
+    "types": "@16@0:8",
+    "imp": 88528
+   },
+   {
+    "sel": "setBlurView:",
+    "types": "v24@0:8@16",
+    "imp": 88544
+   },
+   {
+    "sel": "tintView",
+    "types": "@16@0:8",
+    "imp": 88564
+   },
+   {
+    "sel": "setTintView:",
+    "types": "v24@0:8@16",
+    "imp": 88580
+   },
+   {
+    "sel": "speedBand",
+    "types": "@16@0:8",
+    "imp": 88600
+   },
+   {
+    "sel": "setSpeedBand:",
+    "types": "v24@0:8@16",
+    "imp": 88616
+   },
+   {
+    "sel": "weatherSeparator",
+    "types": "@16@0:8",
+    "imp": 88636
+   },
+   {
+    "sel": "setWeatherSeparator:",
+    "types": "v24@0:8@16",
+    "imp": 88652
+   },
+   {
+    "sel": "forecastSeparator",
+    "types": "@16@0:8",
+    "imp": 88672
+   },
+   {
+    "sel": "setForecastSeparator:",
+    "types": "v24@0:8@16",
+    "imp": 88688
+   },
+   {
+    "sel": "dateLabel",
+    "types": "@16@0:8",
+    "imp": 88708
+   },
+   {
+    "sel": "setDateLabel:",
+    "types": "v24@0:8@16",
+    "imp": 88724
+   },
+   {
+    "sel": "lastDateLine",
+    "types": "@16@0:8",
+    "imp": 88744
+   },
+   {
+    "sel": "setLastDateLine:",
+    "types": "v24@0:8@16",
+    "imp": 88760
+   },
+   {
+    "sel": "lastTimeLine",
+    "types": "@16@0:8",
+    "imp": 88772
+   },
+   {
+    "sel": "setLastTimeLine:",
+    "types": "v24@0:8@16",
+    "imp": 88788
+   },
+   {
+    "sel": "lastLunar",
+    "types": "@16@0:8",
+    "imp": 88800
+   },
+   {
+    "sel": "setLastLunar:",
+    "types": "v24@0:8@16",
+    "imp": 88816
+   },
+   {
+    "sel": "timeLabel",
+    "types": "@16@0:8",
+    "imp": 88828
+   },
+   {
+    "sel": "setTimeLabel:",
+    "types": "v24@0:8@16",
+    "imp": 88844
+   },
+   {
+    "sel": "headerStyle",
+    "types": "q16@0:8",
+    "imp": 88864
+   },
+   {
+    "sel": "weatherIconView",
+    "types": "@16@0:8",
+    "imp": 88880
+   },
+   {
+    "sel": "setWeatherIconView:",
+    "types": "v24@0:8@16",
+    "imp": 88896
+   },
+   {
+    "sel": "rawWeatherIcon",
+    "types": "@16@0:8",
+    "imp": 88916
+   },
+   {
+    "sel": "setRawWeatherIcon:",
+    "types": "v24@0:8@16",
+    "imp": 88932
+   },
+   {
+    "sel": "weatherMainLabel",
+    "types": "@16@0:8",
+    "imp": 88952
+   },
+   {
+    "sel": "setWeatherMainLabel:",
+    "types": "v24@0:8@16",
+    "imp": 88968
+   },
+   {
+    "sel": "weatherDescLabel",
+    "types": "@16@0:8",
+    "imp": 88988
+   },
+   {
+    "sel": "setWeatherDescLabel:",
+    "types": "v24@0:8@16",
+    "imp": 89004
+   },
+   {
+    "sel": "weatherRangeLabel",
+    "types": "@16@0:8",
+    "imp": 89024
+   },
+   {
+    "sel": "setWeatherRangeLabel:",
+    "types": "v24@0:8@16",
+    "imp": 89040
+   },
+   {
+    "sel": "locationPinView",
+    "types": "@16@0:8",
+    "imp": 89060
+   },
+   {
+    "sel": "setLocationPinView:",
+    "types": "v24@0:8@16",
+    "imp": 89076
+   },
+   {
+    "sel": "cityLabel",
+    "types": "@16@0:8",
+    "imp": 89096
+   },
+   {
+    "sel": "setCityLabel:",
+    "types": "v24@0:8@16",
+    "imp": 89112
+   },
+   {
+    "sel": "aqiBadgeView",
+    "types": "@16@0:8",
+    "imp": 89132
+   },
+   {
+    "sel": "setAqiBadgeView:",
+    "types": "v24@0:8@16",
+    "imp": 89148
+   },
+   {
+    "sel": "aqiDotView",
+    "types": "@16@0:8",
+    "imp": 89168
+   },
+   {
+    "sel": "setAqiDotView:",
+    "types": "v24@0:8@16",
+    "imp": 89184
+   },
+   {
+    "sel": "weatherAQILabel",
+    "types": "@16@0:8",
+    "imp": 89204
+   },
+   {
+    "sel": "setWeatherAQILabel:",
+    "types": "v24@0:8@16",
+    "imp": 89220
+   },
+   {
+    "sel": "weatherTrendLabel",
+    "types": "@16@0:8",
+    "imp": 89240
+   },
+   {
+    "sel": "setWeatherTrendLabel:",
+    "types": "v24@0:8@16",
+    "imp": 89256
+   },
+   {
+    "sel": "weatherUpdateLabel",
+    "types": "@16@0:8",
+    "imp": 89276
+   },
+   {
+    "sel": "setWeatherUpdateLabel:",
+    "types": "v24@0:8@16",
+    "imp": 89292
+   },
+   {
+    "sel": "speedLabel",
+    "types": "@16@0:8",
+    "imp": 89312
+   },
+   {
+    "sel": "setSpeedLabel:",
+    "types": "v24@0:8@16",
+    "imp": 89328
+   },
+   {
+    "sel": "holidayPill",
+    "types": "@16@0:8",
+    "imp": 89348
+   },
+   {
+    "sel": "setHolidayPill:",
+    "types": "v24@0:8@16",
+    "imp": 89364
+   },
+   {
+    "sel": "systemToolsCard",
+    "types": "@16@0:8",
+    "imp": 89384
+   },
+   {
+    "sel": "setSystemToolsCard:",
+    "types": "v24@0:8@16",
+    "imp": 89400
+   },
+   {
+    "sel": "holidayCountdowns",
+    "types": "@16@0:8",
+    "imp": 89420
+   },
+   {
+    "sel": "setHolidayCountdowns:",
+    "types": "v24@0:8@16",
+    "imp": 89436
+   },
+   {
+    "sel": "holidayLoading",
+    "types": "B16@0:8",
+    "imp": 89448
+   },
+   {
+    "sel": "holidayRowCount",
+    "types": "Q16@0:8",
+    "imp": 89464
+   },
+   {
+    "sel": "setHolidayRowCount:",
+    "types": "v24@0:8Q16",
+    "imp": 89480
+   },
+   {
+    "sel": "weatherVisible",
+    "types": "B16@0:8",
+    "imp": 89496
+   },
+   {
+    "sel": "networkSpeedVisible",
+    "types": "B16@0:8",
+    "imp": 89512
+   },
+   {
+    "sel": "systemToolsMask",
+    "types": "Q16@0:8",
+    "imp": 89528
+   },
+   {
+    "sel": "weatherHasData",
+    "types": "B16@0:8",
+    "imp": 89544
+   },
+   {
+    "sel": "setWeatherHasData:",
+    "types": "v20@0:8B16",
+    "imp": 89560
+   },
+   {
+    "sel": "dailyForecasts",
+    "types": "@16@0:8",
+    "imp": 89576
+   },
+   {
+    "sel": "setDailyForecasts:",
+    "types": "v24@0:8@16",
+    "imp": 89592
+   },
+   {
+    "sel": "dayLabels",
+    "types": "@16@0:8",
+    "imp": 89604
+   },
+   {
+    "sel": "setDayLabels:",
+    "types": "v24@0:8@16",
+    "imp": 89620
+   },
+   {
+    "sel": "dayIcons",
+    "types": "@16@0:8",
+    "imp": 89640
+   },
+   {
+    "sel": "setDayIcons:",
+    "types": "v24@0:8@16",
+    "imp": 89656
+   },
+   {
+    "sel": "dayLowLabels",
+    "types": "@16@0:8",
+    "imp": 89676
+   },
+   {
+    "sel": "setDayLowLabels:",
+    "types": "v24@0:8@16",
+    "imp": 89692
+   },
+   {
+    "sel": "dayHighLabels",
+    "types": "@16@0:8",
+    "imp": 89712
+   },
+   {
+    "sel": "setDayHighLabels:",
+    "types": "v24@0:8@16",
+    "imp": 89728
+   },
+   {
+    "sel": "dayBars",
+    "types": "@16@0:8",
+    "imp": 89748
+   },
+   {
+    "sel": "setDayBars:",
+    "types": "v24@0:8@16",
+    "imp": 89764
+   },
+   {
+    "sel": "shapeMask",
+    "types": "@16@0:8",
+    "imp": 89784
+   },
+   {
+    "sel": "setShapeMask:",
+    "types": "v24@0:8@16",
+    "imp": 89800
+   },
+   {
+    "sel": "cardMask",
+    "types": "@16@0:8",
+    "imp": 89820
+   },
+   {
+    "sel": "setCardMask:",
+    "types": "v24@0:8@16",
+    "imp": 89836
+   },
+   {
+    "sel": "arrowMask",
+    "types": "@16@0:8",
+    "imp": 89856
+   },
+   {
+    "sel": "setArrowMask:",
+    "types": "v24@0:8@16",
+    "imp": 89872
+   },
+   {
+    "sel": "arrowX",
+    "types": "d16@0:8",
+    "imp": 89892
+   },
+   {
+    "sel": "setArrowX:",
+    "types": "v24@0:8d16",
+    "imp": 89908
+   },
+   {
+    "sel": "swipeUpGesture",
+    "types": "@16@0:8",
+    "imp": 89924
+   },
+   {
+    "sel": "setSwipeUpGesture:",
+    "types": "v24@0:8@16",
+    "imp": 89940
+   },
+   {
+    "sel": "tapGesture",
+    "types": "@16@0:8",
+    "imp": 89960
+   },
+   {
+    "sel": "setTapGesture:",
+    "types": "v24@0:8@16",
+    "imp": 89976
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 89996
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIInfoProvider",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_networkSpeedEnabled",
+    "type": "BOOL"
+   },
+   {
+    "name": "_updateBlock",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_timer",
+    "type": "NSObject<OS_dispatch_source> *"
+   },
+   {
+    "name": "_dateFormatter",
+    "type": "NSDateFormatter *"
+   },
+   {
+    "name": "_timeFormatter",
+    "type": "NSDateFormatter *"
+   },
+   {
+    "name": "_cachedDateLine",
+    "type": "NSString *"
+   },
+   {
+    "name": "_cachedDateLineDay",
+    "type": "long long"
+   },
+   {
+    "name": "_generation",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_baseline",
+    "type": "DIAnonStruct0"
+   }
+  ],
+  "props": [
+   {
+    "name": "updateBlock",
+    "attr": "T@?,C,N,V_updateBlock"
+   },
+   {
+    "name": "timer",
+    "attr": "T@\"NSObject<OS_dispatch_source>\",&,N,V_timer"
+   },
+   {
+    "name": "dateFormatter",
+    "attr": "T@\"NSDateFormatter\",&,N,V_dateFormatter"
+   },
+   {
+    "name": "timeFormatter",
+    "attr": "T@\"NSDateFormatter\",&,N,V_timeFormatter"
+   },
+   {
+    "name": "cachedDateLine",
+    "attr": "T@\"NSString\",C,N,V_cachedDateLine"
+   },
+   {
+    "name": "cachedDateLineDay",
+    "attr": "Tq,N,V_cachedDateLineDay"
+   },
+   {
+    "name": "baseline",
+    "attr": "T{?=QQ},N,V_baseline"
+   },
+   {
+    "name": "generation",
+    "attr": "TQ,N,V_generation"
+   },
+   {
+    "name": "networkSpeedEnabled",
+    "attr": "TB,N,V_networkSpeedEnabled"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "initWithUpdateBlock:",
+    "types": "@24@0:8@?16",
+    "imp": 91608
+   },
+   {
+    "sel": "dealloc",
+    "types": "v16@0:8",
+    "imp": 91884
+   },
+   {
+    "sel": "handleTimeOrLocaleChange",
+    "types": "v16@0:8",
+    "imp": 91992
+   },
+   {
+    "sel": "rebuildFormatters",
+    "types": "v16@0:8",
+    "imp": 92360
+   },
+   {
+    "sel": "dateLineForDate:",
+    "types": "@24@0:8@16",
+    "imp": 92824
+   },
+   {
+    "sel": "emitWithUpload:download:",
+    "types": "v32@0:8Q16Q24",
+    "imp": 93912
+   },
+   {
+    "sel": "start",
+    "types": "v16@0:8",
+    "imp": 94476
+   },
+   {
+    "sel": "stop",
+    "types": "v16@0:8",
+    "imp": 95404
+   },
+   {
+    "sel": "networkSpeedEnabled",
+    "types": "B16@0:8",
+    "imp": 95528
+   },
+   {
+    "sel": "setNetworkSpeedEnabled:",
+    "types": "v20@0:8B16",
+    "imp": 95536
+   },
+   {
+    "sel": "updateBlock",
+    "types": "@?16@0:8",
+    "imp": 95544
+   },
+   {
+    "sel": "setUpdateBlock:",
+    "types": "v24@0:8@?16",
+    "imp": 95552
+   },
+   {
+    "sel": "timer",
+    "types": "@16@0:8",
+    "imp": 95560
+   },
+   {
+    "sel": "setTimer:",
+    "types": "v24@0:8@16",
+    "imp": 95568
+   },
+   {
+    "sel": "dateFormatter",
+    "types": "@16@0:8",
+    "imp": 95580
+   },
+   {
+    "sel": "setDateFormatter:",
+    "types": "v24@0:8@16",
+    "imp": 95588
+   },
+   {
+    "sel": "timeFormatter",
+    "types": "@16@0:8",
+    "imp": 95600
+   },
+   {
+    "sel": "setTimeFormatter:",
+    "types": "v24@0:8@16",
+    "imp": 95608
+   },
+   {
+    "sel": "cachedDateLine",
+    "types": "@16@0:8",
+    "imp": 95620
+   },
+   {
+    "sel": "setCachedDateLine:",
+    "types": "v24@0:8@16",
+    "imp": 95628
+   },
+   {
+    "sel": "cachedDateLineDay",
+    "types": "q16@0:8",
+    "imp": 95636
+   },
+   {
+    "sel": "setCachedDateLineDay:",
+    "types": "v24@0:8q16",
+    "imp": 95644
+   },
+   {
+    "sel": "baseline",
+    "types": "{?=QQ}16@0:8",
+    "imp": 95652
+   },
+   {
+    "sel": "setBaseline:",
+    "types": "v32@0:8{?=QQ}16",
+    "imp": 95664
+   },
+   {
+    "sel": "generation",
+    "types": "Q16@0:8",
+    "imp": 95672
+   },
+   {
+    "sel": "setGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 95680
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 95688
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIBluetoothBatteryItem",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_name",
+    "type": "NSString *"
+   },
+   {
+    "name": "_percentText",
+    "type": "NSString *"
+   }
+  ],
+  "props": [
+   {
+    "name": "name",
+    "attr": "T@\"NSString\",C,N,V_name"
+   },
+   {
+    "name": "percentText",
+    "attr": "T@\"NSString\",C,N,V_percentText"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "name",
+    "types": "@16@0:8",
+    "imp": 95896
+   },
+   {
+    "sel": "setName:",
+    "types": "v24@0:8@16",
+    "imp": 95904
+   },
+   {
+    "sel": "percentText",
+    "types": "@16@0:8",
+    "imp": 95912
+   },
+   {
+    "sel": "setPercentText:",
+    "types": "v24@0:8@16",
+    "imp": 95920
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 95928
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DISystemSnapshot",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_isCharging",
+    "type": "BOOL"
+   },
+   {
+    "name": "_isExternalConnected",
+    "type": "BOOL"
+   },
+   {
+    "name": "_hasValidNetworkIP",
+    "type": "BOOL"
+   },
+   {
+    "name": "_chargingText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_chargingModeText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_chargingActualWattsText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_chargingVoltageText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryLevelText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryHealthText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryTempText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryCycleText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryCurrentText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryRemainText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_batteryLevelPercent",
+    "type": "long long"
+   },
+   {
+    "name": "_bluetoothDevices",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_cpuText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_memoryText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_storageText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_thermalText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_thermalLevel",
+    "type": "long long"
+   },
+   {
+    "name": "_networkIPText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_stepsText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_uptimeText",
+    "type": "NSString *"
+   }
+  ],
+  "props": [
+   {
+    "name": "chargingText",
+    "attr": "T@\"NSString\",C,N,V_chargingText"
+   },
+   {
+    "name": "chargingModeText",
+    "attr": "T@\"NSString\",C,N,V_chargingModeText"
+   },
+   {
+    "name": "chargingActualWattsText",
+    "attr": "T@\"NSString\",C,N,V_chargingActualWattsText"
+   },
+   {
+    "name": "chargingVoltageText",
+    "attr": "T@\"NSString\",C,N,V_chargingVoltageText"
+   },
+   {
+    "name": "isCharging",
+    "attr": "TB,N,V_isCharging"
+   },
+   {
+    "name": "isExternalConnected",
+    "attr": "TB,N,V_isExternalConnected"
+   },
+   {
+    "name": "batteryLevelText",
+    "attr": "T@\"NSString\",C,N,V_batteryLevelText"
+   },
+   {
+    "name": "batteryHealthText",
+    "attr": "T@\"NSString\",C,N,V_batteryHealthText"
+   },
+   {
+    "name": "batteryTempText",
+    "attr": "T@\"NSString\",C,N,V_batteryTempText"
+   },
+   {
+    "name": "batteryCycleText",
+    "attr": "T@\"NSString\",C,N,V_batteryCycleText"
+   },
+   {
+    "name": "batteryCurrentText",
+    "attr": "T@\"NSString\",C,N,V_batteryCurrentText"
+   },
+   {
+    "name": "batteryRemainText",
+    "attr": "T@\"NSString\",C,N,V_batteryRemainText"
+   },
+   {
+    "name": "batteryLevelPercent",
+    "attr": "Tq,N,V_batteryLevelPercent"
+   },
+   {
+    "name": "bluetoothDevices",
+    "attr": "T@\"NSArray\",C,N,V_bluetoothDevices"
+   },
+   {
+    "name": "cpuText",
+    "attr": "T@\"NSString\",C,N,V_cpuText"
+   },
+   {
+    "name": "memoryText",
+    "attr": "T@\"NSString\",C,N,V_memoryText"
+   },
+   {
+    "name": "storageText",
+    "attr": "T@\"NSString\",C,N,V_storageText"
+   },
+   {
+    "name": "thermalText",
+    "attr": "T@\"NSString\",C,N,V_thermalText"
+   },
+   {
+    "name": "thermalLevel",
+    "attr": "Tq,N,V_thermalLevel"
+   },
+   {
+    "name": "networkIPText",
+    "attr": "T@\"NSString\",C,N,V_networkIPText"
+   },
+   {
+    "name": "hasValidNetworkIP",
+    "attr": "TB,N,V_hasValidNetworkIP"
+   },
+   {
+    "name": "stepsText",
+    "attr": "T@\"NSString\",C,N,V_stepsText"
+   },
+   {
+    "name": "uptimeText",
+    "attr": "T@\"NSString\",C,N,V_uptimeText"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "chargingText",
+    "types": "@16@0:8",
+    "imp": 95976
+   },
+   {
+    "sel": "setChargingText:",
+    "types": "v24@0:8@16",
+    "imp": 95984
+   },
+   {
+    "sel": "chargingModeText",
+    "types": "@16@0:8",
+    "imp": 95992
+   },
+   {
+    "sel": "setChargingModeText:",
+    "types": "v24@0:8@16",
+    "imp": 96000
+   },
+   {
+    "sel": "chargingActualWattsText",
+    "types": "@16@0:8",
+    "imp": 96008
+   },
+   {
+    "sel": "setChargingActualWattsText:",
+    "types": "v24@0:8@16",
+    "imp": 96016
+   },
+   {
+    "sel": "chargingVoltageText",
+    "types": "@16@0:8",
+    "imp": 96024
+   },
+   {
+    "sel": "setChargingVoltageText:",
+    "types": "v24@0:8@16",
+    "imp": 96032
+   },
+   {
+    "sel": "isCharging",
+    "types": "B16@0:8",
+    "imp": 96040
+   },
+   {
+    "sel": "setIsCharging:",
+    "types": "v20@0:8B16",
+    "imp": 96048
+   },
+   {
+    "sel": "isExternalConnected",
+    "types": "B16@0:8",
+    "imp": 96056
+   },
+   {
+    "sel": "setIsExternalConnected:",
+    "types": "v20@0:8B16",
+    "imp": 96064
+   },
+   {
+    "sel": "batteryLevelText",
+    "types": "@16@0:8",
+    "imp": 96072
+   },
+   {
+    "sel": "setBatteryLevelText:",
+    "types": "v24@0:8@16",
+    "imp": 96080
+   },
+   {
+    "sel": "batteryHealthText",
+    "types": "@16@0:8",
+    "imp": 96088
+   },
+   {
+    "sel": "setBatteryHealthText:",
+    "types": "v24@0:8@16",
+    "imp": 96096
+   },
+   {
+    "sel": "batteryTempText",
+    "types": "@16@0:8",
+    "imp": 96104
+   },
+   {
+    "sel": "setBatteryTempText:",
+    "types": "v24@0:8@16",
+    "imp": 96112
+   },
+   {
+    "sel": "batteryCycleText",
+    "types": "@16@0:8",
+    "imp": 96120
+   },
+   {
+    "sel": "setBatteryCycleText:",
+    "types": "v24@0:8@16",
+    "imp": 96128
+   },
+   {
+    "sel": "batteryCurrentText",
+    "types": "@16@0:8",
+    "imp": 96136
+   },
+   {
+    "sel": "setBatteryCurrentText:",
+    "types": "v24@0:8@16",
+    "imp": 96144
+   },
+   {
+    "sel": "batteryRemainText",
+    "types": "@16@0:8",
+    "imp": 96152
+   },
+   {
+    "sel": "setBatteryRemainText:",
+    "types": "v24@0:8@16",
+    "imp": 96160
+   },
+   {
+    "sel": "batteryLevelPercent",
+    "types": "q16@0:8",
+    "imp": 96168
+   },
+   {
+    "sel": "setBatteryLevelPercent:",
+    "types": "v24@0:8q16",
+    "imp": 96176
+   },
+   {
+    "sel": "bluetoothDevices",
+    "types": "@16@0:8",
+    "imp": 96184
+   },
+   {
+    "sel": "setBluetoothDevices:",
+    "types": "v24@0:8@16",
+    "imp": 96192
+   },
+   {
+    "sel": "cpuText",
+    "types": "@16@0:8",
+    "imp": 96200
+   },
+   {
+    "sel": "setCpuText:",
+    "types": "v24@0:8@16",
+    "imp": 96208
+   },
+   {
+    "sel": "memoryText",
+    "types": "@16@0:8",
+    "imp": 96216
+   },
+   {
+    "sel": "setMemoryText:",
+    "types": "v24@0:8@16",
+    "imp": 96224
+   },
+   {
+    "sel": "storageText",
+    "types": "@16@0:8",
+    "imp": 96232
+   },
+   {
+    "sel": "setStorageText:",
+    "types": "v24@0:8@16",
+    "imp": 96240
+   },
+   {
+    "sel": "thermalText",
+    "types": "@16@0:8",
+    "imp": 96248
+   },
+   {
+    "sel": "setThermalText:",
+    "types": "v24@0:8@16",
+    "imp": 96256
+   },
+   {
+    "sel": "thermalLevel",
+    "types": "q16@0:8",
+    "imp": 96264
+   },
+   {
+    "sel": "setThermalLevel:",
+    "types": "v24@0:8q16",
+    "imp": 96272
+   },
+   {
+    "sel": "networkIPText",
+    "types": "@16@0:8",
+    "imp": 96280
+   },
+   {
+    "sel": "setNetworkIPText:",
+    "types": "v24@0:8@16",
+    "imp": 96288
+   },
+   {
+    "sel": "hasValidNetworkIP",
+    "types": "B16@0:8",
+    "imp": 96296
+   },
+   {
+    "sel": "setHasValidNetworkIP:",
+    "types": "v20@0:8B16",
+    "imp": 96304
+   },
+   {
+    "sel": "stepsText",
+    "types": "@16@0:8",
+    "imp": 96312
+   },
+   {
+    "sel": "setStepsText:",
+    "types": "v24@0:8@16",
+    "imp": 96320
+   },
+   {
+    "sel": "uptimeText",
+    "types": "@16@0:8",
+    "imp": 96328
+   },
+   {
+    "sel": "setUptimeText:",
+    "types": "v24@0:8@16",
+    "imp": 96336
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 96344
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DISystemMonitor",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_started",
+    "type": "BOOL"
+   },
+   {
+    "name": "_cachedHasValidIP",
+    "type": "BOOL"
+   },
+   {
+    "name": "_stepsFetching",
+    "type": "BOOL"
+   },
+   {
+    "name": "_hasPrevCPUTicks",
+    "type": "BOOL"
+   },
+   {
+    "name": "_maxCPUMHz",
+    "type": "unsigned int"
+   },
+   {
+    "name": "_onAsyncUpdate",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_activeMask",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_generation",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_cachedStorageText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_cachedNetworkIPText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_cachedStepsText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_cachedStepsDayKey",
+    "type": "long long"
+   },
+   {
+    "name": "_cachedStepsUpdatedAt",
+    "type": "double"
+   },
+   {
+    "name": "_prevCPUActive",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_prevCPUTotal",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_lastCPUUsagePercent",
+    "type": "double"
+   }
+  ],
+  "props": [
+   {
+    "name": "activeMask",
+    "attr": "TQ,N,V_activeMask"
+   },
+   {
+    "name": "started",
+    "attr": "TB,N,V_started"
+   },
+   {
+    "name": "generation",
+    "attr": "TQ,N,V_generation"
+   },
+   {
+    "name": "cachedStorageText",
+    "attr": "T@\"NSString\",C,N,V_cachedStorageText"
+   },
+   {
+    "name": "cachedNetworkIPText",
+    "attr": "T@\"NSString\",C,N,V_cachedNetworkIPText"
+   },
+   {
+    "name": "cachedHasValidIP",
+    "attr": "TB,N,V_cachedHasValidIP"
+   },
+   {
+    "name": "cachedStepsText",
+    "attr": "T@\"NSString\",C,N,V_cachedStepsText"
+   },
+   {
+    "name": "cachedStepsDayKey",
+    "attr": "Tq,N,V_cachedStepsDayKey"
+   },
+   {
+    "name": "cachedStepsUpdatedAt",
+    "attr": "Td,N,V_cachedStepsUpdatedAt"
+   },
+   {
+    "name": "stepsFetching",
+    "attr": "TB,N,V_stepsFetching"
+   },
+   {
+    "name": "maxCPUMHz",
+    "attr": "TI,N,V_maxCPUMHz"
+   },
+   {
+    "name": "prevCPUActive",
+    "attr": "TQ,N,V_prevCPUActive"
+   },
+   {
+    "name": "prevCPUTotal",
+    "attr": "TQ,N,V_prevCPUTotal"
+   },
+   {
+    "name": "hasPrevCPUTicks",
+    "attr": "TB,N,V_hasPrevCPUTicks"
+   },
+   {
+    "name": "lastCPUUsagePercent",
+    "attr": "Td,N,V_lastCPUUsagePercent"
+   },
+   {
+    "name": "onAsyncUpdate",
+    "attr": "T@?,C,N,V_onAsyncUpdate"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "init",
+    "types": "@16@0:8",
+    "imp": 96584
+   },
+   {
+    "sel": "dealloc",
+    "types": "v16@0:8",
+    "imp": 97408
+   },
+   {
+    "sel": "startWithMask:",
+    "types": "v24@0:8Q16",
+    "imp": 97476
+   },
+   {
+    "sel": "updateMask:",
+    "types": "v24@0:8Q16",
+    "imp": 97972
+   },
+   {
+    "sel": "stop",
+    "types": "v16@0:8",
+    "imp": 98128
+   },
+   {
+    "sel": "populatePowerSourceInto:mask:",
+    "types": "v32@0:8@16Q24",
+    "imp": 98216
+   },
+   {
+    "sel": "sampleCPUUsagePercent",
+    "types": "d16@0:8",
+    "imp": 100644
+   },
+   {
+    "sel": "sampleCPUText",
+    "types": "@16@0:8",
+    "imp": 101028
+   },
+   {
+    "sel": "sampleMemoryText",
+    "types": "@16@0:8",
+    "imp": 101212
+   },
+   {
+    "sel": "sampleStorageTextWithForce:",
+    "types": "@20@0:8B16",
+    "imp": 101504
+   },
+   {
+    "sel": "sampleUptimeText",
+    "types": "@16@0:8",
+    "imp": 102412
+   },
+   {
+    "sel": "sampleBluetoothDevices",
+    "types": "@16@0:8",
+    "imp": 102776
+   },
+   {
+    "sel": "populateThermalInto:",
+    "types": "v24@0:8@16",
+    "imp": 104204
+   },
+   {
+    "sel": "populateNetworkIPInto:force:",
+    "types": "v28@0:8@16B24",
+    "imp": 104332
+   },
+   {
+    "sel": "triggerStepsFetchIfNeededWithGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 105016
+   },
+   {
+    "sel": "sampleWithMask:forceStatic:",
+    "types": "@28@0:8Q16B24",
+    "imp": 107216
+   },
+   {
+    "sel": "onAsyncUpdate",
+    "types": "@?16@0:8",
+    "imp": 107724
+   },
+   {
+    "sel": "setOnAsyncUpdate:",
+    "types": "v24@0:8@?16",
+    "imp": 107732
+   },
+   {
+    "sel": "activeMask",
+    "types": "Q16@0:8",
+    "imp": 107740
+   },
+   {
+    "sel": "setActiveMask:",
+    "types": "v24@0:8Q16",
+    "imp": 107748
+   },
+   {
+    "sel": "started",
+    "types": "B16@0:8",
+    "imp": 107756
+   },
+   {
+    "sel": "setStarted:",
+    "types": "v20@0:8B16",
+    "imp": 107764
+   },
+   {
+    "sel": "generation",
+    "types": "Q16@0:8",
+    "imp": 107772
+   },
+   {
+    "sel": "setGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 107780
+   },
+   {
+    "sel": "cachedStorageText",
+    "types": "@16@0:8",
+    "imp": 107788
+   },
+   {
+    "sel": "setCachedStorageText:",
+    "types": "v24@0:8@16",
+    "imp": 107796
+   },
+   {
+    "sel": "cachedNetworkIPText",
+    "types": "@16@0:8",
+    "imp": 107804
+   },
+   {
+    "sel": "setCachedNetworkIPText:",
+    "types": "v24@0:8@16",
+    "imp": 107812
+   },
+   {
+    "sel": "cachedHasValidIP",
+    "types": "B16@0:8",
+    "imp": 107820
+   },
+   {
+    "sel": "setCachedHasValidIP:",
+    "types": "v20@0:8B16",
+    "imp": 107828
+   },
+   {
+    "sel": "cachedStepsText",
+    "types": "@16@0:8",
+    "imp": 107836
+   },
+   {
+    "sel": "setCachedStepsText:",
+    "types": "v24@0:8@16",
+    "imp": 107844
+   },
+   {
+    "sel": "cachedStepsDayKey",
+    "types": "q16@0:8",
+    "imp": 107852
+   },
+   {
+    "sel": "setCachedStepsDayKey:",
+    "types": "v24@0:8q16",
+    "imp": 107860
+   },
+   {
+    "sel": "cachedStepsUpdatedAt",
+    "types": "d16@0:8",
+    "imp": 107868
+   },
+   {
+    "sel": "setCachedStepsUpdatedAt:",
+    "types": "v24@0:8d16",
+    "imp": 107876
+   },
+   {
+    "sel": "stepsFetching",
+    "types": "B16@0:8",
+    "imp": 107884
+   },
+   {
+    "sel": "setStepsFetching:",
+    "types": "v20@0:8B16",
+    "imp": 107892
+   },
+   {
+    "sel": "maxCPUMHz",
+    "types": "I16@0:8",
+    "imp": 107900
+   },
+   {
+    "sel": "setMaxCPUMHz:",
+    "types": "v20@0:8I16",
+    "imp": 107908
+   },
+   {
+    "sel": "prevCPUActive",
+    "types": "Q16@0:8",
+    "imp": 107916
+   },
+   {
+    "sel": "setPrevCPUActive:",
+    "types": "v24@0:8Q16",
+    "imp": 107924
+   },
+   {
+    "sel": "prevCPUTotal",
+    "types": "Q16@0:8",
+    "imp": 107932
+   },
+   {
+    "sel": "setPrevCPUTotal:",
+    "types": "v24@0:8Q16",
+    "imp": 107940
+   },
+   {
+    "sel": "hasPrevCPUTicks",
+    "types": "B16@0:8",
+    "imp": 107948
+   },
+   {
+    "sel": "setHasPrevCPUTicks:",
+    "types": "v20@0:8B16",
+    "imp": 107956
+   },
+   {
+    "sel": "lastCPUUsagePercent",
+    "types": "d16@0:8",
+    "imp": 107964
+   },
+   {
+    "sel": "setLastCPUUsagePercent:",
+    "types": "v24@0:8d16",
+    "imp": 107972
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 107980
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIDailyForecast",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_weekday",
+    "type": "NSString *"
+   },
+   {
+    "name": "_lowText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_highText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_lowValue",
+    "type": "double"
+   },
+   {
+    "name": "_highValue",
+    "type": "double"
+   },
+   {
+    "name": "_icon",
+    "type": "UIImage *"
+   }
+  ],
+  "props": [
+   {
+    "name": "weekday",
+    "attr": "T@\"NSString\",C,N,V_weekday"
+   },
+   {
+    "name": "lowText",
+    "attr": "T@\"NSString\",C,N,V_lowText"
+   },
+   {
+    "name": "highText",
+    "attr": "T@\"NSString\",C,N,V_highText"
+   },
+   {
+    "name": "lowValue",
+    "attr": "Td,N,V_lowValue"
+   },
+   {
+    "name": "highValue",
+    "attr": "Td,N,V_highValue"
+   },
+   {
+    "name": "icon",
+    "attr": "T@\"UIImage\",&,N,V_icon"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "weekday",
+    "types": "@16@0:8",
+    "imp": 108356
+   },
+   {
+    "sel": "setWeekday:",
+    "types": "v24@0:8@16",
+    "imp": 108364
+   },
+   {
+    "sel": "lowText",
+    "types": "@16@0:8",
+    "imp": 108372
+   },
+   {
+    "sel": "setLowText:",
+    "types": "v24@0:8@16",
+    "imp": 108380
+   },
+   {
+    "sel": "highText",
+    "types": "@16@0:8",
+    "imp": 108388
+   },
+   {
+    "sel": "setHighText:",
+    "types": "v24@0:8@16",
+    "imp": 108396
+   },
+   {
+    "sel": "lowValue",
+    "types": "d16@0:8",
+    "imp": 108404
+   },
+   {
+    "sel": "setLowValue:",
+    "types": "v24@0:8d16",
+    "imp": 108412
+   },
+   {
+    "sel": "highValue",
+    "types": "d16@0:8",
+    "imp": 108420
+   },
+   {
+    "sel": "setHighValue:",
+    "types": "v24@0:8d16",
+    "imp": 108428
+   },
+   {
+    "sel": "icon",
+    "types": "@16@0:8",
+    "imp": 108436
+   },
+   {
+    "sel": "setIcon:",
+    "types": "v24@0:8@16",
+    "imp": 108444
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 108456
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIWeatherSnapshot",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_hasData",
+    "type": "BOOL"
+   },
+   {
+    "name": "_currentTempText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_conditionText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_highLowText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_aqiText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_aqiColor",
+    "type": "UIColor *"
+   },
+   {
+    "name": "_conditionIcon",
+    "type": "UIImage *"
+   },
+   {
+    "name": "_updatedAt",
+    "type": "NSDate *"
+   },
+   {
+    "name": "_statusText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_dailyForecasts",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_trendText",
+    "type": "NSString *"
+   }
+  ],
+  "props": [
+   {
+    "name": "currentTempText",
+    "attr": "T@\"NSString\",C,N,V_currentTempText"
+   },
+   {
+    "name": "conditionText",
+    "attr": "T@\"NSString\",C,N,V_conditionText"
+   },
+   {
+    "name": "highLowText",
+    "attr": "T@\"NSString\",C,N,V_highLowText"
+   },
+   {
+    "name": "aqiText",
+    "attr": "T@\"NSString\",C,N,V_aqiText"
+   },
+   {
+    "name": "aqiColor",
+    "attr": "T@\"UIColor\",&,N,V_aqiColor"
+   },
+   {
+    "name": "conditionIcon",
+    "attr": "T@\"UIImage\",&,N,V_conditionIcon"
+   },
+   {
+    "name": "hasData",
+    "attr": "TB,N,V_hasData"
+   },
+   {
+    "name": "updatedAt",
+    "attr": "T@\"NSDate\",&,N,V_updatedAt"
+   },
+   {
+    "name": "statusText",
+    "attr": "T@\"NSString\",C,N,V_statusText"
+   },
+   {
+    "name": "dailyForecasts",
+    "attr": "T@\"NSArray\",C,N,V_dailyForecasts"
+   },
+   {
+    "name": "trendText",
+    "attr": "T@\"NSString\",C,N,V_trendText"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "currentTempText",
+    "types": "@16@0:8",
+    "imp": 108528
+   },
+   {
+    "sel": "setCurrentTempText:",
+    "types": "v24@0:8@16",
+    "imp": 108536
+   },
+   {
+    "sel": "conditionText",
+    "types": "@16@0:8",
+    "imp": 108544
+   },
+   {
+    "sel": "setConditionText:",
+    "types": "v24@0:8@16",
+    "imp": 108552
+   },
+   {
+    "sel": "highLowText",
+    "types": "@16@0:8",
+    "imp": 108560
+   },
+   {
+    "sel": "setHighLowText:",
+    "types": "v24@0:8@16",
+    "imp": 108568
+   },
+   {
+    "sel": "aqiText",
+    "types": "@16@0:8",
+    "imp": 108576
+   },
+   {
+    "sel": "setAqiText:",
+    "types": "v24@0:8@16",
+    "imp": 108584
+   },
+   {
+    "sel": "aqiColor",
+    "types": "@16@0:8",
+    "imp": 108592
+   },
+   {
+    "sel": "setAqiColor:",
+    "types": "v24@0:8@16",
+    "imp": 108600
+   },
+   {
+    "sel": "conditionIcon",
+    "types": "@16@0:8",
+    "imp": 108612
+   },
+   {
+    "sel": "setConditionIcon:",
+    "types": "v24@0:8@16",
+    "imp": 108620
+   },
+   {
+    "sel": "hasData",
+    "types": "B16@0:8",
+    "imp": 108632
+   },
+   {
+    "sel": "setHasData:",
+    "types": "v20@0:8B16",
+    "imp": 108640
+   },
+   {
+    "sel": "updatedAt",
+    "types": "@16@0:8",
+    "imp": 108648
+   },
+   {
+    "sel": "setUpdatedAt:",
+    "types": "v24@0:8@16",
+    "imp": 108656
+   },
+   {
+    "sel": "statusText",
+    "types": "@16@0:8",
+    "imp": 108668
+   },
+   {
+    "sel": "setStatusText:",
+    "types": "v24@0:8@16",
+    "imp": 108676
+   },
+   {
+    "sel": "dailyForecasts",
+    "types": "@16@0:8",
+    "imp": 108684
+   },
+   {
+    "sel": "setDailyForecasts:",
+    "types": "v24@0:8@16",
+    "imp": 108692
+   },
+   {
+    "sel": "trendText",
+    "types": "@16@0:8",
+    "imp": 108700
+   },
+   {
+    "sel": "setTrendText:",
+    "types": "v24@0:8@16",
+    "imp": 108708
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 108716
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIWeatherProvider",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_enabled",
+    "type": "BOOL"
+   },
+   {
+    "name": "_fetchInFlight",
+    "type": "BOOL"
+   },
+   {
+    "name": "_lockedOrBlanked",
+    "type": "BOOL"
+   },
+   {
+    "name": "_networkReachable",
+    "type": "BOOL"
+   },
+   {
+    "name": "_bubbleVisible",
+    "type": "BOOL"
+   },
+   {
+    "name": "_geocodeInFlight",
+    "type": "BOOL"
+   },
+   {
+    "name": "_cityCoordCacheLoaded",
+    "type": "BOOL"
+   },
+   {
+    "name": "_latestSnapshot",
+    "type": "DIWeatherSnapshot *"
+   },
+   {
+    "name": "_onUpdate",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_cityModel",
+    "type": "id"
+   },
+   {
+    "name": "_refreshTimer",
+    "type": "NSObject<OS_dispatch_source> *"
+   },
+   {
+    "name": "_refreshInterval",
+    "type": "double"
+   },
+   {
+    "name": "_lastSuccessDate",
+    "type": "NSDate *"
+   },
+   {
+    "name": "_lastAttemptDate",
+    "type": "NSDate *"
+   },
+   {
+    "name": "_currentCityID",
+    "type": "NSString *"
+   },
+   {
+    "name": "_fetchGeneration",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_lastStatusText",
+    "type": "NSString *"
+   },
+   {
+    "name": "_refreshMode",
+    "type": "long long"
+   },
+   {
+    "name": "_retryAttempt",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_deferredGeneration",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_geocoder",
+    "type": "CLGeocoder *"
+   },
+   {
+    "name": "_cityCoordCache",
+    "type": "NSMutableDictionary *"
+   },
+   {
+    "name": "_lastConfiguredCityKey",
+    "type": "NSString *"
+   },
+   {
+    "name": "_weatherSource",
+    "type": "long long"
+   },
+   {
+    "name": "_lastConfiguredToken",
+    "type": "NSString *"
+   },
+   {
+    "name": "_caiyunSession",
+    "type": "NSURLSession *"
+   },
+   {
+    "name": "_activeCaiyunTask",
+    "type": "NSURLSessionDataTask *"
+   }
+  ],
+  "props": [
+   {
+    "name": "latestSnapshot",
+    "attr": "T@\"DIWeatherSnapshot\",&,N,V_latestSnapshot"
+   },
+   {
+    "name": "cityModel",
+    "attr": "T@,&,N,V_cityModel"
+   },
+   {
+    "name": "refreshTimer",
+    "attr": "T@\"NSObject<OS_dispatch_source>\",&,N,V_refreshTimer"
+   },
+   {
+    "name": "enabled",
+    "attr": "TB,N,V_enabled"
+   },
+   {
+    "name": "refreshInterval",
+    "attr": "Td,N,V_refreshInterval"
+   },
+   {
+    "name": "fetchInFlight",
+    "attr": "TB,N,V_fetchInFlight"
+   },
+   {
+    "name": "lastSuccessDate",
+    "attr": "T@\"NSDate\",&,N,V_lastSuccessDate"
+   },
+   {
+    "name": "lastAttemptDate",
+    "attr": "T@\"NSDate\",&,N,V_lastAttemptDate"
+   },
+   {
+    "name": "currentCityID",
+    "attr": "T@\"NSString\",C,N,V_currentCityID"
+   },
+   {
+    "name": "fetchGeneration",
+    "attr": "TQ,N,V_fetchGeneration"
+   },
+   {
+    "name": "lastStatusText",
+    "attr": "T@\"NSString\",C,N,V_lastStatusText"
+   },
+   {
+    "name": "lockedOrBlanked",
+    "attr": "TB,N,V_lockedOrBlanked"
+   },
+   {
+    "name": "networkReachable",
+    "attr": "TB,N,V_networkReachable"
+   },
+   {
+    "name": "refreshMode",
+    "attr": "Tq,N,V_refreshMode"
+   },
+   {
+    "name": "bubbleVisible",
+    "attr": "TB,N,V_bubbleVisible"
+   },
+   {
+    "name": "retryAttempt",
+    "attr": "TQ,N,V_retryAttempt"
+   },
+   {
+    "name": "deferredGeneration",
+    "attr": "TQ,N,V_deferredGeneration"
+   },
+   {
+    "name": "geocoder",
+    "attr": "T@\"CLGeocoder\",&,N,V_geocoder"
+   },
+   {
+    "name": "geocodeInFlight",
+    "attr": "TB,N,V_geocodeInFlight"
+   },
+   {
+    "name": "cityCoordCache",
+    "attr": "T@\"NSMutableDictionary\",&,N,V_cityCoordCache"
+   },
+   {
+    "name": "cityCoordCacheLoaded",
+    "attr": "TB,N,V_cityCoordCacheLoaded"
+   },
+   {
+    "name": "lastConfiguredCityKey",
+    "attr": "T@\"NSString\",C,N,V_lastConfiguredCityKey"
+   },
+   {
+    "name": "weatherSource",
+    "attr": "Tq,N,V_weatherSource"
+   },
+   {
+    "name": "lastConfiguredToken",
+    "attr": "T@\"NSString\",C,N,V_lastConfiguredToken"
+   },
+   {
+    "name": "caiyunSession",
+    "attr": "T@\"NSURLSession\",&,N,V_caiyunSession"
+   },
+   {
+    "name": "activeCaiyunTask",
+    "attr": "T@\"NSURLSessionDataTask\",&,N,V_activeCaiyunTask"
+   },
+   {
+    "name": "onUpdate",
+    "attr": "T@?,C,N,V_onUpdate"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "init",
+    "types": "@16@0:8",
+    "imp": 109016
+   },
+   {
+    "sel": "dealloc",
+    "types": "v16@0:8",
+    "imp": 109096
+   },
+   {
+    "sel": "ensureCaiyunSession",
+    "types": "@16@0:8",
+    "imp": 109180
+   },
+   {
+    "sel": "cancelActiveHTTPFetch",
+    "types": "v16@0:8",
+    "imp": 109392
+   },
+   {
+    "sel": "networkUsableNow",
+    "types": "B16@0:8",
+    "imp": 109496
+   },
+   {
+    "sel": "handleNetworkReachable:",
+    "types": "v20@0:8B16",
+    "imp": 109572
+   },
+   {
+    "sel": "startNetworkMonitoring",
+    "types": "v16@0:8",
+    "imp": 110044
+   },
+   {
+    "sel": "publishStatusText:",
+    "types": "v24@0:8@16",
+    "imp": 110484
+   },
+   {
+    "sel": "publishSnapshot:markSuccess:",
+    "types": "v28@0:8@16B24",
+    "imp": 110704
+   },
+   {
+    "sel": "cancelPendingRefresh",
+    "types": "v16@0:8",
+    "imp": 110904
+   },
+   {
+    "sel": "scheduleRefreshAfter:reason:",
+    "types": "v32@0:8d16@24",
+    "imp": 110944
+   },
+   {
+    "sel": "handleRefreshFailure",
+    "types": "v16@0:8",
+    "imp": 111312
+   },
+   {
+    "sel": "updateTimerLifecycle",
+    "types": "v16@0:8",
+    "imp": 111944
+   },
+   {
+    "sel": "restartTimerIfAllowed",
+    "types": "v16@0:8",
+    "imp": 112084
+   },
+   {
+    "sel": "refreshWithLocation:locationName:cityID:",
+    "types": "v40@0:8@16@24@32",
+    "imp": 112184
+   },
+   {
+    "sel": "refreshCaiyunWithLocation:locationName:cityID:",
+    "types": "v40@0:8@16@24@32",
+    "imp": 112344
+   },
+   {
+    "sel": "refreshAppleWithLocation:locationName:cityID:",
+    "types": "v40@0:8@16@24@32",
+    "imp": 120916
+   },
+   {
+    "sel": "loadCityCoordCacheIfNeeded",
+    "types": "v16@0:8",
+    "imp": 130292
+   },
+   {
+    "sel": "cachedCoordinateForCity:latitude:longitude:",
+    "types": "B40@0:8@16^d24^d32",
+    "imp": 130564
+   },
+   {
+    "sel": "storeCachedCoordinateForCity:latitude:longitude:",
+    "types": "v40@0:8@16d24d32",
+    "imp": 131064
+   },
+   {
+    "sel": "geocodeAndRefreshCity:reason:",
+    "types": "v32@0:8@16@24",
+    "imp": 131672
+   },
+   {
+    "sel": "refreshIfNeededWithReason:",
+    "types": "v24@0:8@16",
+    "imp": 133056
+   },
+   {
+    "sel": "refreshIfNeededWithReason:force:",
+    "types": "v28@0:8@16B24",
+    "imp": 133064
+   },
+   {
+    "sel": "bubbleDidShow",
+    "types": "v16@0:8",
+    "imp": 135376
+   },
+   {
+    "sel": "bubbleDidHide",
+    "types": "v16@0:8",
+    "imp": 135560
+   },
+   {
+    "sel": "setLockedOrBlanked:",
+    "types": "v20@0:8B16",
+    "imp": 135772
+   },
+   {
+    "sel": "configureWithEnabled:mode:refreshInterval:",
+    "types": "v36@0:8B16q20d28",
+    "imp": 136060
+   },
+   {
+    "sel": "stopTimer",
+    "types": "v16@0:8",
+    "imp": 137312
+   },
+   {
+    "sel": "startTimerWithInterval:",
+    "types": "v24@0:8d16",
+    "imp": 137428
+   },
+   {
+    "sel": "latestSnapshot",
+    "types": "@16@0:8",
+    "imp": 137872
+   },
+   {
+    "sel": "setLatestSnapshot:",
+    "types": "v24@0:8@16",
+    "imp": 137880
+   },
+   {
+    "sel": "onUpdate",
+    "types": "@?16@0:8",
+    "imp": 137892
+   },
+   {
+    "sel": "setOnUpdate:",
+    "types": "v24@0:8@?16",
+    "imp": 137900
+   },
+   {
+    "sel": "cityModel",
+    "types": "@16@0:8",
+    "imp": 137908
+   },
+   {
+    "sel": "setCityModel:",
+    "types": "v24@0:8@16",
+    "imp": 137916
+   },
+   {
+    "sel": "refreshTimer",
+    "types": "@16@0:8",
+    "imp": 137928
+   },
+   {
+    "sel": "setRefreshTimer:",
+    "types": "v24@0:8@16",
+    "imp": 137936
+   },
+   {
+    "sel": "enabled",
+    "types": "B16@0:8",
+    "imp": 137948
+   },
+   {
+    "sel": "setEnabled:",
+    "types": "v20@0:8B16",
+    "imp": 137956
+   },
+   {
+    "sel": "refreshInterval",
+    "types": "d16@0:8",
+    "imp": 137964
+   },
+   {
+    "sel": "setRefreshInterval:",
+    "types": "v24@0:8d16",
+    "imp": 137972
+   },
+   {
+    "sel": "fetchInFlight",
+    "types": "B16@0:8",
+    "imp": 137980
+   },
+   {
+    "sel": "setFetchInFlight:",
+    "types": "v20@0:8B16",
+    "imp": 137988
+   },
+   {
+    "sel": "lastSuccessDate",
+    "types": "@16@0:8",
+    "imp": 137996
+   },
+   {
+    "sel": "setLastSuccessDate:",
+    "types": "v24@0:8@16",
+    "imp": 138004
+   },
+   {
+    "sel": "lastAttemptDate",
+    "types": "@16@0:8",
+    "imp": 138016
+   },
+   {
+    "sel": "setLastAttemptDate:",
+    "types": "v24@0:8@16",
+    "imp": 138024
+   },
+   {
+    "sel": "currentCityID",
+    "types": "@16@0:8",
+    "imp": 138036
+   },
+   {
+    "sel": "setCurrentCityID:",
+    "types": "v24@0:8@16",
+    "imp": 138044
+   },
+   {
+    "sel": "fetchGeneration",
+    "types": "Q16@0:8",
+    "imp": 138052
+   },
+   {
+    "sel": "setFetchGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 138060
+   },
+   {
+    "sel": "lastStatusText",
+    "types": "@16@0:8",
+    "imp": 138068
+   },
+   {
+    "sel": "setLastStatusText:",
+    "types": "v24@0:8@16",
+    "imp": 138076
+   },
+   {
+    "sel": "lockedOrBlanked",
+    "types": "B16@0:8",
+    "imp": 138084
+   },
+   {
+    "sel": "networkReachable",
+    "types": "B16@0:8",
+    "imp": 138092
+   },
+   {
+    "sel": "setNetworkReachable:",
+    "types": "v20@0:8B16",
+    "imp": 138100
+   },
+   {
+    "sel": "refreshMode",
+    "types": "q16@0:8",
+    "imp": 138108
+   },
+   {
+    "sel": "setRefreshMode:",
+    "types": "v24@0:8q16",
+    "imp": 138116
+   },
+   {
+    "sel": "bubbleVisible",
+    "types": "B16@0:8",
+    "imp": 138124
+   },
+   {
+    "sel": "setBubbleVisible:",
+    "types": "v20@0:8B16",
+    "imp": 138132
+   },
+   {
+    "sel": "retryAttempt",
+    "types": "Q16@0:8",
+    "imp": 138140
+   },
+   {
+    "sel": "setRetryAttempt:",
+    "types": "v24@0:8Q16",
+    "imp": 138148
+   },
+   {
+    "sel": "deferredGeneration",
+    "types": "Q16@0:8",
+    "imp": 138156
+   },
+   {
+    "sel": "setDeferredGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 138164
+   },
+   {
+    "sel": "geocoder",
+    "types": "@16@0:8",
+    "imp": 138172
+   },
+   {
+    "sel": "setGeocoder:",
+    "types": "v24@0:8@16",
+    "imp": 138180
+   },
+   {
+    "sel": "geocodeInFlight",
+    "types": "B16@0:8",
+    "imp": 138192
+   },
+   {
+    "sel": "setGeocodeInFlight:",
+    "types": "v20@0:8B16",
+    "imp": 138200
+   },
+   {
+    "sel": "cityCoordCache",
+    "types": "@16@0:8",
+    "imp": 138208
+   },
+   {
+    "sel": "setCityCoordCache:",
+    "types": "v24@0:8@16",
+    "imp": 138216
+   },
+   {
+    "sel": "cityCoordCacheLoaded",
+    "types": "B16@0:8",
+    "imp": 138228
+   },
+   {
+    "sel": "setCityCoordCacheLoaded:",
+    "types": "v20@0:8B16",
+    "imp": 138236
+   },
+   {
+    "sel": "lastConfiguredCityKey",
+    "types": "@16@0:8",
+    "imp": 138244
+   },
+   {
+    "sel": "setLastConfiguredCityKey:",
+    "types": "v24@0:8@16",
+    "imp": 138252
+   },
+   {
+    "sel": "weatherSource",
+    "types": "q16@0:8",
+    "imp": 138260
+   },
+   {
+    "sel": "setWeatherSource:",
+    "types": "v24@0:8q16",
+    "imp": 138268
+   },
+   {
+    "sel": "lastConfiguredToken",
+    "types": "@16@0:8",
+    "imp": 138276
+   },
+   {
+    "sel": "setLastConfiguredToken:",
+    "types": "v24@0:8@16",
+    "imp": 138284
+   },
+   {
+    "sel": "caiyunSession",
+    "types": "@16@0:8",
+    "imp": 138292
+   },
+   {
+    "sel": "setCaiyunSession:",
+    "types": "v24@0:8@16",
+    "imp": 138300
+   },
+   {
+    "sel": "activeCaiyunTask",
+    "types": "@16@0:8",
+    "imp": 138312
+   },
+   {
+    "sel": "setActiveCaiyunTask:",
+    "types": "v24@0:8@16",
+    "imp": 138320
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 138332
+   }
+  ],
+  "cmethods": [
+   {
+    "sel": "sharedProvider",
+    "types": "@16@0:8",
+    "imp": 108860
+   }
+  ]
+ },
+ {
+  "name": "DIClockTapTarget",
+  "superclass": "NSObject",
+  "ivars": [],
+  "props": [
+   {
+    "name": "hash",
+    "attr": "TQ,R"
+   },
+   {
+    "name": "superclass",
+    "attr": "T#,R"
+   },
+   {
+    "name": "description",
+    "attr": "T@\"NSString\",R,C"
+   },
+   {
+    "name": "debugDescription",
+    "attr": "T@\"NSString\",?,R,C"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "handleTap:",
+    "types": "v24@0:8@16",
+    "imp": 144480
+   },
+   {
+    "sel": "gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:",
+    "types": "B32@0:8@16@24",
+    "imp": 146184
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIHolidayPeriod",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_name",
+    "type": "NSString *"
+   },
+   {
+    "name": "_start",
+    "type": "NSDate *"
+   },
+   {
+    "name": "_end",
+    "type": "NSDate *"
+   }
+  ],
+  "props": [
+   {
+    "name": "name",
+    "attr": "T@\"NSString\",C,N,V_name"
+   },
+   {
+    "name": "start",
+    "attr": "T@\"NSDate\",&,N,V_start"
+   },
+   {
+    "name": "end",
+    "attr": "T@\"NSDate\",&,N,V_end"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "name",
+    "types": "@16@0:8",
+    "imp": 150936
+   },
+   {
+    "sel": "setName:",
+    "types": "v24@0:8@16",
+    "imp": 150944
+   },
+   {
+    "sel": "start",
+    "types": "@16@0:8",
+    "imp": 150952
+   },
+   {
+    "sel": "setStart:",
+    "types": "v24@0:8@16",
+    "imp": 150960
+   },
+   {
+    "sel": "end",
+    "types": "@16@0:8",
+    "imp": 150972
+   },
+   {
+    "sel": "setEnd:",
+    "types": "v24@0:8@16",
+    "imp": 150980
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 150992
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIHolidayCountdown",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_name",
+    "type": "NSString *"
+   },
+   {
+    "name": "_detail",
+    "type": "NSString *"
+   }
+  ],
+  "props": [
+   {
+    "name": "name",
+    "attr": "T@\"NSString\",C,N,V_name"
+   },
+   {
+    "name": "detail",
+    "attr": "T@\"NSString\",C,N,V_detail"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "name",
+    "types": "@16@0:8",
+    "imp": 151052
+   },
+   {
+    "sel": "setName:",
+    "types": "v24@0:8@16",
+    "imp": 151060
+   },
+   {
+    "sel": "detail",
+    "types": "@16@0:8",
+    "imp": 151068
+   },
+   {
+    "sel": "setDetail:",
+    "types": "v24@0:8@16",
+    "imp": 151076
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 151084
+   }
+  ],
+  "cmethods": []
+ },
+ {
+  "name": "DIHolidayProvider",
+  "superclass": "NSObject",
+  "ivars": [
+   {
+    "name": "_fetching",
+    "type": "BOOL"
+   },
+   {
+    "name": "_lockedOrBlanked",
+    "type": "BOOL"
+   },
+   {
+    "name": "_cacheLoaded",
+    "type": "BOOL"
+   },
+   {
+    "name": "_stateLoaded",
+    "type": "BOOL"
+   },
+   {
+    "name": "_loggedBaselineOnce",
+    "type": "BOOL"
+   },
+   {
+    "name": "_onUpdate",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_onLoadingChanged",
+    "type": "id /*block*/"
+   },
+   {
+    "name": "_session",
+    "type": "NSURLSession *"
+   },
+   {
+    "name": "_tasks",
+    "type": "NSMutableArray *"
+   },
+   {
+    "name": "_nextRetryAt",
+    "type": "double"
+   },
+   {
+    "name": "_failureCount",
+    "type": "long long"
+   },
+   {
+    "name": "_generation",
+    "type": "unsigned long long"
+   },
+   {
+    "name": "_cachedPeriods",
+    "type": "NSArray *"
+   },
+   {
+    "name": "_state",
+    "type": "NSMutableDictionary *"
+   }
+  ],
+  "props": [
+   {
+    "name": "session",
+    "attr": "T@\"NSURLSession\",&,N,V_session"
+   },
+   {
+    "name": "tasks",
+    "attr": "T@\"NSMutableArray\",&,N,V_tasks"
+   },
+   {
+    "name": "fetching",
+    "attr": "TB,N,GisFetching,V_fetching"
+   },
+   {
+    "name": "lockedOrBlanked",
+    "attr": "TB,N,V_lockedOrBlanked"
+   },
+   {
+    "name": "nextRetryAt",
+    "attr": "Td,N,V_nextRetryAt"
+   },
+   {
+    "name": "failureCount",
+    "attr": "Tq,N,V_failureCount"
+   },
+   {
+    "name": "generation",
+    "attr": "TQ,N,V_generation"
+   },
+   {
+    "name": "cachedPeriods",
+    "attr": "T@\"NSArray\",&,N,V_cachedPeriods"
+   },
+   {
+    "name": "cacheLoaded",
+    "attr": "TB,N,V_cacheLoaded"
+   },
+   {
+    "name": "state",
+    "attr": "T@\"NSMutableDictionary\",&,N,V_state"
+   },
+   {
+    "name": "stateLoaded",
+    "attr": "TB,N,V_stateLoaded"
+   },
+   {
+    "name": "loggedBaselineOnce",
+    "attr": "TB,N,V_loggedBaselineOnce"
+   },
+   {
+    "name": "onUpdate",
+    "attr": "T@?,C,N,V_onUpdate"
+   },
+   {
+    "name": "onLoadingChanged",
+    "attr": "T@?,C,N,V_onLoadingChanged"
+   }
+  ],
+  "imethods": [
+   {
+    "sel": "init",
+    "types": "@16@0:8",
+    "imp": 151240
+   },
+   {
+    "sel": "dealloc",
+    "types": "v16@0:8",
+    "imp": 151480
+   },
+   {
+    "sel": "start",
+    "types": "v16@0:8",
+    "imp": 151552
+   },
+   {
+    "sel": "loadStateIfNeeded",
+    "types": "v16@0:8",
+    "imp": 151772
+   },
+   {
+    "sel": "mutableETags",
+    "types": "@16@0:8",
+    "imp": 153380
+   },
+   {
+    "sel": "writeState",
+    "types": "B16@0:8",
+    "imp": 153632
+   },
+   {
+    "sel": "periods",
+    "types": "@16@0:8",
+    "imp": 154068
+   },
+   {
+    "sel": "storePeriods:",
+    "types": "v24@0:8@16",
+    "imp": 155440
+   },
+   {
+    "sel": "periods:containYear:",
+    "types": "B32@0:8@16q24",
+    "imp": 156160
+   },
+   {
+    "sel": "period:isInYear:",
+    "types": "B32@0:8@16q24",
+    "imp": 156452
+   },
+   {
+    "sel": "currentCountdowns",
+    "types": "@16@0:8",
+    "imp": 156616
+   },
+   {
+    "sel": "setLockedOrBlanked:",
+    "types": "v20@0:8B16",
+    "imp": 157956
+   },
+   {
+    "sel": "refreshIfNeededWithReason:",
+    "types": "v24@0:8@16",
+    "imp": 158556
+   },
+   {
+    "sel": "requestWithURL:accept:etag:",
+    "types": "@40@0:8@16@24@32",
+    "imp": 159680
+   },
+   {
+    "sel": "beginFetchWithReason:",
+    "types": "v24@0:8@16",
+    "imp": 159888
+   },
+   {
+    "sel": "beginFallbackJSONFetchForYears:generation:startedAt:",
+    "types": "v40@0:8@16Q24d32",
+    "imp": 164236
+   },
+   {
+    "sel": "fetchFallbackYear:generation:sourceIndex:completion:",
+    "types": "v48@0:8q16Q24Q32@?40",
+    "imp": 166712
+   },
+   {
+    "sel": "completeSuccessWithPeriods:sourceName:startedAt:generation:",
+    "types": "v48@0:8@16@24d32Q40",
+    "imp": 170264
+   },
+   {
+    "sel": "completeFailureWithGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 171316
+   },
+   {
+    "sel": "onUpdate",
+    "types": "@?16@0:8",
+    "imp": 171880
+   },
+   {
+    "sel": "setOnUpdate:",
+    "types": "v24@0:8@?16",
+    "imp": 171888
+   },
+   {
+    "sel": "isFetching",
+    "types": "B16@0:8",
+    "imp": 171896
+   },
+   {
+    "sel": "setFetching:",
+    "types": "v20@0:8B16",
+    "imp": 171904
+   },
+   {
+    "sel": "onLoadingChanged",
+    "types": "@?16@0:8",
+    "imp": 171912
+   },
+   {
+    "sel": "setOnLoadingChanged:",
+    "types": "v24@0:8@?16",
+    "imp": 171920
+   },
+   {
+    "sel": "session",
+    "types": "@16@0:8",
+    "imp": 171928
+   },
+   {
+    "sel": "setSession:",
+    "types": "v24@0:8@16",
+    "imp": 171936
+   },
+   {
+    "sel": "tasks",
+    "types": "@16@0:8",
+    "imp": 171948
+   },
+   {
+    "sel": "setTasks:",
+    "types": "v24@0:8@16",
+    "imp": 171956
+   },
+   {
+    "sel": "lockedOrBlanked",
+    "types": "B16@0:8",
+    "imp": 171968
+   },
+   {
+    "sel": "nextRetryAt",
+    "types": "d16@0:8",
+    "imp": 171976
+   },
+   {
+    "sel": "setNextRetryAt:",
+    "types": "v24@0:8d16",
+    "imp": 171984
+   },
+   {
+    "sel": "failureCount",
+    "types": "q16@0:8",
+    "imp": 171992
+   },
+   {
+    "sel": "setFailureCount:",
+    "types": "v24@0:8q16",
+    "imp": 172000
+   },
+   {
+    "sel": "generation",
+    "types": "Q16@0:8",
+    "imp": 172008
+   },
+   {
+    "sel": "setGeneration:",
+    "types": "v24@0:8Q16",
+    "imp": 172016
+   },
+   {
+    "sel": "cachedPeriods",
+    "types": "@16@0:8",
+    "imp": 172024
+   },
+   {
+    "sel": "setCachedPeriods:",
+    "types": "v24@0:8@16",
+    "imp": 172032
+   },
+   {
+    "sel": "cacheLoaded",
+    "types": "B16@0:8",
+    "imp": 172044
+   },
+   {
+    "sel": "setCacheLoaded:",
+    "types": "v20@0:8B16",
+    "imp": 172052
+   },
+   {
+    "sel": "state",
+    "types": "@16@0:8",
+    "imp": 172060
+   },
+   {
+    "sel": "setState:",
+    "types": "v24@0:8@16",
+    "imp": 172068
+   },
+   {
+    "sel": "stateLoaded",
+    "types": "B16@0:8",
+    "imp": 172080
+   },
+   {
+    "sel": "setStateLoaded:",
+    "types": "v20@0:8B16",
+    "imp": 172088
+   },
+   {
+    "sel": "loggedBaselineOnce",
+    "types": "B16@0:8",
+    "imp": 172096
+   },
+   {
+    "sel": "setLoggedBaselineOnce:",
+    "types": "v20@0:8B16",
+    "imp": 172104
+   },
+   {
+    "sel": ".cxx_destruct",
+    "types": "v16@0:8",
+    "imp": 172112
+   }
+  ],
+  "cmethods": [
+   {
+    "sel": "sharedProvider",
+    "types": "@16@0:8",
+    "imp": 151132
+   }
+  ]
+ }
+]

@@ -1,0 +1,3398 @@
+//
+//  CACWeather.m
+//  CallAssistStatusBar v2
+//
+//  仿原版「天气模块」：独立悬浮窗显示 城市 + 天气图标 + 温度(+湿度/风速)。
+//  定位支持九宫格（水平 左/中/右 × 垂直 顶/中/底）+ 边距微调 + 屏幕内拖动微调。
+//  数据来源：open-meteo（免密钥、HTTPS、JSON），先按城市地理编码再取当前天气。
+//  跨进程缓存文件：谁先取到谁写盘，其余进程直接读，避免重复联网 / App 沙盒挡网。
+//
+//  安全设计（与 CACFloatSpeed 一致）：
+//  - 独立 UIWindow，windowLevel 高于状态栏；hitTest 只有「内容块 _box」吃触摸，其余穿透。
+//  - 所有对外方法 @try/@catch，异常绝不外泄。
+//  - 不 hook 任何系统方法。
+//
+
+#import "CACWeather.h"
+#import "CACPrefs.h"
+#import "CACTimeDSL.h"     // 复用通用 DSL 元素解析（格式/大小/颜色/背景…），天气专属 token 在本文件展开
+#import "CACShared.h"      // CACSharedProcessIsSpringBoard（判定本进程是不是 SpringBoard/桌面）
+#import "CACFloatingShared.h"  // ★ v0.9.39：CACFloatAppIsFrontmost / CACFloatUprightAngle
+#import "CACWeatherTemplates.h"  // ★ v0.9.56：彩云小组件风「一行/多行」模板（与设置面板共用一份定义）
+#import <objc/message.h>   // objc_msgSend（锁屏检测里显式调用）
+#import <CoreLocation/CoreLocation.h>   // ★ v0.9.35：GPS 定位（在 dylib/SpringBoard 内取坐标，避开设置 App 无定位权限）
+#import <QuartzCore/QuartzCore.h>       // ★ v0.9.58：CADisplayLink（滚动播报的跑马灯驱动）
+#include <stdarg.h>                     // ★ v0.9.35：cacDbg: 用 va_list/va_start/va_end 写调试日志
+
+/// ★ v0.9.56：默认格式串 = 彩云小组件风「一行版」。
+///   模板本体已抽到 src/CACWeatherTemplates.h（dylib 与设置面板共用同一份，
+///   以前两处各写一份、改一处漏一处 —— 用户点「套用模板」发现版式没变就是它）。
+///   关闭「启用背景格式」时不走这里（用老的默认样式，保留现有背景）。
+static NSString *const kCACWeatherDSLDefault = kCACWeatherTplCaiyunOne;
+
+/// ★ v0.9.42：彩云天气（caiyunapp.com / API v2.6）国内数据源。
+///   内置的是官方**示例** token —— 全网共用、额度随时可能耗尽（返回
+///   `API quota is exhausted`）。要长期稳定用，请到彩云天气开放平台
+///   （console.caiyunapp.com）免费申请自己的 token，填进设置里的「彩云 Token」。
+///   ★ v0.9.55：示例 token 实测已**长期耗尽**，所以彩云取数失败会自动回落
+///   open-meteo（见 cacForecastCaiyun），用户不填 token 也不会“取不到天气”。
+static NSString *const kCACCaiyunTokenDefault = @"TAkhjf8d1nlSlspN";
+
+/// ★ v0.9.55：彩云**地名搜索**（免密钥、不校验 token）。
+///   实测它对国内市/县覆盖远好于 open-meteo 的 geocoding ——
+///   蕲春 / 苍南 / 仙游 / 鹿邑 / 郏县 / 无为 这些 open-meteo 查不到的，
+///   它全能返回准确经纬度。注意：**带「市/县/省」后缀会查不到**（温岭市 → 空），
+///   所以失败后要按去后缀再试一次。
+static NSString *const kCACCaiyunPlaceAPI = @"https://api.caiyunapp.com/v2/place";
+
+static NSString *const kCACDomain    = @"com.dev.callassiststatusbar";
+static NSString *const kCACOriginKey = @"weatherOrigin";
+/// 跨进程天气缓存（JSON）。SpringBoard 取到后写盘，App 进程直接读。
+static NSString *const kCACCachePath =
+    @"/var/mobile/Library/Preferences/com.dev.callassiststatusbar.weather.json";
+
+/// ★ v0.9.35：GPS 定位改在 dylib（SpringBoard 进程）里做。
+///   原因：设置面板 bundle 跑在 Preferences.app 里，而 Preferences 没有
+///   `NSLocationWhenInUseUsageDescription`，CoreLocation 授权弹窗出不来、直接被拒，
+///   所以「获取定位（GPS）」按钮在设置里点只能失败。
+///   改为：按钮发 Darwin 通知 → SpringBoard 里的 dylib 取真实 GPS → 写偏好 → 回通知。
+static NSString *const kCACWeatherGPSRequest = @"com.dev.callassiststatusbar/weatherGPSRequest";
+static NSString *const kCACWeatherGPSSuccess = @"com.dev.callassiststatusbar/weatherGPSSuccess";
+static NSString *const kCACWeatherGPSFail    = @"com.dev.callassiststatusbar/weatherGPSFail";
+/// 偏好变更通知（与 Tweak.x 里 dylib 端监听的是同一个名字，避免重复定义）
+static NSString *const kCACPrefsNotifyLocal  = @"com.dev.callassiststatusbar/prefs";
+
+#pragma mark - 只吃自己那一块的窗口
+
+@interface CACWeatherWindow : UIWindow
+@property (nonatomic, weak) UIView *passView;
+@end
+
+@implementation CACWeatherWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    if (v == nil) return nil;
+    UIView *p = v;
+    while (p && p != _passView) p = p.superview;
+    return (p == _passView) ? v : nil;
+}
+@end
+
+#pragma mark - 天气数据快照
+
+@interface CACWeatherData : NSObject
+@property (nonatomic, copy) NSString *city;
+@property (nonatomic, copy) NSString *emoji;
+@property (nonatomic, copy) NSString *desc;
+@property (nonatomic, assign) NSInteger code;     // ★ WMO 天气代码（彩色图标映射用）
+@property (nonatomic, assign) NSInteger temp;     // ℃（四舍五入整数）
+@property (nonatomic, assign) NSInteger humidity; // %
+@property (nonatomic, assign) NSInteger wind;     // km/h
+@property (nonatomic, assign) NSTimeInterval ts;
+
+// ★ v0.9.40：原版天气关键字要用到的「日级」数据（open-meteo 的 daily 段）
+@property (nonatomic, assign) BOOL      hasDaily;   // daily 段是否解析成功
+@property (nonatomic, assign) NSInteger tmax;       // 今日最高温度（zgwd）
+@property (nonatomic, assign) NSInteger tmin;       // 今日最低温度（zdwd）
+@property (nonatomic, assign) NSInteger precip;     // 今日降雨概率 %（jygl），-1 = 无
+@property (nonatomic, assign) NSInteger mrCode;     // 明日 WMO 代码
+@property (nonatomic, copy)   NSString *mrDesc;     // 明日天气文字（mrtq）
+@property (nonatomic, assign) NSInteger mrMax;      // 明日最高温度（mrzg）
+@property (nonatomic, assign) NSInteger mrMin;      // 明日最低温度（mrzd）
+@property (nonatomic, assign) NSInteger mrPrecip;   // 明日降雨概率 %（mrjy），-1 = 无
+
+// ★ v0.9.42：彩云天气扩展字段（open-meteo 源下恒为「无」，token 展开时自动空着）
+@property (nonatomic, assign) NSInteger src;        // 数据源：0=open-meteo  1=彩云天气
+@property (nonatomic, assign) BOOL      hasExtra;   // 体感温度是否解析到
+@property (nonatomic, assign) NSInteger apparent;   // 体感温度 ℃（txwd）
+@property (nonatomic, assign) NSInteger aqi;        // 中国标准 AQI，-1 = 无
+@property (nonatomic, assign) NSInteger pm25;       // PM2.5 μg/m³，-1 = 无
+@property (nonatomic, copy)   NSString *aqiDesc;    // 空气质量文字（优 / 良 …）
+@property (nonatomic, copy)   NSString *keypoint;   // 彩云一句话预报（forecast_keypoint）
+// ★ v0.9.57：彩云小组件要素（realtime / daily.astro / life_index 里能拿到的都开放给模板）
+@property (nonatomic, assign) NSInteger visibility;  // 能见度 km，-1 = 无
+@property (nonatomic, assign) NSInteger pressure;    // 气压 hPa，-1 = 无
+@property (nonatomic, assign) NSInteger cloud;       // 云量 %，-1 = 无
+@property (nonatomic, assign) NSInteger windDir;     // 风向角度 0~360，-1 = 无
+@property (nonatomic, assign) NSInteger windLevel;   // 蒲福风级 0~12，-1 = 无
+@property (nonatomic, copy)   NSString *windDirText; // 风向中文（西南风）
+@property (nonatomic, copy)   NSString *sunrise;     // 日出 HH:mm
+@property (nonatomic, copy)   NSString *sunset;      // 日落 HH:mm
+@property (nonatomic, copy)   NSString *uv;          // 紫外线（最弱/弱/中等/强/很强）
+@property (nonatomic, copy)   NSString *dressing;    // 穿衣指数
+@property (nonatomic, copy)   NSString *comfort;     // 舒适度指数
+@property (nonatomic, copy)   NSString *carWash;     // 洗车指数
+@property (nonatomic, copy)   NSString *coldRisk;    // 感冒指数
+@property (nonatomic, copy)   NSString *minutely;    // 未来两小时降水描述（彩云独有）
+@end
+
+@implementation CACWeatherData
+- (instancetype)init {
+    if ((self = [super init])) { _precip = -1; _mrPrecip = -1; _aqi = -1; _pm25 = -1; }
+    return self;
+}
+@end
+
+#pragma mark - WMO 天气代码 → (emoji, 中文)
+
+static NSArray<NSString *> *CACWeatherWMO(NSInteger code) {
+    switch (code) {
+        case 0:   return @[@"☀️", @"晴"];
+        case 1:   return @[@"🌤️", @"晴间多云"];
+        case 2:   return @[@"⛅", @"多云"];
+        case 3:   return @[@"☁️", @"阴"];
+        case 45:  return @[@"🌫️", @"雾"];
+        case 48:  return @[@"🌫️", @"雾凇"];
+        case 51:  return @[@"🌦️", @"小毛毛雨"];
+        case 53:  return @[@"🌦️", @"毛毛雨"];
+        case 55:  return @[@"🌧️", @"强毛毛雨"];
+        case 56:  return @[@"🌧️", @"冻毛毛雨"];
+        case 57:  return @[@"🌧️", @"冻毛毛雨"];
+        case 61:  return @[@"🌧️", @"小雨"];
+        case 63:  return @[@"🌧️", @"中雨"];
+        case 65:  return @[@"🌧️", @"大雨"];
+        case 66:  return @[@"🌧️", @"冻雨"];
+        case 67:  return @[@"🌧️", @"冻雨"];
+        case 71:  return @[@"🌨️", @"小雪"];
+        case 73:  return @[@"🌨️", @"中雪"];
+        case 75:  return @[@"🌨️", @"大雪"];
+        case 77:  return @[@"🌨️", @"雪粒"];
+        case 80:  return @[@"🌦️", @"阵雨"];
+        case 81:  return @[@"🌦️", @"阵雨"];
+        case 82:  return @[@"⛈️", @"强阵雨"];
+        case 85:  return @[@"🌨️", @"阵雪"];
+        case 86:  return @[@"🌨️", @"阵雪"];
+        case 95:  return @[@"⛈️", @"雷阵雨"];
+        case 96:  return @[@"⛈️", @"雷阵雨伴冰雹"];
+        case 99:  return @[@"⛈️", @"雷阵雨伴冰雹"];
+        default:  return @[@"🌡️", @"未知"];
+    }
+}
+
+#pragma mark - 数组/字典取值助手（open-meteo 的 daily 段可能缺项 / 为 null）
+
+/// 安全取数组里的数值：越界、NSNull、非数字 → NAN
+static double CACWeatherNumAt(NSArray *a, NSUInteger idx) {
+    @try {
+        if ([a isKindOfClass:[NSArray class]] && idx < a.count) {
+            id v = a[idx];
+            if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+        }
+    } @catch (NSException *e) {}
+    return NAN;
+}
+
+/// 温度类：取不到 → 0
+static NSInteger CACWeatherIntAt(NSArray *a, NSUInteger idx) {
+    double v = CACWeatherNumAt(a, idx);
+    return isnan(v) ? 0 : (NSInteger)round(v);
+}
+
+/// 降雨概率类：取不到 → -1（显示时空着，而不是画一个假的 0%）
+static NSInteger CACWeatherProbAt(NSArray *a, NSUInteger idx) {
+    double v = CACWeatherNumAt(a, idx);
+    return isnan(v) ? -1 : (NSInteger)round(v);
+}
+
+/// 从字典取整数（NSNull / 类型不对 → def）
+static NSInteger CACWeatherIntFromDict(NSDictionary *d, NSString *key, NSInteger def) {
+    @try {
+        id v = [d objectForKey:key];
+        if ([v isKindOfClass:[NSNumber class]]) return [v integerValue];
+    } @catch (NSException *e) {}
+    return def;
+}
+
+#pragma mark - ★ v0.9.42 彩云天气 JSON 取值助手
+
+/// 按 keyPath 取值（中途取不到 / NSNull / 抛异常 → nil）。
+/// 为什么不直接 `[j valueForKeyPath:]`：路径中间出现 NSNull 时会**崩**，
+/// 而彩云的 air_quality / precipitation 这类块常常是 null。
+static id CACWeatherPath(id root, NSString *path) {
+    @try {
+        if (!root || path.length == 0) return nil;
+        id v = [root valueForKeyPath:path];
+        if (v == [NSNull null] || [v isKindOfClass:[NSNull class]]) return nil;
+        return v;
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+/// 字典取字符串（类型不对 → @""）
+static NSString *CACWeatherStr(id d, NSString *key) {
+    @try {
+        if (![d isKindOfClass:[NSDictionary class]]) return @"";
+        id v = [d objectForKey:key];
+        if ([v isKindOfClass:[NSString class]]) return (NSString *)v;
+        if ([v isKindOfClass:[NSNumber class]])  return [(NSNumber *)v stringValue];
+    } @catch (NSException *e) {}
+    return @"";
+}
+
+/// 字典取浮点数（取不到 → def）。
+/// 彩云的湿度是 0~1 小数、风速是 m/s 小数，用整数助手取会先被 lround 抹掉精度
+/// （3.25 m/s → 3 → 10.8km/h，而不是 11.7km/h），所以必须有一个 double 版本。
+static double CACWeatherDblDef(id d, NSString *key, double def) {
+    @try {
+        if ([d isKindOfClass:[NSDictionary class]]) {
+            id v = [d objectForKey:key];
+            if ([v isKindOfClass:[NSNumber class]]) return [(NSNumber *)v doubleValue];
+        }
+    } @catch (NSException *e) {}
+    return def;
+}
+
+/// 字典取整数（取不到 → def）
+static NSInteger CACWeatherIntDef(id d, NSString *key, NSInteger def) {
+    @try {
+        if (![d isKindOfClass:[NSDictionary class]]) return def;
+        id v = [d objectForKey:key];
+        if ([v isKindOfClass:[NSNumber class]]) return (NSInteger)lround([(NSNumber *)v doubleValue]);
+    } @catch (NSException *e) {}
+    return def;
+}
+
+/// 数组取字典元素（越界 / 类型不对 → nil）
+static id CACWeatherArrObj(id a, NSUInteger idx) {
+    @try {
+        if ([a isKindOfClass:[NSArray class]] && idx < [(NSArray *)a count]) {
+            id v = [(NSArray *)a objectAtIndex:idx];
+            if ([v isKindOfClass:[NSDictionary class]]) return v;
+        }
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+/// 降水概率归一成百分数：彩云给 0~1 的小数，open-meteo 给 0~100 —— 两种都要认。
+static NSInteger CACWeatherProbNorm(id v) {
+    @try {
+        if ([v isKindOfClass:[NSNumber class]]) {
+            double p = [(NSNumber *)v doubleValue];
+            if (p < 0) return -1;
+            if (p <= 1.0001) p *= 100.0;      // 0.35 → 35%
+            return (NSInteger)round(p);
+        }
+    } @catch (NSException *e) {}
+    return -1;
+}
+
+/// ★ v0.9.56：按「候选键路径」取数值 / 字符串，第一个能解析的就算数。
+///   为什么需要：彩云不同版本 / 不同套餐返回的字段**形状不统一** ——
+///   `air_quality.aqi` 有时是数字（45），有时是字典（{chn:45, usa:...}），
+///   pm25 也可能直接挂在 realtime 下。写死一条路径的后果是
+///   「明明有 AQI 数据，悬浮窗上却永远是空的」。这里逐个候选试，谁也漏不掉。
+static double CACWeatherDblAnyPath(id root, NSArray<NSString *> *paths, double def) {
+    for (NSString *p in paths) {
+        id v = CACWeatherPath(root, p);
+        if ([v isKindOfClass:[NSNumber class]]) return [(NSNumber *)v doubleValue];
+    }
+    return def;
+}
+static NSString *CACWeatherStrAnyPath(id root, NSArray<NSString *> *paths) {
+    for (NSString *p in paths) {
+        id v = CACWeatherPath(root, p);
+        if ([v isKindOfClass:[NSString class]] && [(NSString *)v length]) return (NSString *)v;
+        if ([v isKindOfClass:[NSNumber class]]) return [(NSNumber *)v stringValue];
+    }
+    return @"";
+}
+
+#pragma mark - 彩云 skycon → (WMO 天气代码, 中文)
+
+/// 彩云的天气现象代码 → @[WMO 代码字符串, 中文]。
+/// WMO 代码是本工程图标体系（SF Symbol / 配色）的唯一入口，
+/// 所以彩云侧也统一映射回 WMO，图标/彩色逻辑完全复用，不改一行渲染代码。
+static NSArray<NSString *> *CACWeatherCaiyunSkycon(NSString *skycon) {
+    static NSDictionary<NSString *, NSArray<NSString *> *> *m;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        m = @{
+            @"CLEAR_DAY":             @[@"0",  @"晴"],
+            @"CLEAR_NIGHT":           @[@"0",  @"晴"],
+            @"PARTLY_CLOUDY_DAY":     @[@"2",  @"多云"],
+            @"PARTLY_CLOUDY_NIGHT":   @[@"2",  @"多云"],
+            @"CLOUDY":                @[@"3",  @"阴"],
+            @"LIGHT_HAZE":            @[@"45", @"轻度雾霾"],
+            @"MODERATE_HAZE":         @[@"45", @"中度雾霾"],
+            @"HEAVY_HAZE":            @[@"45", @"重度雾霾"],
+            @"HAZE":                  @[@"45", @"雾霾"],
+            @"FOG":                   @[@"45", @"雾"],
+            @"LIGHT_RAIN":            @[@"61", @"小雨"],
+            @"MODERATE_RAIN":         @[@"63", @"中雨"],
+            @"HEAVY_RAIN":            @[@"65", @"大雨"],
+            @"STORM_RAIN":            @[@"65", @"暴雨"],
+            @"RAIN":                  @[@"63", @"雨"],
+            @"LIGHT_SNOW":            @[@"71", @"小雪"],
+            @"MODERATE_SNOW":         @[@"73", @"中雪"],
+            @"HEAVY_SNOW":            @[@"75", @"大雪"],
+            @"STORM_SNOW":            @[@"75", @"暴雪"],
+            @"SNOW":                  @[@"73", @"雪"],
+            @"SLEET":                 @[@"67", @"雨夹雪"],
+            @"THUNDER_SHOWER":        @[@"95", @"雷阵雨"],
+            @"HAIL":                  @[@"96", @"冰雹"],
+            @"WIND":                  @[@"3",  @"大风"],
+            @"DUST":                  @[@"45", @"浮尘"],
+            @"SAND":                  @[@"45", @"沙尘"],
+        };
+    });
+    NSString *k = @"";
+    @try { k = [(skycon ?: @"") uppercaseString]; } @catch (NSException *e) {}
+    if (k.length) {
+        NSArray<NSString *> *v = [m objectForKey:k];
+        if (v.count >= 2) return v;
+    }
+    // 没见过的值：不猜天气，把原文显示出来（方便用户反馈「这是啥」）
+    return @[@"3", (skycon.length ? skycon : @"未知")];
+}
+
+
+#pragma mark - ★ v0.9.57：彩云小组件字段的解析工具
+
+/// ISO8601 / 任意时间串 → "HH:mm"（open-meteo 的 sunrise 是 "2026-10-10T06:30"）
+static NSString *CACWeatherHHMM(id v) {
+    if (![v isKindOfClass:[NSString class]]) return @"";
+    NSString *t = (NSString *)v;
+    if (t.length < 5) return @"";
+    NSRange r = [t rangeOfString:@"T"];
+    if (r.location != NSNotFound && r.location + 6 <= t.length)
+        return [t substringWithRange:NSMakeRange(r.location + 1, 5)];
+    // 已经是 "06:30" / "06:30:00" 这种
+    return [t substringToIndex:5];
+}
+
+/// 彩云 daily.astro 的日出日落节点 → "HH:mm"。
+/// 两种形状都认：`"sunrise": {"time":"05:32"}` 与 `"sunrise": "05:32"`。
+static NSString *CACWeatherAstroTime(id node) {
+    NSString *t = nil;
+    if ([node isKindOfClass:[NSString class]])      t = (NSString *)node;
+    else if ([node isKindOfClass:[NSDictionary class]])
+        t = CACWeatherStr((NSDictionary *)node, @"time");
+    if (![t isKindOfClass:[NSString class]] || t.length < 5) return @"";
+    return [t substringFromIndex:t.length - 5];
+}
+
+/// 紫外线指数 → 中文等级（与彩云 / 国标口径一致）
+static NSString *CACWeatherUVText(double v) {
+    if (isnan(v) || v < 0) return @"";
+    if (v < 3.0)  return @"最弱";
+    if (v < 6.0)  return @"弱";
+    if (v < 8.0)  return @"中等";
+    if (v < 11.0) return @"强";
+    return @"很强";
+}
+
+/// 风速 km/h → 蒲福风级 0~12（两个数据源都只有风速，风级由它换算）
+static NSInteger CACWeatherBeaufortFromKmh(double kmh) {
+    static const double t[12] = {1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118};
+    if (!(kmh > 0)) return 0;
+    for (NSInteger i = 0; i < 12; i++) if (kmh < t[i]) return i;
+    return 12;
+}
+
+/// 生活指数取值。彩云有两处形状：
+///   · `realtime.life_index.ultraviolet` → **对象** `{index,desc}`；
+///   · `daily.life_index.carWashing`    → **数组** `[{date,index,desc}, …]`（按天）。
+/// 统一按「先数组、后对象」处理。
+static NSString *CACWeatherLifeDesc(id lifeIdx, NSString *key, NSInteger dayIdx) {
+    if (![lifeIdx isKindOfClass:[NSDictionary class]]) return @"";
+    id node = [(NSDictionary *)lifeIdx objectForKey:key];
+    id item = nil;
+    if ([node isKindOfClass:[NSArray class]]) {
+        NSArray *a = (NSArray *)node;
+        if (dayIdx >= 0 && dayIdx < (NSInteger)a.count) item = a[(NSUInteger)dayIdx];
+    } else if (node) {
+        item = node;
+    }
+    if (![item isKindOfClass:[NSDictionary class]]) return @"";
+    NSString *d = CACWeatherStr((NSDictionary *)item, @"desc");
+    return d ?: @"";
+}
+
+/// 取数组第 i 个元素（越界返回 nil），NSNumber / NSString 都能拿
+static id CACWeatherArrObjAt(id arr, NSInteger i) {
+    if (![arr isKindOfClass:[NSArray class]]) return nil;
+    NSArray *a = (NSArray *)arr;
+    if (i < 0 || i >= (NSInteger)a.count) return nil;
+    return a[(NSUInteger)i];
+}
+
+#pragma mark - 锁屏检测（复用工程现成写法）
+
+// 与 CACTimeHook 的 CACIsLockScreenVisible 同思路：SBLockScreenManager.sharedInstance.isLockScreenShowing。
+// 非 SpringBoard 进程里该类不存在 → 直接返回 NO（天气模块只跑在 SpringBoard，无副作用）。
+static BOOL CACWeatherLockScreenVisible(void) {
+    @try {
+        Class m = NSClassFromString(@"SBLockScreenManager");
+        if (m) {
+            SEL sShared = NSSelectorFromString(@"sharedInstance");
+            SEL sLock   = NSSelectorFromString(@"isLockScreenShowing");
+            if ([m respondsToSelector:sShared]) {
+                id inst = ((id (*)(id, SEL))objc_msgSend)((id)m, sShared);
+                if (inst && [inst respondsToSelector:sLock]) {
+                    return ((BOOL (*)(id, SEL))objc_msgSend)(inst, sLock);
+                }
+            }
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+#pragma mark - 天气模块
+
+@implementation CACWeather {
+    CACWeatherWindow *_win;
+    UIView           *_box;
+    UILabel          *_label;
+    UIImageView      *_iconView;      // ★ 彩色天气图标（SF Symbols）
+    UIPanGestureRecognizer *_pan;
+    UILongPressGestureRecognizer *_longPress;   // ★ 长按打开天气 App
+    UITapGestureRecognizer  *_tripleTap;    // ★ v0.9.41：三击关闭悬浮窗
+    CGPoint          _savedCenter;      // 归一化坐标比例（0..1），跟屏幕尺寸解耦
+    BOOL             _hasSaved;
+    // ★ v0.9.38：拖动进行中 → 每拍的定位（cacPositionInHost:）直接跳过，
+    //   否则每秒按预设位置回写 center，会把刚拖出来的位置打回去 = 「拖不动 / 一直弹回」。
+    BOOL             _dragging;
+    NSInteger        _prevPosH;
+    NSInteger        _prevPosV;
+
+    // 偏好缓存
+    BOOL     _on;
+    NSString *_city;
+    NSInteger _posH;   // 0左 1中 2右
+    NSInteger _posV;   // 0顶 1中 2底
+    CGFloat  _marginX;
+    CGFloat  _marginY;
+    CGFloat  _fontSize;
+    BOOL     _showIcon;
+    BOOL     _showCity;
+    BOOL     _showHumi;
+    BOOL     _showWind;
+    UIColor *_textColor;
+    BOOL     _transparent;
+    CGFloat  _radius;
+    NSInteger _refreshMin;
+    BOOL     _lock;
+
+    // ★ 轮次二新增偏好
+    BOOL     _useFormat;     // 启用背景格式（按 DSL 自定义，否则用默认样式）
+    NSString *_formatDSL;    // 天气格式代码
+    BOOL     _showDistrict;  // 显示区县名称
+    CGFloat  _upDown;        // 位置上下微调（叠加九宫格）
+    CGFloat  _leftRight;     // 位置左右微调（叠加九宫格）
+    CGFloat  _boxW;          // 整体宽度（0=自适应）
+    CGFloat  _boxH;          // 整体高度（0=自适应）
+    CGFloat  _lineSpacing;   // 行距
+    NSInteger _align;        // 0居左 1居中 2居右
+    BOOL     _hideOnLock;    // 锁屏隐藏显示
+    BOOL     _debugBorder;   // 显示调试边框
+    BOOL     _hideInApp;     // 仅在主屏幕显示（App 内隐藏天气图层）
+    NSInteger _lpTarget;     // ★ 长按天气打开的目标：0=系统天气 1=墨迹天气 2=第三方
+    NSString *_lpScheme;     // ★ 第三方天气 URL Scheme（lpTarget=2 时生效）
+
+    // ★ v0.9.39
+    BOOL     _landscape;     // 横屏显示模式（内容跟随设备旋转，相对用户身体保持正立）
+    CGFloat  _rotAngle;      // 上面算出来的实际补偿角（0 / ±90°）：定位/夹边界时用来换宽高
+
+    // ★ v0.9.41
+    NSInteger _lineMode;      // 天气显示方式：0=一行显示  1=多行显示
+    BOOL      _tripleTapClose;// 三击悬浮窗 = 关闭它（总开关，默认开）
+    BOOL      _closedByTap;   // 已被三击关闭（内存态：respring 或「总开关关一下再开」即恢复）
+
+    // ★ 本轮：GPS 定位（「获取定位」按钮写入经纬度，直接用坐标取天气，跳过城市地理编码）
+    double   _gpsLat;        // GPS 纬度（>0 有效）
+    double   _gpsLon;        // GPS 经度（>0 有效）
+    NSString *_gpsCity;      // GPS 反查出的城市名（与 weatherCity 一致时走坐标取数）
+
+    // 数据
+    CACWeatherData *_data;
+    NSString       *_cachedCity;   // 地理编码后解析出的城市名
+    NSString       *_district;     // 省市/区县（admin2/admin1 较具体者）
+    double         _cachedLat;
+    double         _cachedLon;
+    BOOL           _fetching;
+    BOOL           _fetchFailed;   // ★ 取数失败标记（用于显示「获取失败」而非永久「加载中」）
+    NSString      *_fetchErr;      // ★ v0.9.42：服务端给的错误原文（token 无效 / 额度耗尽…）
+
+    // ★ v0.9.42：彩云天气数据源
+    BOOL           _caiyunOn;      // 「启用彩云天气」开关
+    NSString      *_caiyunToken;   // 彩云 Token（空 = 用内置示例 token）
+
+    // ★ v0.9.56：位置解析重构（根除「定位一直不对 / 显示别的城市天气」）
+    NSString      *_geoCity;       // 当前 _cachedLat/_cachedLon 是**为哪个位置身份**解析的
+                                   //   （自动定位时 = 该城市名；手动城市时 = 输入的城市名）。
+                                   //   ★ 判据一律用「用户输入的那个名字」，不用接口回显名
+                                   //   （输入「温岭市」而接口回「温岭」会让判据永远不相等）。
+    NSTimeInterval _lastTryTs;     // 上次真正发起取数的时间（限速闸，见 cacMaybeFetch）
+    BOOL           _caiyunFellBack;// 本轮彩云失败已回落 open-meteo（避免同一次请求里反复回落）
+    NSInteger      _locMode;       // ★ 位置来源：0=自动定位（GPS/IP 坐标优先） 1=手动城市
+    BOOL           _locFromGPS;    // ★ 当前坐标是不是来自 GPS/IP（用于「位置身份」比对）
+    // ★ v0.9.56：双击打开彩云天气网页
+    BOOL           _doubleTapEnabled;
+    NSString      *_doubleTapURL;
+    UITapGestureRecognizer *_doubleTap;
+
+    // ★ v0.9.57：背景不透明度全局乘子 + 取数卡死自愈 + tweak 侧 IP 定位兜底
+    CGFloat        _bgOpacity;     // 0.0~1.0，乘在「默认黑底 0.45」与「DSL 段背景色」之上
+    NSTimeInterval _fetchStartTs;  // 本轮取数起始时间（超过 25 秒判定卡死，强制复位 _fetching）
+    NSTimeInterval _lastIpTryTs;   // 上次 IP 定位尝试时间（限速闸 120 秒）
+    BOOL           _ipLocating;    // IP 定位进行中
+
+    // ★ v0.9.58：滚动播报（跑马灯）+ 整体缩放 + 四击语音播报
+    BOOL           _scrollOn;        // 「滚动播报」总开关
+    BOOL           _scrollTomorrow;  // 一行模式下在末尾追加「明日天气」
+    CGFloat        _scrollSpeed;     // 滚动速度（pt/秒）
+    CADisplayLink *_marqueeLink;     // 跑马灯驱动（不用时立刻 invalidate，省电）
+    CGFloat        _marqueeX;        // 文字当前 x（跑马灯相位）
+    CGFloat        _marqueeLabelW;   // 文字宽（相位回绕用）
+    CGFloat        _marqueeBoxW;     // 视窗宽（相位回绕用）
+    NSString      *_marqueeSig;      // 内容/尺寸指纹：相同则**保持相位**，不重头开始
+    CGFloat        _scale;           // 整体缩放（1.0 = 与旧版逐像素一致）
+    BOOL           _quadSpeak;       // 「四击语音播报」开关
+    UITapGestureRecognizer *_quadTap;
+    UIView        *_speakBar;        // 播报气泡（仿彩云：白底圆角 + 浅绿圆形喇叭 + 黑字）
+    UIView        *_speakCircle;     // 气泡左边的浅绿圆底
+    UIImageView   *_speakIcon;       // 喇叭图标
+    UILabel       *_speakLabel;
+    NSUInteger     _speakToken;      // 连续四击时让上一个隐藏定时器失效
+
+    // ★ v0.9.35：GPS 定位管理器（仅 SpringBoard 进程里真正发起）
+    CLLocationManager *_locMgr;
+    BOOL              _gpsReqPending;
+    BOOL              _gpsTimedOut;
+}
+
++ (instancetype)shared {
+    static CACWeather *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [self new]; });
+    return s;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _posH = 2; _posV = 0; _prevPosH = -1; _prevPosV = -1;
+        _marginX = 12.0; _marginY = 50.0; _fontSize = 13.0; _radius = 8.0;
+        _refreshMin = 15; _showIcon = YES; _showCity = YES;
+        _city = @"北京";
+        _align = 1; _useFormat = NO;
+        [self cacLoadOrigin];
+        [self cacSetupGPSObserver];
+    }
+    return self;
+}
+
+#pragma mark - 位置存取（拖动记忆）
+
+/// ★ v0.9.46：**无条件**写日志。cacDbg: 开头有 `if (!_debugBorder) return;`
+/// —— 没开「显示调试边框」就一行都不写盘，长按这种需要取证的事件绝不能走它。
+/// （本轮排查就卡在这里：用户回传的日志里只有 [ftime]，天气模块一行都没有。）
+- (void)cacAlways:(NSString *)fmt, ... {
+    @try {
+        va_list ap; va_start(ap, fmt);
+        NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+        va_end(ap);
+        NSString *line = [NSString stringWithFormat:@"%@ [weather] %@\n",
+                          [NSDate date], msg];
+        NSString *path = @"/var/mobile/Library/Preferences/com.dev.callassiststatusbar.weather.log";
+        // ★ v0.9.49：长按的「兜底枚举」在后台队列里也会写这条日志，必须加锁，
+        //   否则两处同时 append 会串行交错、日志内容被写坏。
+        @synchronized (@"cacWeatherLog") {
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (fh) {
+                [fh seekToEndOfFile];
+                [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+                [fh closeFile];
+            } else {
+                [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            }
+        }
+    } @catch (NSException *e) {}
+}
+
+- (void)cacLoadOrigin {
+    _hasSaved = NO;
+    @try {
+        CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)kCACOriginKey,
+                                                        (__bridge CFStringRef)kCACDomain);
+        NSString *s = (__bridge_transfer NSString *)v;
+        if ([s isKindOfClass:[NSString class]]) {
+            NSArray<NSString *> *p = [s componentsSeparatedByString:@","];
+            if (p.count == 2) {
+                _savedCenter = CGPointMake([p[0] doubleValue], [p[1] doubleValue]);
+                _hasSaved = YES;
+            }
+        }
+        // ★ v0.9.46 诊断：盘里到底存没存住（区分「没写进去」和「写了没读出来」）
+        [self cacAlways:@"loadOrigin raw=%@ hasSaved=%d center=%.4f,%.4f",
+            (s ? s : @"(nil)"), _hasSaved, _savedCenter.x, _savedCenter.y];
+    } @catch (NSException *e) {}
+}
+
+- (void)cacSaveOrigin {
+    @try {
+        NSString *s = [NSString stringWithFormat:@"%.5f,%.5f", _savedCenter.x, _savedCenter.y];
+        CFPreferencesSetAppValue((__bridge CFStringRef)kCACOriginKey,
+                                 (__bridge CFStringRef)s,
+                                 (__bridge CFStringRef)kCACDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kCACDomain);
+    } @catch (NSException *e) {}
+}
+
++ (void)resetOrigin {
+    @try {
+        CFPreferencesSetAppValue((__bridge CFStringRef)kCACOriginKey, NULL,
+                                 (__bridge CFStringRef)kCACDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kCACDomain);
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 建/拆
+
+- (UIWindowScene *)cacWindowScene {
+    @try {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if ([sc isKindOfClass:[UIWindowScene class]] &&
+                sc.activationState == UISceneActivationStateForegroundActive) {
+                return (UIWindowScene *)sc;
+            }
+        }
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if ([sc isKindOfClass:[UIWindowScene class]]) return (UIWindowScene *)sc;
+        }
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+- (void)cacBuildIfNeeded {
+    if (_win && _box) return;
+    if (!CACSharedProcessIsSpringBoard()) return;   // ★ 非桌面进程不建天气窗
+    @try {
+        UIWindowScene *ws = [self cacWindowScene];
+        if (!ws) return;
+
+        _win = [[CACWeatherWindow alloc] initWithWindowScene:ws];
+        _win.frame = ws.coordinateSpace.bounds;
+        // ★ 与时间层（画进状态栏窗口，UIWindowLevelStatusBar）保持一致，不再 +2 置顶
+        _win.windowLevel = UIWindowLevelStatusBar;
+        _win.backgroundColor = [UIColor clearColor];
+        _win.rootViewController = [UIViewController new];
+        _win.hidden = NO;
+
+        _box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 120, 28)];
+        _box.clipsToBounds = YES;
+        _win.passView = _box;
+        [_win.rootViewController.view addSubview:_box];
+
+        _label = [[UILabel alloc] initWithFrame:_box.bounds];
+        _label.textAlignment = NSTextAlignmentCenter;
+        _label.numberOfLines = 0;
+        _label.lineBreakMode = NSLineBreakByWordWrapping;
+        _label.adjustsFontSizeToFitWidth = NO;
+        [_box addSubview:_label];
+
+        // ★ 彩色天气图标（SF Symbols 多色渲染），放在文字左侧
+        _iconView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        _iconView.userInteractionEnabled = NO;
+        [_box addSubview:_iconView];
+
+        _pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cacPan:)];
+        [_box addGestureRecognizer:_pan];
+
+        // ★ 长按天气悬浮窗 → 打开天气 App（与拖动互斥：长按时不触发拖动）
+        _longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(cacLongPress:)];
+        _longPress.minimumPressDuration = 0.6;
+        [_pan requireGestureRecognizerToFail:_longPress];
+        [_box addGestureRecognizer:_longPress];
+
+        // ★ v0.9.41：三击 → 关闭当前悬浮窗。
+        //   与拖动 / 长按天然互斥：拖动有位移、长按要按住不动、三击是「快速点三下」，
+        //   系统手势仲裁会各自判定，不会互相误触。
+        _tripleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cacTripleTap:)];
+        _tripleTap.numberOfTapsRequired    = 3;
+        _tripleTap.numberOfTouchesRequired = 1;
+        [_box addGestureRecognizer:_tripleTap];
+
+        // ★ v0.9.56：双击 → 打开彩云天气网页（默认 https://caiyunapp.com/h5/）。
+        //   与三击的仲裁：双击要求「三击先失败」才轮到它 ——
+        //   连点三下时三击先满足（关窗），连点两下时三击数不够自然失败、双击接手（开网页）。
+        //   少了这行 requireGestureRecognizerToFail，双击会被三击的等待窗口拖慢甚至抢走。
+        _doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cacDoubleTap:)];
+        _doubleTap.numberOfTapsRequired    = 2;
+        _doubleTap.numberOfTouchesRequired = 1;
+        [_doubleTap requireGestureRecognizerToFail:_tripleTap];
+        [_box addGestureRecognizer:_doubleTap];
+
+        // ★ v0.9.58：四击 → 语音播报气泡。
+        //   与既有手势链的仲裁：四击 > 三击 > 双击 ——
+        //   三击要求「四击先失败」（[_tripleTap requireGestureRecognizerToFail:_quadTap]），
+        //   双击又要求三击先失败，所以连点 4/3/2 下分别只命中一个。
+        //   ★ 代价：四击存在时，三击/双击都要多等一个连击间隔才判定（与 v0.9.54 四击关时间窗同一个取舍）。
+        _quadTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cacQuadTap:)];
+        _quadTap.numberOfTapsRequired    = 4;
+        _quadTap.numberOfTouchesRequired = 1;
+        [_box addGestureRecognizer:_quadTap];
+        [_tripleTap requireGestureRecognizerToFail:_quadTap];
+
+        // ★ v0.9.58：播报气泡 —— 仿彩云天气那条通知（白底圆角 + 浅绿圆形喇叭 + 黑字）。
+        //   ★ 它**不能**放进 _box：_box 开了 clipsToBounds（跑马灯要裁切），气泡要显示在卡片**外面**（上方）。
+        //   ★ 也不能吃触摸：userInteractionEnabled=NO，且 CACWeatherWindow.hitTest 只放行 _box 子树，
+        //     所以它在窗口层天然穿透，不会挡住拖动 / 手势。
+        [self cacBuildSpeakBar];
+
+        // ★ v0.9.39：设备方向一变立刻重排（否则最多要等下一个 1s tick，看着像没跟上）。
+        //   先 remove 再 add：窗口可能被拆掉重建，避免观察者越挂越多（self 是单例，不会泄漏）。
+        CACFloatEnsureOrientationNotifications();
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                        name:UIDeviceOrientationDidChangeNotification
+                                                      object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(cacOrientationChanged:)
+                                                     name:UIDeviceOrientationDidChangeNotification
+                                                   object:nil];
+    } @catch (NSException *e) {
+        _win = nil; _box = nil; _label = nil;
+    }
+}
+
+/// ★ v0.9.39：设备方向变化 → 立刻重排（横屏显示模式下把内容转正 + 重新夹回屏内）
+- (void)cacOrientationChanged:(NSNotification *)note {
+    @try { [self update]; } @catch (NSException *e) {}
+}
+
+- (void)teardown {
+    @try {
+        // ★ v0.9.39：窗口拆了就把设备方向观察者摘掉（重建时会重新挂）
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                        name:UIDeviceOrientationDidChangeNotification
+                                                      object:nil];
+        if (_label) [_label removeFromSuperview];
+        if (_box)   [_box removeFromSuperview];
+        if (_win)   _win.hidden = YES;
+    } @catch (NSException *e) {}
+    [self cacStopMarquee];      // ★ v0.9.58：窗口拆了必须停跑马灯，否则 display link 会一直空转
+    _speakToken++;              // ★ v0.9.58：让上一个「4 秒后隐藏气泡」的定时器失效
+    if (_speakBar) { [_speakBar removeFromSuperview]; }
+    _speakBar = nil; _speakCircle = nil; _speakIcon = nil; _speakLabel = nil;
+    _label = nil; _box = nil; _win = nil;
+    _tripleTap = nil;
+    _doubleTap = nil;
+    _quadTap   = nil;
+    _dragging = NO;   // ★ v0.9.38：窗口拆了就别再认为「拖动中」，否则定位会被永久跳过
+    _rotAngle = 0.0;  // ★ v0.9.39：新窗口默认不旋转
+    _closedByTap = NO; // ★ v0.9.41：拆窗即复位 —— 总开关关一下再开就能恢复显示
+}
+
+#pragma mark - 调试日志（仅「显示调试边框」开启时写文件，便于排查天气不显示）
+
+- (void)cacDbg:(NSString *)fmt, ... {
+    if (!_debugBorder) return;
+    @try {
+        va_list ap; va_start(ap, fmt);
+        NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+        va_end(ap);
+        NSString *line = [NSString stringWithFormat:@"%@ %@\n",
+                          [NSDate date], msg];
+        NSString *path = @"/var/mobile/Library/Preferences/com.dev.callassiststatusbar.weather.log";
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (fh) {
+            [fh seekToEndOfFile];
+            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            [fh closeFile];
+        } else {
+            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        }
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 拖动
+
+- (void)cacPan:(UIPanGestureRecognizer *)g {
+    @try {
+        if (_lock) {                       // 位置锁定
+            _dragging = NO;
+            return;
+        }
+        UIView *host = _box.superview;
+        if (!host) return;
+
+        CGFloat W = host.bounds.size.width, H = host.bounds.size.height;
+        if (W < 1 || H < 1) return;
+
+        if (g.state == UIGestureRecognizerStateBegan) _dragging = YES;
+
+        // ★ v0.9.38：改为**增量式**（设备上已验证可拖的悬浮球就是这个写法）。
+        //   老写法 `_panStart + translation` 是绝对位移：中途有别的代码动过 _box.center 就算错。
+        CGPoint t = [g translationInView:host];
+        [g setTranslation:CGPointZero inView:host];
+        CGPoint c = CGPointMake(_box.center.x + t.x, _box.center.y + t.y);
+
+        // ★ v0.9.39：旋转 90° 后视觉宽高互换，夹边界按视觉尺寸算
+        CGFloat vw = _box.bounds.size.width, vh = _box.bounds.size.height;
+        if (fabs(_rotAngle) > 0.01) { CGFloat tt = vw; vw = vh; vh = tt; }
+        CGFloat hw = vw / 2.0, hh = vh / 2.0;
+        if (c.x < hw) c.x = hw;
+        if (c.x > W - hw) c.x = W - hw;
+        if (c.y < hh + 20) c.y = hh + 20;
+        if (c.y > H - hh) c.y = H - hh;
+        _box.center = c;
+
+        // ★ 每一拍都记住位置（手势被打断也不白拖）
+        _savedCenter = CGPointMake(c.x / W, c.y / H);
+        _hasSaved = YES;
+
+        if (g.state == UIGestureRecognizerStateEnded ||
+            g.state == UIGestureRecognizerStateCancelled ||
+            g.state == UIGestureRecognizerStateFailed) {
+            _dragging = NO;
+            [self cacSaveOrigin];
+        }
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 长按打开天气 App（v0.9.47：Scheme 失败 → 按包名枚举兜底）
+
+// ★ v0.9.47：`caiyunweather://` 只是网上「例如」的写法，实测用户装的彩云天气
+//   （真实 bundle id = net.colorfulclouds.app）根本没注册它 → openURL 静默失败，
+//   表现就是「系统天气能开、选彩云点不动」。所以 Scheme 只当快路径，全失败后
+//   用 LSApplicationWorkspace 枚举已装 App、按 bundle id 直接拉起（不依赖 Scheme 注册）。
+
+static id cacLSWorkspace(void) {
+    Class cls = NSClassFromString(@"LSApplicationWorkspace");
+    if (!cls) return nil;
+    SEL s = NSSelectorFromString(@"defaultWorkspace");
+    if (![cls respondsToSelector:s]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)((id)cls, s);
+}
+
+static NSArray *cacInstalledAppProxies(void) {
+    id w = cacLSWorkspace();
+    if (!w) return nil;
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *name in @[@"allInstalledApplications", @"allApplications"]) {
+        SEL s = NSSelectorFromString(name);
+        if (![w respondsToSelector:s]) continue;
+        id arr = ((id (*)(id, SEL))objc_msgSend)(w, s);
+        if ([arr isKindOfClass:[NSArray class]]) [out addObjectsFromArray:(NSArray *)arr];
+    }
+    return out.count ? out : nil;
+}
+
+static NSString *cacProxyString(id p, NSString *selName) {
+    SEL s = NSSelectorFromString(selName);
+    if (![p respondsToSelector:s]) return nil;
+    id v = ((id (*)(id, SEL))objc_msgSend)(p, s);
+    return [v isKindOfClass:[NSString class]] ? (NSString *)v : nil;
+}
+
+/// 在已安装 App 里按关键字（包名 / 显示名）找 bundle id，去重。
+/// ⚠️ 这个函数要遍历设备上**全部**已装 App（几百个），真机上要好几秒 ——
+///    只能从后台队列调用，绝不能挡在长按/主线程的必经路径上。
+static NSArray<NSString *> *cacFindBundleIDs(NSArray<NSString *> *keys) {
+    NSMutableArray *hits = [NSMutableArray array];
+    for (id p in cacInstalledAppProxies()) {
+        @try {
+            NSString *bid = cacProxyString(p, @"bundleIdentifier");
+            NSString *nm  = cacProxyString(p, @"itemName");
+            if (nm.length == 0) nm = cacProxyString(p, @"localizedName");
+            NSString *hay = [NSString stringWithFormat:@"%@|%@", bid ?: @"", nm ?: @""];
+            for (NSString *k in keys) {
+                if ([hay rangeOfString:k options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+                if (bid.length && ![hits containsObject:bid]) [hits addObject:bid];
+                break;
+            }
+        } @catch (NSException *e) {}
+    }
+    return hits;
+}
+
+static BOOL cacOpenAppByBundleID(NSString *bid) {
+    id w = cacLSWorkspace();
+    if (!w || bid.length == 0) return NO;
+    SEL s = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if (![w respondsToSelector:s]) return NO;
+    @try { return ((BOOL (*)(id, SEL, id))objc_msgSend)(w, s, bid); }
+    @catch (NSException *e) { return NO; }
+}
+
+#pragma mark - ★ v0.9.49 长按提速：把「枚举几百个 App」挪出常见路径
+
+//  用户实测：长按选彩云天气后要**等 15 秒左右**才打开。
+//  原因有两条，都在原实现里：
+//    ① `caiyunweather://weather` / `://` / `caiyunapp://` 三个串都没被注册，
+//       而 `openURL:` 打**未注册**的 scheme 时回调回来得很慢（几秒），三个串串起来十几秒；
+//    ② 三个串都失败后走全量枚举（几百个 App，还调 localizedName）。
+//  现在：canOpenURL 预筛掉 ①；「已知包名直连 + 解析结果持久化缓存」把 ② 变成一次性成本。
+
+/// 解析出来的「关键字 → bundle id」缓存键
+static NSString *cacBidCacheKey(NSArray<NSString *> *keys) {
+    return [[keys componentsJoinedByString:@"|"] lowercaseString];
+}
+
+/// 上次为这组关键字解析出的 bundle id（写进偏好，respring / 重装插件后仍在）
+static NSString *cacCachedBid(NSArray<NSString *> *keys) {
+    NSString *k = cacBidCacheKey(keys);
+    if (k.length == 0) return nil;
+    @try {
+        NSString *s = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(
+            (__bridge CFStringRef)[@"weatherBid_" stringByAppendingString:k],
+            (__bridge CFStringRef)kCACDomain);
+        return ([s isKindOfClass:[NSString class]] && s.length) ? s : nil;
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+static void cacRememberBid(NSArray<NSString *> *keys, NSString *bid) {
+    if (![bid isKindOfClass:[NSString class]] || bid.length == 0) return;
+    NSString *k = cacBidCacheKey(keys);
+    if (k.length == 0) return;
+    @try {
+        CFPreferencesSetAppValue((__bridge CFStringRef)[@"weatherBid_" stringByAppendingString:k],
+                                 (__bridge CFPropertyListRef)bid,
+                                 (__bridge CFStringRef)kCACDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kCACDomain);
+    } @catch (NSException *e) {}
+}
+
+/// 写死的已知包名（试错成本只是一次 XPC，毫秒级）。
+/// 目的：常见 App 第一次长按就能直连，不必先枚举一遍。
+static NSArray<NSString *> *cacKnownBIDs(NSArray<NSString *> *keys) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *k in keys) {
+        NSString *lk = [k lowercaseString];
+        if ([lk containsString:@"colorfulclouds"] || [lk containsString:@"caiyun"] ||
+            [k containsString:@"彩云"]) {
+            [out addObjectsFromArray:@[@"net.colorfulclouds.app", @"com.colorfulclouds.weather"]];
+        } else if ([lk containsString:@"moji"] || [k containsString:@"墨迹"]) {
+            [out addObjectsFromArray:@[@"com.moji.mjweather", @"com.moji.MojiWeather"]];
+        }
+    }
+    return out;
+}
+
+/// 兜底：按关键字找 bundle id 再拉起。三条路按「从快到慢」排：
+///   ① 上次解析出来的（跨 respring）→ ② 写死的已知包名 → ③ 才枚举（放后台队列）
+- (void)cacOpenByKeys:(NSArray<NSString *> *)keys label:(NSString *)label {
+    NSMutableArray<NSString *> *tries = [NSMutableArray array];
+    NSString *cached = cacCachedBid(keys);
+    if (cached.length) [tries addObject:cached];
+    for (NSString *b in cacKnownBIDs(keys)) if (![tries containsObject:b]) [tries addObject:b];
+
+    for (NSString *bid in tries) {
+        BOOL ok = cacOpenAppByBundleID(bid);
+        [self cacAlways:@"[%@] 已知包名 %@ → %@", label, bid, ok ? @"OK" : @"失败"];
+        if (ok) { cacRememberBid(keys, bid); return; }
+    }
+
+    // ★ 真枚举很慢（几百个 App）→ 必须丢后台，否则会卡住 SpringBoard 主线程
+    [self cacAlways:@"[%@] 已知包名都不行 → 后台枚举已装 App（这一次会慢几秒，之后走缓存）", label];
+    __weak typeof(self) w = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<NSString *> *bids = cacFindBundleIDs(keys);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(w) ss = w;
+            if (!ss) return;
+            [ss cacAlways:@"[%@] 枚举到 %lu 个 bid=%@", label, (unsigned long)bids.count,
+                          bids.count ? [bids componentsJoinedByString:@","] : @"(无)"];
+            for (NSString *bid in bids) {
+                BOOL ok = cacOpenAppByBundleID(bid);
+                [ss cacAlways:@"[%@] 兜底 openApplicationWithBundleID %@ → %@",
+                              label, bid, ok ? @"OK" : @"失败"];
+                if (ok) { cacRememberBid(keys, bid); return; }
+            }
+        });
+    });
+}
+
+/// 依次试 scheme，全失败后走 cacOpenByKeys: 兜底。
+/// ★ `canOpenURL:` 预筛是关键：未注册的 scheme 会被直接跳过，
+///   避免 `openURL:` 每个都拖几秒才回调（这就是「15 秒」的元凶之一）。
+- (void)cacOpenSchemes:(NSArray<NSString *> *)schemes idx:(NSUInteger)i
+                  keys:(NSArray<NSString *> *)keys label:(NSString *)label {
+    if (i < schemes.count) {
+        NSString *s = schemes[i];
+        NSURL *u = [NSURL URLWithString:s];
+        if (!u || ![[UIApplication sharedApplication] canOpenURL:u]) {
+            [self cacAlways:@"[%@] scheme 未注册，跳过 %@", label, s];
+            [self cacOpenSchemes:schemes idx:i + 1 keys:keys label:label];
+            return;
+        }
+        [self cacAlways:@"[%@] 试 scheme=%@", label, s];
+        [[UIApplication sharedApplication] openURL:u options:@{}
+          completionHandler:^(BOOL ok) {
+            if (ok) { [self cacAlways:@"[%@] openURL OK scheme=%@", label, s]; return; }
+            [self cacAlways:@"[%@] openURL 失败 scheme=%@", label, s];
+            [self cacOpenSchemes:schemes idx:i + 1 keys:keys label:label];
+        }];
+        return;
+    }
+    [self cacOpenByKeys:keys label:label];
+}
+
+/// 彩云天气专用。★ v0.9.49：**先按包名直连**（一次 XPC，毫秒级），
+/// 不行再试 scheme，最后才枚举 —— 顺序反过来就是用户抱怨的「等 15 秒」。
+- (void)cacOpenCaiyun {
+    NSArray<NSString *> *keys = @[@"colorfulclouds", @"彩云", @"caiyun"];
+    NSString *bid = cacCachedBid(keys);
+    if (bid.length == 0) bid = @"net.colorfulclouds.app";
+    if (cacOpenAppByBundleID(bid)) {
+        [self cacAlways:@"[caiyun] 包名直连 %@ → OK", bid];
+        cacRememberBid(keys, bid);
+        return;
+    }
+    [self cacAlways:@"[caiyun] 包名直连 %@ 失败，改试 scheme", bid];
+    [self cacOpenSchemes:@[@"caiyunweather://weather", @"caiyunweather://", @"caiyunapp://"]
+                     idx:0 keys:keys label:@"caiyun"];
+}
+
+/// ★ v0.9.48 第三方（自定义）：用户填的那一格到底填了什么，四种都认 ——
+///   ① `xxx://path`（完整 Scheme）  ② 裸 `xxx://`
+///   ③ 包名 `net.colorfulclouds.app`  ④ App 名（如「彩云天气」）
+///   ★ v0.9.49：③ 先按包名直连（毫秒级），失败才退回按名称枚举。
+- (void)cacOpenCustom {
+    NSString *raw = [_lpScheme stringByTrimmingCharactersInSet:
+                     [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (raw.length == 0) { [self cacAlways:@"[custom] 没填 URL Scheme / 包名，放弃"]; return; }
+
+    NSRange r = [raw rangeOfString:@"://"];
+    if (r.location == NSNotFound) {
+        // 只有字母数字 . - _ → 大概率是包名，直接按包名拉起
+        NSCharacterSet *okset = [NSCharacterSet characterSetWithCharactersInString:
+                                 @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_"];
+        if ([raw rangeOfCharacterFromSet:[okset invertedSet]].location == NSNotFound) {
+            [self cacAlways:@"[custom] 当作包名直连：%@", raw];
+            if (cacOpenAppByBundleID(raw)) {
+                [self cacAlways:@"[custom] 包名直连 %@ → OK", raw];
+                return;
+            }
+            [self cacAlways:@"[custom] 包名直连 %@ 失败", raw];
+        }
+        [self cacAlways:@"[custom] 按包名/App 名枚举：%@", raw];
+        [self cacOpenByKeys:@[raw] label:@"custom"];
+        return;
+    }
+    NSString *bare = [raw substringToIndex:r.location + 3];   // "caiyunweather://"
+    NSString *word = [raw substringToIndex:r.location];       // "caiyunweather"
+    NSArray<NSString *> *cands = [raw isEqualToString:bare] ? @[raw] : @[raw, bare];
+    [self cacOpenSchemes:cands idx:0
+                    keys:(word.length ? @[word] : @[])
+                   label:@"custom"];
+}
+
+- (void)cacLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    @try {
+        // 彩云走「包名直连 → scheme → 枚举」专用通道
+        if (_lpTarget == 3) { [self cacOpenCaiyun]; return; }
+        // 第三方是用户自己填的串，Scheme / 包名 / App 名都认
+        if (_lpTarget == 2) { [self cacOpenCustom]; return; }
+
+        NSString *scheme = nil;
+        switch (_lpTarget) {
+            case 1:  scheme = @"mojiweather://";  break;   // 墨迹天气
+            default: scheme = @"weather://";       break;   // 系统天气
+        }
+        [self cacAlways:@"longpress: target=%ld scheme=%@", (long)_lpTarget, (scheme ? scheme : @"(空)")];
+        if (scheme.length == 0) { [self cacAlways:@"longpress: 无 scheme，放弃"]; return; }
+        NSURL *u = [NSURL URLWithString:scheme];
+        if (!u) { [self cacAlways:@"longpress: URL 非法 scheme=%@", scheme]; return; }
+        [[UIApplication sharedApplication] openURL:u options:@{}
+          completionHandler:^(BOOL opened) {
+            if (opened) { [self cacAlways:@"longpress: openURL OK scheme=%@", scheme]; return; }
+            [self cacAlways:@"longpress: openURL 失败 scheme=%@（App 未装 / Scheme 未注册？）", scheme];
+            // 墨迹天气兜底：按包名直连 / 枚举
+            if (_lpTarget == 1) [self cacOpenByKeys:@[@"moji", @"墨迹"] label:@"moji"];
+        }];
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 三击关闭悬浮窗（★ v0.9.41）
+
+/// 三击悬浮窗 → 关掉它（直到 respring，或到设置里把「显示天气」总开关关一下再开）。
+/// 之所以不写进偏好：写盘会让它**跨 respring 一直消失**，用户会以为插件坏了；
+/// 内存态的收益是「注销一次就回来」，代价只是「换了个开关才回来」，更好排查。
+- (void)cacTripleTap:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateRecognized) return;
+    @try {
+        if (!_tripleTapClose) return;
+        _closedByTap = YES;
+        if (_box) _box.hidden = YES;
+        if (_win) _win.hidden = YES;
+        [self cacDbg:@"triple-tap: 已关闭天气悬浮窗（respring 或总开关关一下再开即恢复）"];
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 双击打开彩云天气网页（★ v0.9.56）
+
+/// 双击悬浮窗 → 打开彩云天气网页版（默认 https://caiyunapp.com/h5/）。
+/// 网址可在设置里改（weatherDoubleTapURL）；只填域名（没写 ://）会自动补 https://。
+- (void)cacDoubleTap:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateRecognized) return;
+    if (!_doubleTapEnabled) return;
+    @try {
+        NSString *raw = [( _doubleTapURL ?: @"" ) stringByTrimmingCharactersInSet:
+                            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (raw.length == 0) raw = kCACWeatherDoubleTapURLDefault;
+        if ([raw rangeOfString:@"://"].location == NSNotFound)   // 用户可能只填了 caiyunapp.com/h5/
+            raw = [@"https://" stringByAppendingString:raw];
+        NSURL *u = [NSURL URLWithString:raw];
+        if (!u) { [self cacAlways:@"[dbltap] URL 非法：%@", raw]; return; }
+        [self cacAlways:@"[dbltap] 打开 %@", raw];
+        [[UIApplication sharedApplication] openURL:u options:@{}
+          completionHandler:^(BOOL ok) {
+            if (!ok) [self cacAlways:@"[dbltap] openURL 失败：%@", raw];
+        }];
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 偏好
+
+- (void)reloadFromPrefs {
+    @try {
+        _on        = [CACPrefs boolForKey:@"isShowWeather"    def:NO];
+        _city      = [[CACPrefs stringForKey:@"weatherCity"   def:@"北京"] copy];
+        if (_city.length == 0) _city = @"北京";   // ★ 城市为空时退回默认，避免永远取不到数
+        _posH      = [CACPrefs intForKey:@"weatherPosH"       def:2];
+        _posV      = [CACPrefs intForKey:@"weatherPosV"       def:0];
+        _marginX   = [CACPrefs floatForKey:@"weatherMarginX"  def:12];
+        _marginY   = [CACPrefs floatForKey:@"weatherMarginY"  def:50];
+        _fontSize  = [CACPrefs floatForKey:@"weatherFontSize" def:13];
+        _showIcon  = [CACPrefs boolForKey:@"weatherShowIcon"  def:YES];
+        _showCity  = [CACPrefs boolForKey:@"weatherShowCity"  def:YES];
+        _showHumi  = [CACPrefs boolForKey:@"weatherShowHumi"  def:NO];
+        _showWind  = [CACPrefs boolForKey:@"weatherShowWind"  def:NO];
+        _textColor = [CACPrefs colorForKey:@"weatherTextColor" def:[UIColor whiteColor]];
+        _transparent = [CACPrefs boolForKey:@"weatherTransparent" def:NO];
+        _radius    = [CACPrefs floatForKey:@"weatherRadius"   def:8];
+        // ★ v0.9.57：悬浮窗背景不透明度（滑块 0~100，默认 100 = 完全保持模板/默认设定）。
+        //   语义是**乘子**：最终 alpha = 原值 × (滑块/100)。
+        //   默认 100 保证「不动滑块 = 观感与旧版逐像素一致」，往左滑才越来越透。
+        {
+            CGFloat bo = [CACPrefs floatForKey:@"weatherBgOpacity" def:100];
+            if (bo < 0)   bo = 0;
+            if (bo > 100) bo = 100;
+            _bgOpacity = bo / 100.0;
+        }
+        _refreshMin = [CACPrefs intForKey:@"weatherRefreshMin" def:15];
+        _lock      = [CACPrefs boolForKey:@"weatherLock"      def:NO];
+
+        // ★ 轮次二新增
+        _useFormat    = [CACPrefs boolForKey:@"weatherUseFormat"    def:NO];
+        _formatDSL    = [[CACPrefs stringForKey:@"weatherFormatDSL" def:kCACWeatherDSLDefault] copy];
+        _showDistrict = [CACPrefs boolForKey:@"weatherShowDistrict" def:NO];
+        _upDown       = [CACPrefs floatForKey:@"weatherUpDown"      def:0];
+        _leftRight    = [CACPrefs floatForKey:@"weatherLeftRight"   def:0];
+        _boxW         = [CACPrefs floatForKey:@"weatherBoxW"        def:0];
+        _boxH         = [CACPrefs floatForKey:@"weatherBoxH"        def:0];
+        _lineSpacing  = [CACPrefs floatForKey:@"weatherLineSpacing" def:0];
+        _align        = [CACPrefs intForKey:@"weatherAlign"          def:1];
+        _hideOnLock   = [CACPrefs boolForKey:@"weatherHideOnLock"   def:NO];
+        _debugBorder  = [CACPrefs boolForKey:@"weatherDebugBorder"  def:NO];
+        // ★ 「仅在桌面显示」默认 YES。判据是「**前台有没有 App**」（不是「本进程是不是 App」），
+        //   理由见 CACFloatingShared.h —— 天气窗只跑在 SpringBoard，老判据恒为假、开关形同虚设。
+        _hideInApp    = [CACPrefs boolForKey:@"weatherHideInApp"    def:YES];
+
+        // ★ v0.9.39：横屏显示模式（开启后内容跟随设备物理方向旋转，横着拿也能正着看）
+        _landscape    = [CACPrefs boolForKey:@"weatherLandscape"    def:NO];
+
+        // ★ v0.9.41：显示方式（一行 / 多行）+ 三击关闭
+        _lineMode       = [CACPrefs intForKey:@"weatherLineMode"       def:0];
+        if (_lineMode != 1) _lineMode = 0;          // 0=一行（默认） 1=多行
+        _tripleTapClose = [CACPrefs boolForKey:@"weatherTripleTapClose" def:YES];
+        // 关掉「三击关闭」这个开关 = 立刻恢复被关掉的悬浮窗（给用户一条不用 respring 的退路）
+        if (!_tripleTapClose) _closedByTap = NO;
+
+        // ★ 长按打开天气 App：0=系统天气 1=墨迹天气 2=第三方（自定义 URL Scheme）
+        _lpTarget     = [CACPrefs intForKey:@"weatherLongPressTarget" def:0];
+        _lpScheme     = [[CACPrefs stringForKey:@"weatherLongPressScheme" def:@""] copy];
+        // ★ v0.9.46 诊断：设置里选的「长按打开目标」到底有没有传进 tweak
+        //   （面板写了 3，但 tweak 读出来还是 0 的话，长按永远开的是系统天气）
+        [self cacAlways:@"prefs: 显示天气=%d lpTarget=%ld lpScheme=%@",
+            _on, (long)_lpTarget, (_lpScheme.length ? _lpScheme : @"(空)")];
+
+        // ★ v0.9.42：彩云天气数据源。
+        //   ★ v0.9.56：默认改为**开**（用户明确要求「调用的彩云 API 的天气」）。
+        //   安全性由「未填 Token 时直接走 open-meteo」保证 —— 不会因为默认开就什么都取不到。
+        _caiyunOn    = [CACPrefs boolForKey:@"weatherCaiyunEnabled" def:YES];
+        _caiyunToken = [[[CACPrefs stringForKey:@"weatherCaiyunToken" def:@""]
+                            stringByTrimmingCharactersInSet:
+                                [NSCharacterSet whitespaceAndNewlineCharacterSet]] copy];
+
+        // ★ 本轮：GPS 定位坐标（「获取定位」按钮写入）
+        _gpsLat  = [CACPrefs floatForKey:@"weatherLat"  def:0];
+        _gpsLon  = [CACPrefs floatForKey:@"weatherLon"  def:0];
+        _gpsCity = [[CACPrefs stringForKey:@"weatherGpsCity" def:@""] copy];
+
+        // ★ v0.9.56：位置来源（0=自动定位用 GPS/IP 坐标，1=手动城市名）+ 双击打开网址。
+        //   注意：所有坐标作废都在 cacMaybeFetch 里按「位置身份」判定，这里只负责把偏好读进来。
+        _locMode          = [CACPrefs intForKey:@"weatherLocMode" def:0];
+        if (_locMode != 1) _locMode = 0;
+        _doubleTapEnabled = [CACPrefs boolForKey:@"weatherDoubleTapEnabled" def:YES];
+        _doubleTapURL     = [[CACPrefs stringForKey:@"weatherDoubleTapURL"
+                                              def:kCACWeatherDoubleTapURLDefault] copy];
+
+        // ★ v0.9.58：滚动播报 / 整体缩放 / 四击语音播报。
+        //   默认全部「开 / 100」= 观感与旧版一致（滚动只在内容真的超出视窗时才动）。
+        _scrollOn       = [CACPrefs boolForKey:@"weatherScrollEnabled"  def:YES];
+        _scrollTomorrow = [CACPrefs boolForKey:@"weatherScrollTomorrow" def:YES];
+        _scrollSpeed    = [CACPrefs floatForKey:@"weatherScrollSpeed"   def:40];
+        if (_scrollSpeed < 4)   _scrollSpeed = 4;     // 下限 4pt/s：再慢就看着像卡住了
+        if (_scrollSpeed > 200) _scrollSpeed = 200;
+        {
+            CGFloat sc = [CACPrefs floatForKey:@"weatherScale" def:100];
+            if (sc < 40)  sc = 40;                    // 40%~200%，防止缩到看不见 / 放大到出屏
+            if (sc > 200) sc = 200;
+            _scale = sc / 100.0;
+        }
+        _quadSpeak      = [CACPrefs boolForKey:@"weatherQuadTapSpeak"   def:YES];
+
+        _fetchFailed = NO;   // ★ 重新读偏好 = 新一轮尝试，清除上次的失败标记
+        _lastTryTs   = 0;    // ★ 连限速闸一起归零，改完设置立刻重取
+        [self cacLoadOrigin];
+        // ★ 九宫格选择变了 → 让分段预设覆盖拖动记忆（拖动优先级让位于新锚点）
+        // ★ v0.9.46：只有「确实从旧值变成了新值」才算变。
+        //   老写法拿 _prevPosH=-1 当哨兵，进程启动后**第一次** reload 必然判定「变了」，
+        //   把刚从盘里读回来的拖动位置清掉 = 每次 respring/重启位置都弹回默认九宫格。
+        //   与 CACFloatTime 同一个根因。
+        if (_prevPosH >= 0 && _prevPosV >= 0 &&
+            (_posH != _prevPosH || _posV != _prevPosV)) {
+            _hasSaved = NO;
+        }
+        _prevPosH = _posH; _prevPosV = _posV;
+        [self cacLoadCacheFile];
+    } @catch (NSException *e) {}
+    [self update];
+}
+
+#pragma mark - 彩色天气图标（SF Symbols 多色）
+
+/// WMO 代码 → 系统天气符号名（fill 变体自带多色：太阳黄 / 云灰 / 雨蓝）
+static NSString *CACWeatherSymbolName(NSInteger code) {
+    switch (code) {
+        case 0:   return @"sun.max.fill";
+        case 1:   return @"sun.min";
+        case 2:   return @"cloud.sun.fill";
+        case 3:   return @"cloud.fill";
+        case 45:  return @"cloud.fog.fill";
+        case 48:  return @"cloud.fog.fill";
+        case 51:  case 53:  case 55:  return @"cloud.drizzle.fill";
+        case 56:  case 57:  return @"cloud.drizzle.fill";
+        case 61:  case 63:  case 65:  return @"cloud.rain.fill";
+        case 66:  case 67:  return @"cloud.rain.fill";
+        case 71:  case 73:  case 75:  case 77:  return @"cloud.snow.fill";
+        case 80:  case 81:  case 82:  return @"cloud.rain.fill";
+        case 85:  case 86:  return @"cloud.snow.fill";
+        case 95:  case 96:  case 99:  return @"cloud.bolt.rain.fill";
+        default:  return @"cloud.fill";
+    }
+}
+
+/// 天气符号的**兜底配色**：拿不到「多色符号」时按天气类型染色，绝不返回黑/白单色。
+/// 对齐系统天气卡片：云/雾是白的、太阳是黄的、雨是蓝的、雪是青的。
+static UIColor *CACWeatherSymbolColor(NSInteger code) {
+    switch (code) {
+        case 0:  case 1:  case 2:                        // 晴 / 晴间多云 / 多云（含太阳）
+        case 95: case 96: case 99:                       // 雷
+            return [UIColor systemYellowColor];
+        case 51: case 53: case 55: case 56: case 57:     // 毛毛雨 / 冻毛毛雨
+        case 61: case 63: case 65: case 66: case 67:     // 小/中/大雨 / 冻雨
+        case 80: case 81: case 82:                       // 阵雨
+            return [UIColor systemBlueColor];
+        case 71: case 73: case 75: case 77:              // 雪
+        case 85: case 86:
+            return [UIColor systemTealColor];
+        default:                                         // 阴 / 雾：白（与系统卡片里的云一致）
+            return [UIColor whiteColor];
+    }
+}
+
+/// 生成「当前天气」对应的彩色 UIImage（失败时返回 nil）。
+///
+/// ★ v0.9.39 修复「图标只有黑白」——之前两个断点让「多色符号」这条路从来没走通过：
+///   ① `configurationPreferringMulticolor` 是**类方法**（`+`，见 iOS16.4 SDK
+///      UIImageSymbolConfiguration.h:72），老代码写在 `[cfg ...]`（**实例**）上问
+///      respondsToSelector → 恒为 NO → 多色配置从未生效，拿到的是单色符号；
+///   ② 取图选择器是 `systemImageNamed:withConfiguration:`（UIImage.h:90），
+///      老代码写成 `systemImageNamed:configuration:` —— 该选择器**根本不存在** → 取不到图。
+///   两条都断 → 只剩兜底 `imageWithTintColor:[UIColor labelColor]`，
+///   浅色环境下 labelColor 就是**黑色**，于是屏幕上只有一个黑太阳。
+///
+///   现在：多色符号（iOS15+）→ 单色符号按天气配色 → 最后**一律强制原色渲染**
+///   （SF Symbol 默认是模板图，不强制就会被 imageView 的 tintColor 染成单色）。
+- (UIImage *)cacIconImage {
+    return [self cacIconImageAtSize:((_fontSize > 0) ? _fontSize + 2.0 : 15.0)];
+}
+
+/// ★ v0.9.40：按指定字号取彩色天气符号图。
+///   格式代码里的 `{格式=icon,大小=18}` 要求图标用**该段自己的字号**，
+///   所以取图尺寸必须能按段传入（左侧独立图标仍用 _fontSize）。
+- (UIImage *)cacIconImageAtSize:(CGFloat)size {
+    if (!_data) return nil;
+    NSInteger code = [self cacCurrentCode];
+    NSString *name = CACWeatherSymbolName(code);
+    if (name.length == 0) return nil;
+    CGFloat sz = size;
+    if (sz < 8)  sz = 8;
+    if (sz > 96) sz = 96;
+
+    UIImage *img = nil;
+
+    // ① 首选：系统多色符号（iOS 15+）
+    if (@available(iOS 15.0, *)) {
+        @try {
+            UIImageSymbolConfiguration *szCfg =
+                [UIImageSymbolConfiguration configurationWithPointSize:sz weight:UIImageSymbolWeightMedium];
+            UIImageSymbolConfiguration *cfg =
+                [[UIImageSymbolConfiguration configurationPreferringMulticolor]
+                    configurationByApplyingConfiguration:szCfg];
+            if (cfg) img = [UIImage systemImageNamed:name withConfiguration:cfg];
+        } @catch (NSException *e) {}
+    }
+
+    // ② 兜底：单色符号 + 天气配色（iOS 14 / 该符号没有多色变体）
+    if (!img) {
+        @try {
+            UIImage *sym = [UIImage systemImageNamed:name];
+            @try {
+                UIImageSymbolConfiguration *szCfg =
+                    [UIImageSymbolConfiguration configurationWithPointSize:sz weight:UIImageSymbolWeightMedium];
+                UIImage *sized = [UIImage systemImageNamed:name withConfiguration:szCfg];
+                if (sized) sym = sized;
+            } @catch (NSException *e) {}
+            if (sym) img = [sym imageWithTintColor:CACWeatherSymbolColor(code)
+                                     renderingMode:UIImageRenderingModeAlwaysOriginal];
+        } @catch (NSException *e) {}
+    }
+
+    // ③ 强制原色：否则模板图会被 imageView 的 tintColor 重新染成单色（黑）
+    if (img) img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    return img;
+}
+
+/// 当前天气代码（优先用 _data，否则默认晴）
+- (NSInteger)cacCurrentCode {
+    if (_data) return _data.code;
+    return 0;
+}
+
+#pragma mark - 显示文本
+
+/// ★ v0.9.42：把服务端错误原文翻成一句人话，直接显示到悬浮窗上。
+///   不然用户只能看到「获取失败」，根本不知道是 Token 没填、额度用完还是网络问题。
+static NSString *CACWeatherErrText(NSString *raw) {
+    NSString *r = @"";
+    @try { r = [(raw ?: @"") lowercaseString]; } @catch (NSException *e) {}
+    if (r.length == 0) return @"天气获取失败";
+    if ([r rangeOfString:@"quota"].length)    return @"彩云额度已用完";
+    if ([r rangeOfString:@"invalid"].length)  return @"彩云Token无效";
+    if ([r rangeOfString:@"rate"].length ||
+        [r rangeOfString:@"too many"].length) return @"彩云请求过快";
+    if ([r rangeOfString:@"permission"].length ||
+        [r rangeOfString:@"unauthor"].length) return @"彩云无权限";
+    // 其它：原文太长会撑爆悬浮窗，截一段就好
+    return (raw.length > 18) ? [raw substringToIndex:18] : raw;
+}
+
+- (NSString *)cacBuildText {
+    if (!_data) {
+        // ★ v0.9.57：**失败信息必须排在「加载中」前面**。
+        //   旧顺序是 `if (_fetching) → 返回「天气加载中…」` 在前，而一次「地理编码链路 + 取数」
+        //   最坏要几十秒，这段时间里 _fetching 一直是 YES ⇒ 用户全程只看到「天气加载中…」，
+        //   已经判定的失败原因（如「没查到城市坐标」）永远轮不到显示。
+        //   这就是「自动获取容易失败、一直显示天气加载中」的真身（第二个）。
+        if (_fetchFailed) {
+            // ★ v0.9.42：失败时把「为什么失败」画出来（彩云最常见的就是额度 / Token 问题）
+            NSString *who = (_cachedCity.length ? _cachedCity
+                                                 : (_city.length ? _city : @"天气"));
+            return [NSString stringWithFormat:@"%@ %@", who, CACWeatherErrText(_fetchErr)];
+        }
+        if (_fetching) {
+            // 还没拿到坐标 = 正在定位；已经拿到坐标 = 正在取天气。分开提示，用户能看出卡在哪一步。
+            return (_cachedLat > 0) ? @"天气加载中…" : @"定位中…";
+        }
+        return @"天气加载中…";
+    }
+    // ★ v0.9.41：分两段拼 —— 「多行显示」时城市单独一行、温度/湿度/风速一行。
+    NSMutableString *head = [NSMutableString string];
+    if (_showCity && _data.city.length) {
+        [head appendFormat:@"%@", _data.city];
+        if (_showDistrict && _district.length) [head appendFormat:@" %@", _district];
+    }
+    NSMutableString *body = [NSMutableString string];
+    // ★ 天气图标改为左侧彩色 SF Symbol（_iconView），文字里不再塞 emoji，避免重复
+    [body appendFormat:@"%ld°", (long)_data.temp];
+    if (_showHumi && _data.humidity > 0) [body appendFormat:@" 湿度%ld%%", (long)_data.humidity];
+    if (_showWind && _data.wind > 0)      [body appendFormat:@" 风%ldkm/h", (long)_data.wind];
+
+    NSMutableString *s = [NSMutableString string];
+    if ((_lineMode != 0) && head.length && body.length) {
+        [s appendString:head]; [s appendString:@"\n"]; [s appendString:body];
+    } else if (head.length && body.length) {
+        [s appendFormat:@"%@ %@", head, body];
+    } else {
+        [s appendString:(head.length ? head : body)];
+    }
+    NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return t.length ? t : @"—";
+}
+
+- (void)cacApplyText {
+    if (!_label || !_box) return;
+
+    // ★ v0.9.40：格式代码里的 `{格式=icon}` 会**内联**一张彩色符号图（按该段字号），
+    //   所以启用格式代码时必须把左侧那张独立图标关掉，否则同一个图标会画两遍。
+    //   ★ 没有数据时不走格式代码 → 退回默认样式，好让「加载中 / 获取失败」看得见。
+    NSString *dsl = [self cacEffectiveDSL];
+    NSAttributedString *attr = nil;
+    if (_useFormat && _data) attr = [self cacDSLAttributed:dsl];
+    // ★ v0.9.58：滚动播报 —— 一行模式下把「明日天气」接到末尾（多行模式不接，免得撑坏卡片版式）
+    NSString *tmr = [self cacTomorrowSuffix];
+    if (tmr.length && attr.length) attr = [self cacAppendTomorrow:tmr to:attr];
+    BOOL dslMode = (attr.length > 0);
+
+    if (!dslMode) {
+        if (_showIcon) _iconView.image = [self cacIconImage];
+        else           _iconView.image = nil;
+    } else {
+        _iconView.image  = nil;
+        _iconView.hidden = YES;
+    }
+
+    // ★ v0.9.41：一行显示 = 文字与图标挤在同一行（不换行、超宽截断）；
+    //   多行显示 = 保留格式串里的换行（含「一行一个 {..}」自动翻出来的换行）。
+    BOOL singleLine = (_lineMode == 0);
+    _label.numberOfLines = singleLine ? 1 : 0;
+    _label.lineBreakMode = singleLine ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+
+    if (dslMode) {
+        // ── DSL 自定义模式（开启「启用背景格式」）──
+        _label.attributedText = attr;
+
+        // 背景：取首个带背景色的元素；圆角：取首个写了圆角弧度的元素
+        UIColor *bg = nil; CGFloat bgAlpha = 1.0; CGFloat corner = -1;
+        NSArray<CACTimeElement *> *els = [CACTimeDSL elementsFromDSL:dsl];
+        for (CACTimeElement *e in els) {
+            if (e.bgColor) { bg = e.bgColor; bgAlpha = e.bgAlpha; }
+            if (e.cornerRadius > 0.0001) corner = e.cornerRadius;
+        }
+        // ★ v0.9.57：全局背景不透明度作为**乘子**叠在段背景色之上。
+        //   滑块默认 100（=1.0）时结果与旧版逐像素一致；往左滑才整体变透。
+        if (bg) {
+            CGFloat fa = bgAlpha * _bgOpacity;
+            _box.backgroundColor = (fa >= 0.999) ? bg : [bg colorWithAlphaComponent:fa];
+        } else {
+            _box.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45 * _bgOpacity];
+        }
+        CGFloat r = (corner > 0) ? corner : _radius;
+        if (r < 0) r = 0;
+        _box.layer.cornerRadius = r;
+    } else {
+        // ── 默认模式（关闭「启用背景格式」，保留现有背景）──
+        // ★ v0.9.58：默认模式同样把「明日天气」接到末尾
+        {
+            NSString *t0 = [self cacBuildText];
+            _label.text = (tmr.length && t0.length) ? [t0 stringByAppendingFormat:@"  %@", tmr] : t0;
+        }
+        CGFloat fs = _fontSize; if (fs < 6) fs = 6; if (fs > 48) fs = 48;
+        _label.font = [UIFont systemFontOfSize:fs weight:UIFontWeightMedium];
+        _label.textColor = _textColor ?: [UIColor whiteColor];
+        _label.textAlignment = (_align == 0) ? NSTextAlignmentLeft
+                              : (_align == 2) ? NSTextAlignmentRight
+                                              : NSTextAlignmentCenter;
+        CGFloat r = _radius; if (r < 0) r = 0;
+        _box.layer.cornerRadius = r;
+        _box.backgroundColor = _transparent ? [UIColor clearColor]
+                                            : [UIColor colorWithWhite:0.0 alpha:0.45 * _bgOpacity];
+    }
+
+    // ── 尺寸：固定宽高 or 自适应内容；图标在左、文字在右，整体上下居中 ──
+    CGFloat pad = 8.0;
+    BOOL hasIcon = (!dslMode && _showIcon && _iconView.image != nil);   // ★ v0.9.40：格式代码模式下图标在文字里
+
+    // ★ v0.9.58：滚动播报开启时，文字**按自然宽度**排版（不折行、不截断），
+    //   超出视窗的部分由 _box 裁掉、再由跑马灯平移 —— 顺带治好「城市名太长被折成两行」。
+    //   ★ 为什么要显式 sizeThatFits 而不是 sizeToFit：多行 label 的 sizeToFit 会**按当前
+    //     bounds 宽度折行**，拿到的就不是自然宽度了（那样永远不会溢出 ⇒ 永远不会滚）。
+    if (_scrollOn) {
+        CGSize nat = [_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+        _label.bounds = CGRectMake(0, 0, ceil(MAX(nat.width,  1.0)),
+                                         ceil(MAX(nat.height, 1.0)));
+    } else {
+        [_label sizeToFit];
+    }
+    CGFloat gap = hasIcon ? 5.0 : 0.0;
+    CGFloat iconSz = hasIcon ? (MAX(_label.bounds.size.height, (_fontSize > 0 ? _fontSize : 15.0))) : 0.0;
+    if (iconSz > 64) iconSz = 64;
+
+    CGFloat textW = _label.bounds.size.width;
+    CGFloat textH = _label.bounds.size.height;
+    if (textW < 1) textW = 1;
+    if (textH < 1) textH = (_fontSize > 0 ? _fontSize : 15.0);
+
+    CGFloat contentW = iconSz + gap + textW;
+    CGFloat contentH = MAX(iconSz, textH);
+
+    CGFloat bw = contentW + pad * 2.0;
+    CGFloat bh = contentH + pad * 2.0;
+    // ★ v0.9.41：一行模式下不再换行，天然会比多行宽 —— 上限按**屏宽**兜（不许超出屏幕）
+    CGFloat maxBW = 420.0;
+    UIView *hostV = _box.superview;
+    if (hostV && hostV.bounds.size.width > 20.0) {
+        CGFloat sw = hostV.bounds.size.width - 8.0;
+        if (singleLine) maxBW = MIN(420.0, sw);
+        // ★ v0.9.58：滚动模式下**多行也不许超过屏宽** —— 否则跑马灯的视窗本身就伸到屏幕外了
+        if (_scrollOn)  maxBW = MIN(maxBW, sw);
+    }
+    if (bw < 40) bw = 40;  if (bw > maxBW) bw = maxBW;
+    if (bh < 20) bh = 20;  if (bh > 200) bh = 200;
+    if (_boxW > 0) bw = _boxW;
+    if (_boxH > 0) bh = _boxH;
+    _box.bounds = CGRectMake(0, 0, bw, bh);
+
+    // 内容块整体水平居中（box 被用户固定得更宽时也不会偏左）
+    CGFloat blockX = pad;
+    if (_boxW > 0 && bw > contentW + pad * 2.0) blockX = (bw - contentW) / 2.0;
+
+    if (hasIcon) {
+        CGFloat iy = (bh - iconSz) / 2.0;            // 图标上下居中
+        _iconView.frame = CGRectMake(blockX, iy, iconSz, iconSz);
+        _iconView.hidden = NO;
+    } else {
+        _iconView.hidden = YES;
+    }
+    CGFloat labelX = blockX + (hasIcon ? (iconSz + gap) : 0);
+    CGFloat labelY = (bh - textH) / 2.0;             // 文字上下居中
+    // ★ v0.9.58：内容比视窗宽 → 交给跑马灯（向左滚）；否则静态排版（与旧版逐像素一致）
+    [self cacApplyMarqueeInBox:bw labelW:textW labelX:labelX labelY:labelY];
+}
+
+#pragma mark - 天气格式代码（DSL token 展开）
+
+/// ★ v0.9.40：把**原版关键字**全部接上，并支持「一行一个 {..}」的书写方式。
+///
+/// 原版（com.xybp888.CallAssistSetting）天气说明里的关键字表，逐条照抄：
+///   icon = 图标        city = 当前城市      dqtq = 当前天气      dqwd = 当前温度
+///   zgwd = 最高温度     zdwd = 最低温度      jygl = 降雨概率
+///   mrtq = 明日天气     mrzg = 明日最高温度  mrzd = 明日最低温度  mrjy = 明日降雨概率
+/// 中文别名（本工程原有写法）继续有效：城市 / 区县 / 图标 / 天气 / 温度 / 湿度 / 风速。
+///
+/// 之前用户从原版抄过来的格式串「不能正常显示」，就是下面两条：
+///   ① 只认中文词 → `dqtq`、`mrtq` 这些裸词被当普通文字**原样画出来**
+///      （屏幕上出现 "dqtq dqwd°" 这种字样）；
+///   ② 原版格式串习惯**一行一个 {..}**，而本工程只有 `{换行=1}` 才换行 →
+///      六行被拼成一长条。这里把 `{}` 外的换行自动翻成换行元素。
+/// ★ v0.9.41：singleLine=YES 时，{} 外的换行**直接丢掉**（一行显示），
+///   否则翻成换行元素（多行显示）。分段之间的空格在 cacDSLAttributed: 里按实际文字补。
+static NSString *CACWeatherDSLNormalizeIn(NSString *dsl, BOOL singleLine) {
+    if (![dsl isKindOfClass:[NSString class]] || dsl.length == 0) return dsl;
+    // 先去掉两端空白：免得末尾的换行多顶出一行
+    NSString *s = [dsl stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (s.length == 0) return s;
+    NSMutableString *out = [NSMutableString stringWithCapacity:s.length + 16];
+    NSInteger depth = 0;
+    BOOL changed = NO;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (depth == 0 && (c == '\n' || c == '\r')) {     // 花括号外的换行
+            changed = YES;
+            if (c == '\r' && i + 1 < s.length && [s characterAtIndex:i + 1] == '\n') i++;  // \r\n
+            // 一行显示：换行直接吞掉（段间空格在渲染时按实际文字补，避免双空格）
+            if (!singleLine) [out appendString:@"{换行=1}"];
+            continue;
+        }
+        if (c == '{')      depth++;
+        else if (c == '}') { if (depth > 0) depth--; }
+        [out appendFormat:@"%C", c];
+    }
+    return changed ? out : s;
+}
+
+/// 天气 token 全集（原版关键字 + 中文别名）
+- (NSArray<NSString *> *)cacWeatherTokens {
+    static NSArray<NSString *> *t;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        t = @[@"icon", @"city", @"district", @"dqtq", @"dqwd", @"zgwd", @"zdwd",
+              @"jygl", @"mrtq", @"mrzg", @"mrzd", @"mrjy",
+              // ★ v0.9.42：彩云专属（open-meteo 源下这些为空，不会画出无意义文字）
+              @"cykp", @"txwd", @"aqi", @"pm25",
+              // ★ v0.9.55：彩云小组件版式常用（带度数符号 / 组合形式，省得在格式串里手写拼接）
+              @"最高最低", @"最高", @"最低", @"降雨", @"空气值",
+              @"城市", @"区县", @"图标", @"天气", @"温度", @"湿度", @"风速",
+              @"体感", @"预报", @"空气", @"质量",
+              // ★ v0.9.57：对齐彩云 iOS 小组件能展示的全部要素。
+              //   注意正则按**长度降序**拼 alternation，所以 4 字的「最高最低 / 降水描述」
+              //   永远先于 2 字的「最高 / 最低」被匹配，不会互相截坏。
+              //   ⚠️ 这些词**本身就是 token**，不能再当普通文字标签写进格式串：
+              //      想显示「风」字要写成「风力」之类，否则会被展开成数值。
+              @"降水描述", @"能见度", @"舒适度", @"紫外线",
+              @"气压", @"云量", @"风向", @"风级", @"日出", @"日落",
+              @"穿衣", @"洗车", @"感冒"];
+    });
+    return t;
+}
+
+/// token 的正则（**一次性**扫描替换）。
+/// 为什么不用逐词 replaceOccurrences：那样「先展开出来的文字」会被后面的 token 再替换一遍，
+/// 而且 `zgwd`/`zdwd`、`mrtq`/`mrzg` 这种同前缀词一旦顺序写错就会互相截坏。
+- (NSRegularExpression *)cacWeatherTokenRegex {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray<NSString *> *toks = [[self cacWeatherTokens]
+            sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+                if (a.length != b.length)
+                    return (a.length > b.length) ? NSOrderedAscending : NSOrderedDescending;
+                return [a compare:b];
+            }];
+        NSMutableArray<NSString *> *esc = [NSMutableArray arrayWithCapacity:toks.count];
+        for (NSString *t in toks)
+            [esc addObject:[NSRegularExpression escapedPatternForString:t]];
+        NSString *pat = [NSString stringWithFormat:@"(%@)", [esc componentsJoinedByString:@"|"]];
+        re = [NSRegularExpression regularExpressionWithPattern:pat options:0 error:NULL];
+    });
+    return re;
+}
+
+/// 风向角度 → 16 方位中文（彩云 realtime.wind.direction 是 0~360°）。
+/// 只用作 windDirText 缺失时的兜底：彩云自己有方向中文时优先用它的。
+static NSString *CACWeatherWindDirText(double deg) {
+    if (!(deg >= 0) || !(deg <= 360)) return @"";
+    NSArray<NSString *> *n = @[@"北风", @"北东北风", @"东北风", @"东东北风",
+                               @"东风", @"东东南风", @"东南风", @"南东南风",
+                               @"南风", @"南西南风", @"西南风", @"西西南风",
+                               @"西风", @"西西北风", @"西北风", @"北西北风"];
+    NSInteger i = (NSInteger)floor((deg + 11.25) / 22.5);
+    if (i < 0) i = 0;
+    if (i > 15) i = 15;
+    return n[(NSUInteger)i];
+}
+
+/// 蒲福风级（0~12）→ 中文（无风 / 软风 / 微风 / … 飓风）
+static NSString *CACWeatherWindLevelText(NSInteger lv) {
+    NSArray<NSString *> *n = @[@"无风", @"软风", @"轻风", @"微风", @"和风", @"清风", @"强风",
+                               @"疾风", @"大风", @"烈风", @"狂风", @"暴风", @"飓风"];
+    if (lv < 0) return @"";
+    if (lv >= (NSInteger)n.count) lv = (NSInteger)n.count - 1;
+    return n[(NSUInteger)lv];
+}
+
+/// 单个 token → 文字（`icon` / `图标` 不走这里，它们是内联图片）
+- (NSString *)cacWeatherTokenValue:(NSString *)tok {
+    CACWeatherData *d = _data;
+    if ([tok isEqualToString:@"city"]     || [tok isEqualToString:@"城市"])
+        return (d.city.length ? d.city : (_city.length ? _city : @""));
+    if ([tok isEqualToString:@"district"] || [tok isEqualToString:@"区县"])
+        return _district ?: @"";
+    if ([tok isEqualToString:@"dqtq"]     || [tok isEqualToString:@"天气"])
+        return d.desc ?: @"";
+    if ([tok isEqualToString:@"dqwd"])     return [NSString stringWithFormat:@"%ld", (long)d.temp];
+    if ([tok isEqualToString:@"温度"])     return [NSString stringWithFormat:@"%ld°", (long)d.temp];
+    if ([tok isEqualToString:@"zgwd"])     return (d.hasDaily ? [NSString stringWithFormat:@"%ld", (long)d.tmax] : @"");
+    if ([tok isEqualToString:@"zdwd"])     return (d.hasDaily ? [NSString stringWithFormat:@"%ld", (long)d.tmin] : @"");
+    if ([tok isEqualToString:@"jygl"])     return ((d.hasDaily && d.precip >= 0)
+                                                   ? [NSString stringWithFormat:@"%ld", (long)d.precip] : @"");
+    if ([tok isEqualToString:@"mrtq"])     return (d.mrDesc.length ? d.mrDesc : @"");
+    if ([tok isEqualToString:@"mrzg"])     return (d.hasDaily ? [NSString stringWithFormat:@"%ld", (long)d.mrMax] : @"");
+    if ([tok isEqualToString:@"mrzd"])     return (d.hasDaily ? [NSString stringWithFormat:@"%ld", (long)d.mrMin] : @"");
+    if ([tok isEqualToString:@"mrjy"])     return ((d.hasDaily && d.mrPrecip >= 0)
+                                                   ? [NSString stringWithFormat:@"%ld", (long)d.mrPrecip] : @"");
+    if ([tok isEqualToString:@"湿度"])     return (d.humidity > 0
+                                                   ? [NSString stringWithFormat:@"%ld%%", (long)d.humidity] : @"");
+    if ([tok isEqualToString:@"风速"])     return (d.wind > 0
+                                                   ? [NSString stringWithFormat:@"%ldkm/h", (long)d.wind] : @"");
+    // ★ v0.9.42：彩云专属关键字
+    if ([tok isEqualToString:@"cykp"] || [tok isEqualToString:@"预报"])
+        return (d.keypoint.length ? d.keypoint : @"");
+    if ([tok isEqualToString:@"txwd"] || [tok isEqualToString:@"体感"])
+        return (d.hasExtra ? [NSString stringWithFormat:@"%ld", (long)d.apparent] : @"");
+    if ([tok isEqualToString:@"aqi"])
+        return (d.aqi >= 0 ? [NSString stringWithFormat:@"%ld", (long)d.aqi] : @"");
+    if ([tok isEqualToString:@"pm25"])
+        return (d.pm25 >= 0 ? [NSString stringWithFormat:@"%ld", (long)d.pm25] : @"");
+    if ([tok isEqualToString:@"空气"] || [tok isEqualToString:@"质量"])
+        return (d.aqiDesc.length ? d.aqiDesc : @"");
+    // ★ v0.9.55：彩云小组件版式专用
+    //   最高/最低 = 带度数符号的今日高低温；最高最低 = 「26°/31°」（低在前，与彩云小组件一致）；
+    //   降雨 = 带百分号的降雨概率（jygl 只给数字）；空气值 = 「良 52」（描述 + 数值，缺哪个给哪个）。
+    if ([tok isEqualToString:@"最高"])
+        return (d.hasDaily ? [NSString stringWithFormat:@"%ld°", (long)d.tmax] : @"");
+    if ([tok isEqualToString:@"最低"])
+        return (d.hasDaily ? [NSString stringWithFormat:@"%ld°", (long)d.tmin] : @"");
+    if ([tok isEqualToString:@"最高最低"])
+        return (d.hasDaily ? [NSString stringWithFormat:@"%ld°/%ld°", (long)d.tmin, (long)d.tmax] : @"");
+    if ([tok isEqualToString:@"降雨"])
+        return ((d.hasDaily && d.precip >= 0) ? [NSString stringWithFormat:@"%ld%%", (long)d.precip] : @"");
+    if ([tok isEqualToString:@"空气值"]) {
+        NSString *t = d.aqiDesc.length ? d.aqiDesc : @"";
+        NSString *v = (d.aqi >= 0) ? [NSString stringWithFormat:@"%ld", (long)d.aqi] : @"";
+        if (t.length && v.length) return [NSString stringWithFormat:@"%@ %@", t, v];
+        return (t.length ? t : v);
+    }
+
+    // ★ v0.9.57：彩云小组件要素。取值规则统一为「拿不到就返回空串」——
+    //   这样 token 在 open-meteo 源下不会画出「0°」「-1」这种假数据。
+    if ([tok isEqualToString:@"能见度"])
+        return (d.visibility >= 0 ? [NSString stringWithFormat:@"能见度%ldkm", (long)d.visibility] : @"");
+    if ([tok isEqualToString:@"气压"])
+        return (d.pressure >= 0 ? [NSString stringWithFormat:@"%ldhPa", (long)d.pressure] : @"");
+    if ([tok isEqualToString:@"云量"])
+        return (d.cloud >= 0 ? [NSString stringWithFormat:@"云%ld%%", (long)d.cloud] : @"");
+    if ([tok isEqualToString:@"风向"]) {
+        NSString *t = d.windDirText.length ? d.windDirText
+                                          : CACWeatherWindDirText((double)d.windDir);
+        if (t.length) return t;
+        return (d.wind > 0 ? [NSString stringWithFormat:@"%ldkm/h", (long)d.wind] : @"");
+    }
+    if ([tok isEqualToString:@"风级"])
+        return (d.windLevel >= 0 ? CACWeatherWindLevelText(d.windLevel) : @"");
+    if ([tok isEqualToString:@"日出"])
+        return (d.sunrise.length ? [NSString stringWithFormat:@"日出 %@", d.sunrise] : @"");
+    if ([tok isEqualToString:@"日落"])
+        return (d.sunset.length ? [NSString stringWithFormat:@"日落 %@", d.sunset] : @"");
+    if ([tok isEqualToString:@"紫外线"])
+        return (d.uv.length ? [NSString stringWithFormat:@"紫外线%@", d.uv] : @"");
+    if ([tok isEqualToString:@"穿衣"])
+        return (d.dressing.length ? d.dressing : @"");
+    if ([tok isEqualToString:@"舒适度"])
+        return (d.comfort.length ? d.comfort : @"");
+    if ([tok isEqualToString:@"洗车"])
+        return (d.carWash.length ? d.carWash : @"");
+    if ([tok isEqualToString:@"感冒"])
+        return (d.coldRisk.length ? d.coldRisk : @"");
+    if ([tok isEqualToString:@"降水描述"])
+        return (d.minutely.length ? d.minutely : @"");
+    return @"";
+}
+
+/// 内联天气图标：NSTextAttachment + 彩色 SF Symbol，**按该段字号**取图，并继承该段的偏移 / 颜色。
+- (NSAttributedString *)cacIconInlineAttributedWithAttrs:(NSDictionary *)attrs {
+    if (!_showIcon || !_data) return nil;
+    @try {
+        UIFont *f = [attrs objectForKey:NSFontAttributeName];
+        if (![f isKindOfClass:[UIFont class]]) f = nil;
+        CGFloat fs = f ? f.pointSize : ((_fontSize > 0) ? _fontSize : 14.0);
+        UIImage *img = [self cacIconImageAtSize:fs];
+        if (!img) return nil;
+        NSTextAttachment *att = [NSTextAttachment new];
+        att.image = img;
+        // 底边贴基线（略带 descender），再叠加该段的「偏移」（NSBaselineOffset 对附件同样生效）
+        att.bounds = CGRectMake(0, (f ? f.descender : -2.0), img.size.width, img.size.height);
+        NSMutableAttributedString *a =
+            [[NSAttributedString attributedStringWithAttachment:att] mutableCopy];
+        if (attrs.count) [a addAttributes:attrs range:NSMakeRange(0, a.length)];
+        return a;
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+/// 把 `格式=` 后面的内容展开成富文本：裸词 token 换值，`icon` 换一张内联彩色符号图。
+/// attrs = 该段的字体 / 颜色 / 字距 / 偏移（内联图标一并继承）。
+- (NSAttributedString *)cacExpandWeather:(NSString *)fmt attrs:(NSDictionary *)attrs {
+    if (fmt.length == 0) return [[NSAttributedString alloc] initWithString:@"" attributes:attrs];
+    NSMutableAttributedString *out = [NSMutableAttributedString new];
+    NSRegularExpression *re = [self cacWeatherTokenRegex];
+    __block NSUInteger last = 0;
+    if (re) {
+        [re enumerateMatchesInString:fmt options:0 range:NSMakeRange(0, fmt.length)
+                          usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags flags, BOOL *stop) {
+            if (m.range.location > last) {
+                NSString *seg = [fmt substringWithRange:NSMakeRange(last, m.range.location - last)];
+                [out appendAttributedString:
+                    [[NSAttributedString alloc] initWithString:seg attributes:attrs]];
+            }
+            NSString *tok = [fmt substringWithRange:m.range];
+            if ([tok isEqualToString:@"icon"] || [tok isEqualToString:@"图标"]) {
+                NSAttributedString *ic = [self cacIconInlineAttributedWithAttrs:attrs];
+                if (ic.length) [out appendAttributedString:ic];
+            } else {
+                NSString *v = [self cacWeatherTokenValue:tok];
+                if (v.length)
+                    [out appendAttributedString:
+                        [[NSAttributedString alloc] initWithString:v attributes:attrs]];
+            }
+            last = m.range.location + m.range.length;
+        }];
+    }
+    if (last < fmt.length) {
+        NSString *seg = [fmt substringWithRange:NSMakeRange(last, fmt.length - last)];
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:seg attributes:attrs]];
+    }
+    return out;
+}
+
+/// 生效的格式串（把 `{}` 外的换行按显示方式处理：多行→换行元素 / 一行→吞掉）
+- (NSString *)cacEffectiveDSL {
+    NSString *dsl = (_formatDSL.length ? _formatDSL : kCACWeatherDSLDefault);
+    return CACWeatherDSLNormalizeIn(dsl, (_lineMode == 0));
+}
+
+/// 把天气格式代码渲染成富文本（复用 CACTimeDSL 的通用元素解析：大小/加粗/颜色/字距/偏移…）。
+/// 背景色由调用方（cacApplyText）取首个带背景色的元素应用到 _box；
+/// 本方法只负责文字内容 + 逐段字体/前景色/行距/对齐。
+- (NSAttributedString *)cacDSLAttributed:(NSString *)dsl {
+    NSArray<CACTimeElement *> *els = [CACTimeDSL elementsFromDSL:dsl];
+    if (els.count == 0) return nil;
+
+    BOOL singleLine = (_lineMode == 0);
+    NSMutableAttributedString *out = [NSMutableAttributedString new];
+    for (CACTimeElement *e in els) {
+        NSMutableDictionary *a = [NSMutableDictionary dictionary];
+
+        // ★ v0.9.40：没写「大小」的段也要有确定字号 —— 内联图标要按它取图，
+        //   否则会退化成 label 的默认字号（17pt），跟周围文字不搭。
+        CGFloat fs = (e.fontSize > 0.0) ? e.fontSize : _fontSize;
+        if (fs < 6)  fs = 6;
+        if (fs > 96) fs = 96;
+        CGFloat wgt = e.hasWeight ? e.weight : 0.5;
+        if (wgt < -1) wgt = -1;
+        if (wgt > 1)  wgt = 1;
+        a[NSFontAttributeName] = [UIFont monospacedDigitSystemFontOfSize:fs weight:wgt];
+
+        UIColor *col = e.textColor ?: _textColor ?: [UIColor whiteColor];
+        a[NSForegroundColorAttributeName] = col;
+        if (fabs(e.kern) > 0.0001)   a[NSKernAttributeName] = @(e.kern);
+        if (fabs(e.offset) > 0.0001) a[NSBaselineOffsetAttributeName] = @(e.offset);
+
+        if (e.format.length > 0) {
+            NSString *fmt = e.format;
+            // ★ v0.9.41：一行模式下格式里手写的换行也摊平成空格，绝不出现第二行
+            if (singleLine && [fmt rangeOfString:@"\n"].length)
+                fmt = [fmt stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+            NSAttributedString *piece = [self cacExpandWeather:fmt attrs:a];
+            // ★ 一行模式：段与段之间**按实际文字**补一个空格（左右已有空白就不再补），
+            //   这样「一行一个 {..}」的写法既能拼成一行，也不会出现双空格 / 粘成一坨。
+            if (singleLine && out.length && piece.length) {
+                NSString *cur = out.string;
+                unichar pc = [cur characterAtIndex:cur.length - 1];
+                unichar nc = [piece.string characterAtIndex:0];
+                BOOL pws = (pc == ' ' || pc == '\t' || pc == '\n');
+                BOOL nws = (nc == ' ' || nc == '\t' || nc == '\n');
+                if (!pws && !nws)
+                    [out appendAttributedString:
+                        [[NSAttributedString alloc] initWithString:@" " attributes:a]];
+            }
+            [out appendAttributedString:piece];
+        }
+        // ★ v0.9.41：一行模式下显式写的 {换行=1} 也不生效（语义就是「强制一行」）
+        if (e.breaks && !singleLine) {
+            [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:a]];
+        }
+    }
+    if (out.length == 0) return nil;
+
+    NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
+    p.lineSpacing = _lineSpacing;
+    p.alignment = (_align == 0) ? NSTextAlignmentLeft
+                : (_align == 2) ? NSTextAlignmentRight
+                               : NSTextAlignmentCenter;
+    p.lineBreakMode = singleLine ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+    [out addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange(0, out.length)];
+    return out;
+}
+
+#pragma mark - ★ v0.9.58：滚动播报（跑马灯）
+
+/// 「明日天气」播报串，例如 `明日 小雨 18°/25°`。
+/// 只有「滚动播报开 + 勾了追加 + 显示方式=一行 + 真有天气数据」时才非空 —— 其余情况返回空串，
+/// 调用方一律要判空（空串代表「不追加」，不是「追加一个空段」）。
+- (NSString *)cacTomorrowSuffix {
+    if (!_scrollOn || !_scrollTomorrow) return @"";
+    if (_lineMode != 0) return @"";          // 用户要求：只在一行模式滚动播报明日天气
+    CACWeatherData *d = _data;
+    if (!d) return @"";
+    NSString *desc = d.mrDesc ?: @"";
+    BOOL hasT = (d.hasDaily && (d.mrMax != 0 || d.mrMin != 0));
+    if (desc.length == 0 && !hasT) return @"";
+    NSMutableString *s = [NSMutableString stringWithString:@"明日"];
+    if (desc.length) [s appendFormat:@" %@", desc];
+    if (hasT)        [s appendFormat:@" %ld°/%ld°", (long)d.mrMin, (long)d.mrMax];
+    return s;
+}
+
+/// 把「明日…」以**最后一段的字体/颜色**追加到富文本末尾（DSL 模式用）。
+/// ★ 取最后一段的属性而不是自造一份：这样一行/多行模板下，追加的那截和前面是同一个字号颜色。
+- (NSAttributedString *)cacAppendTomorrow:(NSString *)tmr to:(NSAttributedString *)attr {
+    if (!attr.length || tmr.length == 0) return attr;
+    NSDictionary *a = [attr attributesAtIndex:(attr.length - 1) effectiveRange:NULL];
+    if (!a) a = @{};
+    NSMutableAttributedString *m = [attr mutableCopy];
+    [m appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:a]];
+    [m appendAttributedString:[[NSAttributedString alloc] initWithString:tmr    attributes:a]];
+    return m;
+}
+
+/// 跑马灯接线：内容比视窗宽就滚，否则静态排版。
+- (void)cacApplyMarqueeInBox:(CGFloat)boxW labelW:(CGFloat)labelW
+                      labelX:(CGFloat)labelX labelY:(CGFloat)labelY {
+    CGFloat h = _label.bounds.size.height;
+    // 没开滚动 / 内容没超出视窗 → 静态（**不启动** display link，省电，且与旧版观感一致）
+    if (!_scrollOn || labelW <= boxW + 0.5) {
+        [self cacStopMarquee];
+        _label.frame = CGRectMake(labelX, labelY, labelW, h);
+        return;
+    }
+    // 指纹：视窗宽 / 内容宽 / 速度 / 显示方式。只要没变就**保持当前相位** ——
+    //   ★ 关键：update 每秒都会走一遍 cacApplyText，若每次都把 x 拨回起点，
+    //     跑马灯就会每秒「闪回」一次，看起来是卡顿抖动。
+    NSString *sig = [NSString stringWithFormat:@"%.1f/%.1f/%.0f/%ld",
+                     boxW, labelW, _scrollSpeed, (long)_lineMode];
+    if (_marqueeLink && [sig isEqualToString:(_marqueeSig ?: @"")]) {
+        _label.frame = CGRectMake(_marqueeX, labelY, labelW, h);
+        return;
+    }
+    _marqueeSig = sig;
+    _marqueeBoxW = boxW; _marqueeLabelW = labelW;
+    _marqueeX = boxW;                 // 从视窗右侧外面进入（标准跑马灯：文字从左往右读，整体向左移）
+    if (!_marqueeLink) {
+        _marqueeLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(cacMarqueeTick:)];
+        // 30fps 足够顺滑；这是**常驻**动画，比 60fps 省一半电
+        _marqueeLink.preferredFramesPerSecond = 30;
+        [_marqueeLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+    _label.frame = CGRectMake(_marqueeX, labelY, labelW, h);
+}
+
+- (void)cacStopMarquee {
+    if (_marqueeLink) { [_marqueeLink invalidate]; _marqueeLink = nil; }
+    _marqueeSig = nil;
+    _marqueeX   = 0.0;
+}
+
+/// 每帧左移 `_scrollSpeed * dt`；文字尾巴完全出左边界后再空一个 gap，然后回到右侧重新进入。
+- (void)cacMarqueeTick:(CADisplayLink *)link {
+    // ★ 窗口被隐藏 / 总开关关了 / 用户关掉滚动 → 立刻停表（隐藏时白跑动画是最没意义的耗电）
+    if (!_box || _box.hidden || !_on || !_scrollOn) { [self cacStopMarquee]; return; }
+    CGFloat dt = link.duration;
+    if (!(dt > 0.0) || dt > 0.5) dt = 1.0 / 30.0;   // 掉帧 / 首次回调兜底
+    _marqueeX -= _scrollSpeed * dt;
+    CGFloat gap = 32.0;                             // 两轮之间的空档（约 0.8 秒）
+    if (_marqueeX <= -(_marqueeLabelW + gap)) _marqueeX = _marqueeBoxW;
+    CGRect f = _label.frame;
+    f.origin.x = _marqueeX;
+    _label.frame = f;
+}
+
+#pragma mark - ★ v0.9.58：四击语音播报（仿彩云天气那条白底播报气泡）
+
+/// 建气泡（只建一次，之后只改 frame / 文字）。
+- (void)cacBuildSpeakBar {
+    if (_speakBar) return;
+    if (!_win || !_box) return;
+    @try {
+        UIView *host = _box.superview;
+        if (!host) return;
+
+        _speakBar = [[UIView alloc] initWithFrame:CGRectZero];
+        _speakBar.backgroundColor = [UIColor colorWithWhite:0.98 alpha:1.0];
+        _speakBar.layer.cornerRadius = 23.0;
+        _speakBar.layer.shadowColor   = [UIColor blackColor].CGColor;
+        _speakBar.layer.shadowOpacity = 0.18;
+        _speakBar.layer.shadowRadius  = 9.0;
+        _speakBar.layer.shadowOffset  = CGSizeMake(0, 2.0);
+        // ★ 绝不吃触摸：它悬在卡片外面，一旦吃触摸就会挡住拖动 / 三击 / 四击
+        _speakBar.userInteractionEnabled = NO;
+        _speakBar.hidden = YES;
+
+        _speakCircle = [[UIView alloc] initWithFrame:CGRectZero];
+        _speakCircle.backgroundColor = [UIColor colorWithRed:0.851 green:0.961 blue:0.894 alpha:1.0];
+        _speakCircle.userInteractionEnabled = NO;
+        [_speakBar addSubview:_speakCircle];
+
+        _speakIcon = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _speakIcon.contentMode = UIViewContentModeScaleAspectFit;
+        _speakIcon.tintColor = [UIColor colorWithRed:0.204 green:0.780 blue:0.349 alpha:1.0];
+        if (@available(iOS 13.0, *)) _speakIcon.image = [UIImage systemImageNamed:@"speaker.wave.3.fill"];
+        _speakIcon.userInteractionEnabled = NO;
+        [_speakBar addSubview:_speakIcon];
+
+        _speakLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _speakLabel.numberOfLines = 1;
+        _speakLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _speakLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightMedium];
+        _speakLabel.textColor = [UIColor colorWithWhite:0.10 alpha:1.0];
+        _speakLabel.userInteractionEnabled = NO;
+        [_speakBar addSubview:_speakLabel];
+
+        // 与 _box 同一个父视图（rootViewController.view）→ 坐标可直接用 _box.frame 推算
+        [host addSubview:_speakBar];
+    } @catch (NSException *e) {}
+}
+
+/// 播报文案：优先用彩云的**分钟级降水描述**（「未来两小时不会下雨」这类口语化句子），
+/// 没有就自己拼一句（城市 + 天气 + 温度 + 今日高低温 + 湿度）。
+- (NSString *)cacSpeakText {
+    CACWeatherData *d = _data;
+    if (!d) return (_fetching ? @"天气还在路上，稍等一下" : @"天气暂时没取到，稍后再试");
+    if (d.minutely.length) return d.minutely;
+    NSMutableString *s = [NSMutableString string];
+    if (d.city.length) [s appendFormat:@"%@", d.city];
+    if (d.desc.length) [s appendFormat:@"当前%@，", d.desc];
+    else               [s appendString:@"，"];
+    [s appendFormat:@"%@°", @(d.temp)];
+    if (d.hasDaily)     [s appendFormat:@"，今日%@°~%@°", @(d.tmin), @(d.tmax)];
+    if (d.humidity > 0) [s appendFormat:@"，湿度%ld%%", (long)d.humidity];
+    return s.length ? s : @"天气数据还没准备好";
+}
+
+/// 「在悬浮窗**顶部**展示」：默认贴卡片上沿；上方空间不够（贴到状态栏了）就翻到卡片下沿。
+- (void)cacLayoutSpeakBar {
+    if (!_speakBar || !_speakLabel || !_box) return;
+    UIView *host = _speakBar.superview;
+    if (!host) return;
+    @try {
+        CGFloat h = 46.0;
+        CGFloat circle = 32.0, gapL = 7.0, gapC = 9.0, padR = 16.0;
+        CGFloat hostW = host.bounds.size.width;
+        // ★ 文字上限按屏宽算：气泡再长也不许顶出屏幕
+        CGFloat maxTextW = hostW - 40.0 - (gapL + circle + gapC + padR);
+        if (maxTextW < 40.0) maxTextW = 40.0;
+        CGSize ts = [_speakLabel sizeThatFits:CGSizeMake(maxTextW, h)];
+        CGFloat tw = ceil(MIN(ts.width, maxTextW));
+        if (tw < 8.0) tw = 8.0;
+        CGFloat w = gapL + circle + gapC + tw + padR;
+        if (w > hostW - 16.0) w = hostW - 16.0;
+
+        // ★ 用 _box.frame（不是 bounds）—— frame 已含 transform 效果，缩放后也能对齐卡片中心
+        CGFloat x = CGRectGetMidX(_box.frame) - w / 2.0;
+        if (x < 8.0) x = 8.0;
+        if (x + w > hostW - 8.0) x = hostW - 8.0 - w;
+        CGFloat y = CGRectGetMinY(_box.frame) - h - 8.0;
+        if (y < 34.0) y = CGRectGetMaxY(_box.frame) + 8.0;   // 上方挤不下 → 贴卡片下沿
+
+        _speakBar.frame = CGRectMake(x, y, w, h);
+        _speakBar.layer.cornerRadius = h / 2.0;
+        _speakCircle.frame = CGRectMake(gapL, (h - circle) / 2.0, circle, circle);
+        _speakCircle.layer.cornerRadius = circle / 2.0;
+        _speakIcon.frame   = CGRectMake(gapL + (circle - 17.0) / 2.0, (h - 17.0) / 2.0, 17.0, 17.0);
+        _speakLabel.frame  = CGRectMake(gapL + circle + gapC, 0.0, tw, h);
+    } @catch (NSException *e) {}
+}
+
+- (void)cacShowSpeak {
+    [self cacBuildSpeakBar];
+    if (!_speakBar || !_speakLabel || !_box) return;
+    _speakLabel.text = [self cacSpeakText];
+    [self cacLayoutSpeakBar];
+    _speakBar.hidden = NO;
+    _speakBar.alpha  = 0.0;
+    [UIView animateWithDuration:0.18 animations:^{ _speakBar.alpha = 1.0; }];
+
+    // 4 秒后淡出。★ 连续四击时用 token 让旧定时器失效 —— 否则第二次播报会被
+    // 第一次的定时器提前收走（表现为「点了四击但气泡一闪就没」）。
+    _speakToken++;
+    NSUInteger my = _speakToken;
+    __weak CACWeather *ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        CACWeather *ss = ws;
+        if (!ss) return;
+        if (ss->_speakToken != my) return;
+        [UIView animateWithDuration:0.35 animations:^{ ss->_speakBar.alpha = 0.0; }
+                         completion:^(BOOL fin){ ss->_speakBar.hidden = YES; }];
+    });
+}
+
+- (void)cacQuadTap:(UITapGestureRecognizer *)g {
+    @try {
+        if (g.state != UIGestureRecognizerStateEnded) return;
+        if (!_quadSpeak) return;
+        [self cacShowSpeak];
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 定位（九宫格 + 边距 + 拖动覆盖）
+
+- (void)cacPositionInHost:(UIView *)host {
+    // ★ v0.9.38：手指按住期间绝不重定位（理由见 ivar 处注释）
+    if (_dragging) return;
+    if (!host) return;
+    CGSize hs = host.bounds.size;
+    if (hs.width < 1 || hs.height < 1) return;
+    // ★ v0.9.58：整体缩放走的是 transform ⇒ `_box.bounds` **不会变**，
+    //   而屏幕上看到的尺寸是 bounds × _scale。夹边界 / 九宫格边距都必须按**视觉**尺寸算，
+    //   否则放大后的卡片会被允许贴到屏幕外（边上留白也算少）。
+    CGFloat sc = (_scale > 0.01) ? _scale : 1.0;
+    CGFloat w = _box.bounds.size.width * sc, h = _box.bounds.size.height * sc;
+    // ★ v0.9.39：旋转 90° 后**视觉**宽高互换 —— 夹边界必须按视觉尺寸算，否则会露出屏幕外
+    if (fabs(_rotAngle) > 0.01) { CGFloat t = w; w = h; h = t; }
+
+    CGPoint c;
+    if (_hasSaved) {
+        c = CGPointMake(_savedCenter.x * hs.width, _savedCenter.y * hs.height);
+    } else {
+        CGFloat cx;
+        switch (_posH) {
+            case 0:  cx = _marginX + w / 2.0; break;
+            case 1:  cx = hs.width / 2.0;      break;
+            default: cx = hs.width - _marginX - w / 2.0; break;
+        }
+        CGFloat cy;
+        switch (_posV) {
+            case 0:  cy = _marginY + h / 2.0;             break;
+            case 1:  cy = hs.height / 2.0;                break;
+            default: cy = hs.height - _marginY - h / 2.0; break;
+        }
+        c = CGPointMake(cx, cy);
+    }
+
+    // ★ 微调：叠加在九宫格 / 拖动记忆之上（向左负、向右正；向上负、向下正）
+    c.x += _leftRight;
+    c.y += _upDown;
+
+    CGFloat hw = w / 2.0, hh = h / 2.0;
+    if (c.x < hw) c.x = hw;
+    if (c.x > hs.width  - hw) c.x = hs.width  - hw;
+    if (c.y < hh + 20) c.y = hh + 20;
+    if (c.y > hs.height - hh) c.y = hs.height - hh;
+    _box.center = c;
+}
+
+#pragma mark - 刷新
+
+- (void)update {
+    @try {
+        if (!_on) { [self teardown]; return; }
+        // ★ 天气图层只属于桌面进程（SpringBoard）。其它被注入进程（各 App / 设置）一律不建窗口，
+        //   从根本上杜绝「SpringBoard 天气窗 + 前台 App 天气窗」叠在一起的重复图层，
+        //   这也是「天气只在桌面显示」的硬性保证（与是否关掉「仅在主屏幕显示」无关）。
+        if (!CACSharedProcessIsSpringBoard()) { [self teardown]; return; }
+        [self cacBuildIfNeeded];
+        if (!_box || !_label) return;
+        // ★ v0.9.41：三击关闭后保持隐藏（respring 或总开关关一下再开即恢复）
+        if (_closedByTap) {
+            _box.hidden = YES; if (_win) _win.hidden = YES;
+            [self cacDbg:@"hidden: closedByTap=1"];
+            return;
+        }
+        [self cacDbg:@"update on=%d win=%p box=%p label=%p SB=%d city=%@ gps=%.4f,%.4f",
+            _on, _win, _box, _label, CACSharedProcessIsSpringBoard(), _city, _gpsLat, _gpsLon];
+
+        // 阴影（两种模式共用）
+        _label.layer.shadowColor   = [UIColor blackColor].CGColor;
+        _label.layer.shadowRadius  = 1.0;
+        _label.layer.shadowOpacity = 0.9;
+        _label.layer.shadowOffset  = CGSizeZero;
+        _label.layer.masksToBounds = NO;
+
+        // 调试边框
+        if (_debugBorder) {
+            _box.layer.borderWidth = 1.0;
+            _box.layer.borderColor = [UIColor redColor].CGColor;
+        } else {
+            _box.layer.borderWidth = 0.0;
+            _box.layer.borderColor = nil;
+        }
+
+        // 文本 + 背景 + 尺寸（DSL / 默认两模式）
+        [self cacApplyText];
+
+        // ★ v0.9.39：窗口尺寸跟随当前场景 —— 横竖屏切换 / 分屏 / 外接屏变化时自动适配，
+        //   否则窗口还停在旧 bounds 上，挂件会「跑偏 / 被裁掉」。
+        @try {
+            UIWindowScene *wsNow = [self cacWindowScene];
+            if (_win && wsNow && !CGRectEqualToRect(_win.frame, wsNow.coordinateSpace.bounds))
+                _win.frame = wsNow.coordinateSpace.bounds;
+        } @catch (NSException *e) {}
+
+        // ★ v0.9.39：横屏显示模式 —— 让内容相对**用户身体**保持正立。
+        //   桌面被系统锁竖屏时 UI 不会转，用户把手机横过来内容就是躺倒的；
+        //   这里算出补偿角补上（界面已跟随设备转过时补偿角自然为 0，不会双重旋转）。
+        @try {
+            CGFloat rot = 0.0;
+            if (_landscape) {
+                UIInterfaceOrientation ui = UIInterfaceOrientationPortrait;
+                @try { ui = _win.windowScene.interfaceOrientation; } @catch (NSException *e) {}
+                rot = CACFloatUprightAngle(ui);
+            }
+            _rotAngle = rot;
+            // ★ v0.9.58：整体缩放与横屏旋转叠在同一个 transform 上。
+            //   均匀缩放与旋转可交换，顺序无关；_scale==1.0 时退化成纯旋转（与旧版一致）。
+            //   圆角 / 内边距 / 图标 / 背景会一起放大 —— 这才是「整体缩放」的语义。
+            CGAffineTransform tr = CGAffineTransformMakeRotation(_rotAngle);
+            if (fabs(_scale - 1.0) > 0.001)
+                tr = CGAffineTransformConcat(tr, CGAffineTransformMakeScale(_scale, _scale));
+            _box.transform = tr;
+        } @catch (NSException *e) {}
+
+        [self cacMaybeFetch];
+
+        // 锁屏隐藏
+        BOOL locked = NO;
+        @try { locked = (_hideOnLock && CACWeatherLockScreenVisible()); } @catch (NSException *e) {}
+
+        // ★ 「仅在桌面显示」：判据是「**前台有没有 App**」（见 CACFloatingShared.h）。
+        //   老写法 `!CACSharedProcessIsSpringBoard()` 判的是「本进程是不是 App」——
+        //   而天气窗 v0.9.37 起只跑在 SpringBoard，这个条件恒为假 ⇒ 开关形同虚设。
+        BOOL inApp = NO;
+        @try { inApp = (_hideInApp && CACFloatAppIsFrontmost()); } @catch (NSException *e) {}
+        if (locked || inApp) {
+            [self cacDbg:@"hidden: locked=%d inApp=%d hideOnLock=%d hideInApp=%d front=%@",
+                locked, inApp, _hideOnLock, _hideInApp, CACFloatFrontDiag()];
+            _box.hidden = YES; if (_win) _win.hidden = YES; return;
+        }
+
+        _box.hidden = NO;
+        UIView *host = _box.superview;
+        [self cacPositionInHost:host];
+        [self cacDbg:@"shown box=(%.0f,%.0f) host=(%.0fx%.0f) data=%@",
+            _box.center.x, _box.center.y, host.bounds.size.width, host.bounds.size.height,
+            _data ? _data.city : @"(none)"];
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - 取数（open-meteo，免密钥，跨进程缓存，内部节流）
+
+- (void)cacMaybeFetch {
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+
+    // ── ★ v0.9.57：取数卡死自愈 ──────────────────────────────────────
+    //   _fetching 是本法开头那道总闸。只要有任何一条网络回调**没回来**
+    //   （进程被挂起 / 系统掐断连接 / 服务端不响应 / weak self 变 nil 提前 return），
+    //   它就永远是 YES —— 于是**之后永远不再取数**，悬浮窗定格在「天气加载中…」。
+    //   这是「自动获取还是容易失败、一直显示天气加载中」的真身（第一个）。
+    //   这里给整轮取数一个硬上限：超过 25 秒一律强制复位并标失败，
+    //   下一拍就能重新发起（配合 90 秒限速闸，不会变成死循环打网络）。
+    if (_fetching && _fetchStartTs > 0 && (now - _fetchStartTs) > 25.0) {
+        [self cacAlways:@"[fetch] 超过 25 秒未回调 → 强制复位（避免永久卡在『加载中』）"];
+        _fetching    = NO;
+        _fetchFailed = YES;
+        _fetchErr    = @"网络超时，稍后自动重试";
+    }
+    if (_fetching) return;
+    NSString *city = (_city.length ? _city : @"北京");
+    NSInteger refresh = _refreshMin; if (refresh < 1) refresh = 1;
+
+    // ── 位置身份判定（★ v0.9.56 重构的核心）────────────────────────────
+    //   两种来源二选一，**不再靠「城市名是否相等」这种脆弱判据**：
+    //     · 自动定位（_locMode==0）：用 GPS/IP 坐标。只要坐标还在、还是这一对，就一直有效；
+    //     · 手动城市（_locMode==1）：用城市名地理编码。名字一变就必须重新解析。
+    //   ★ 老代码的坑：从不清理 _cachedLat —— 用户把城市从「北京」改成「上海」后，
+    //     地理编码链路第一句 `if (_cachedLat > 0) { then(); }` 直接短路，
+    //     拿**北京的坐标**去取数、还显示成北京 —— 这就是「定位一直不对」的真身。
+    //   ★ 另外还要求「城市名没被手动改过」：GPS/IP 写坐标时会同时把 weatherCity 与
+    //     weatherGpsCity 写成**同一个名字**；之后用户若在「城市」输入框里直接改掉 weatherCity，
+    //     两者就不再一致 —— 那说明用户要手动指定城市，自动定位必须让位。
+    //     （这条兜住了「城市输入框改完却不生效」：那条路不会经过设置里的按钮，改不到 weatherLocMode。）
+    BOOL gpsOverridden = (_gpsCity.length > 0) && ![_city isEqualToString:_gpsCity];
+    BOOL autoLoc = (_locMode == 0) && (_gpsLat > 0.000001) && (_gpsLon > 0.000001)
+                   && !gpsOverridden;
+
+    // ── ★ v0.9.57：自动定位的 IP 兜底（异步补一次，**不阻塞本轮**）────────
+    //   真身份：用户选的是「自动定位」，但 GPS 坐标从来就没拿到过（_gpsLat == 0）。
+    //   老代码在这种情况下一声不吭地退化成「拿手动城市名（默认北京）取天气」——
+    //   用户看到的就是「自动获取还是容易失败」：其实定位压根没发生，
+    //   画的是默认城市，城市名再查不到就一直加载中。
+    //   现在 tweak 自己在后台补一次 IP 定位（不必用户再去设置里点按钮），
+    //   拿到城市/坐标后写回偏好并触发一次刷新。
+    //   ★ 刻意**不 return**：本轮仍按现有城市名取一遍数，保证有天气可看、不白屏；
+    //     等 IP 结果回来再覆盖成真实位置（下一拍就生效）。
+    //   ★ 触发条件里那两条「城市还是占位值 / 城市与上次定位结果一致」非常关键：
+    //     城市输入框改 weatherCity 时**不会**改 weatherLocMode（那条路不经过按钮），
+    //     所以单看 _locMode 无法区分「用户要自动定位」和「用户在输入框里指定了城市」。
+    //     若不加限制，用户手动填了「上海」却被 IP 兜底改写成本地城市 —— 比加载中还糟。
+    BOOL cityIsPlaceholder = (_city.length == 0) || [_city isEqualToString:@"北京"];
+    BOOL cityIsFromLoc    = (_gpsCity.length > 0) && [_city isEqualToString:_gpsCity];
+    if (_locMode == 0 && !(_gpsLat > 0.000001) && !_ipLocating
+        && (cityIsPlaceholder || cityIsFromLoc)
+        && (now - _lastIpTryTs) > 120.0) {
+        _lastIpTryTs = now;
+        [self cacIpLocate];
+    }
+    BOOL locValid;
+    if (autoLoc) {
+        locValid = (_cachedLat > 0 && _cachedLon > 0) && _locFromGPS
+                   && fabs(_cachedLat - _gpsLat) < 0.00001
+                   && fabs(_cachedLon - _gpsLon) < 0.00001;
+    } else {
+        locValid = (_cachedLat > 0 && _cachedLon > 0) && !_locFromGPS
+                   && _geoCity.length > 0 && [_geoCity isEqualToString:city];
+    }
+    if (!locValid) {                       // 坐标不属于「当前该用的位置」→ 立刻作废
+        _cachedLat = 0; _cachedLon = 0;
+        _cachedCity = nil; _district = nil; _geoCity = nil; _locFromGPS = NO;
+        // ★ v0.9.56：旧位置的数据也一起丢掉 —— 否则换城市后、新数据回来前，
+        //   悬浮窗会短暂画着**上一个城市**的天气（看着就像「改了没生效」）。
+        _data = nil;
+    }
+
+    BOOL srcMatch = (_data && _data.src == (NSInteger)(_caiyunOn ? 1 : 0));
+    BOOL ageOK    = (_data && fabs(now - _data.ts) < (NSTimeInterval)refresh * 60.0);
+    if (locValid && ageOK && srcMatch) return;     // 位置对 + 数据新 + 源一致 → 什么都不用做
+
+    // ── 限速闸（★ 取代 v0.9.55 的「解析失败就永久上锁」）───────────────
+    //   旧做法第一次没查到坐标就把这个城市永久锁死、网络恢复也不重试 ——
+    //   用户看到的就是「天气一直加载中」。现在失败后 90 秒再试：自愈，且不会每秒打网络。
+    NSTimeInterval gap = (locValid && srcMatch) ? (NSTimeInterval)refresh * 60.0 : 90.0;
+    if (_lastTryTs > 0 && (now - _lastTryTs) < gap) return;
+    _lastTryTs    = now;
+    _fetchStartTs = now;   // ★ v0.9.57：本轮取数起始时间（卡死自愈用，见方法开头）
+    _caiyunFellBack = NO;
+
+    // ── 自动定位：坐标本来就绪，直接用（整条地理编码链路都跳过）────────
+    if (autoLoc) {
+        // ★ v0.9.57：老代码这条分支**忘了把 _fetching 置 YES** → 取数途中悬浮窗
+        //   既不显示「加载中」，也挡不住并发重复请求。补上。
+        _fetching   = YES;
+        _cachedLat  = _gpsLat;
+        _cachedLon  = _gpsLon;
+        _locFromGPS = YES;
+        _geoCity    = city;
+        _cachedCity = (_gpsCity.length ? _gpsCity : city);
+        [self cacAlways:@"[loc] 自动定位 (%.4f,%.4f) 显示名=%@", _gpsLat, _gpsLon, _cachedCity];
+        [self cacFetchNow];
+        return;
+    }
+
+    _fetching = YES;
+    __weak typeof(self) w = self;
+    if (!locValid) [self cacGeocode:city then:^{ [w cacFetchNow]; }];
+    else           [w cacFetchNow];
+}
+#pragma mark - 地理编码（★ v0.9.56：坐标即真理，三级兜底）
+//
+//  ★ v0.9.56 重构要点：
+//    · 「位置身份」判定集中在上面的 cacMaybeFetch（坐标属不属于当前该用的位置），
+//      换城市 / 换定位方式时**立刻作废旧坐标**，不再拿上一个城市的坐标去取数；
+//    · 拿到的坐标会随天气一起写进跨进程缓存文件（含 fromgps 标记），下次直接复用，
+//      省掉整条地理编码链路 —— 那正是「小城市取不到天气」卡住的那一步；
+//    · 失败不再永久上锁，由 90 秒限速闸兜住，恢复网络后自愈。
+//
+//  为什么必须改：open-meteo 的 geocoding **查不到国内小城市/县城**。
+//  实测（2026-10）：蕲春 / 苍南 / 仙游 / 鹿邑 全部返回空（只有 generationtime_ms），
+//  只有温岭这种能查到。查不到坐标 → 根本没走到取天气那一步 → 用户看到的就是
+//  「小城市取不到天气」「换成彩云 API 也还是取不到」（彩云只负责天气，坐标还是它给的）。
+//  现在改成三级兜底，前两级都不用密钥：
+//    ① 彩云地名搜索 /v2/place —— 实测小城市全覆盖，且**不校验 token**；
+//    ② open-meteo geocoding —— 原逻辑，国际/大城市仍然好用；
+//    ③ Apple CLGeocoder —— 系统自带，国内覆盖好，最后兜底。
+
+/// 去掉行政区后缀（市/县/区/省…）。
+/// 彩云地名搜索**认不出带后缀的写法**（实测「温岭市」→ 空、「温岭」→ 命中），
+/// 而用户手动输入几乎都会带「市/县」，所以第一轮失败后要拿去掉后缀的再查一次。
+/// 削完至少留 2 个字（「郏县」削完只剩「郏」→ 太短，不削）。
+static NSString *CACGeoStripSuffix(NSString *s) {
+    NSString *t = [s stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (t.length == 0) return t;
+    NSArray<NSString *> *suf = @[@"特别行政区", @"自治区", @"自治县", @"自治州",
+                                 @"地区", @"省", @"市", @"县", @"区", @"州", @"盟", @"旗"];
+    for (NSString *x in suf) {
+        if ([t hasSuffix:x] && (t.length - x.length) >= 2)
+            return [t substringToIndex:t.length - x.length];
+    }
+    return t;
+}
+
+/// 从彩云 formatted_address（如「中国 湖北省 黄冈市 蕲春」）拆出 (城市, 区县)。
+/// 末段 = 地名本身；倒数第二段 = 上级市/州（用来填「显示区县名称」）。
+static void CACGeoFromAddress(NSString *addr, NSString **outCity, NSString **outDistrict) {
+    if (outCity)     *outCity = nil;
+    if (outDistrict) *outDistrict = nil;
+    if (![addr isKindOfClass:[NSString class]] || addr.length == 0) return;
+    NSMutableArray<NSString *> *ps = [NSMutableArray array];
+    for (NSString *p in [addr componentsSeparatedByString:@" "]) {
+        NSString *q = [p stringByTrimmingCharactersInSet:
+                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (q.length) [ps addObject:q];
+    }
+    if (ps.count == 0) return;
+    if (outCity) *outCity = ps.lastObject;
+    if (outDistrict && ps.count >= 2) {
+        NSString *d = ps[ps.count - 2];
+        if (![d isEqualToString:@"中国"] && ![d isEqualToString:ps.lastObject])
+            *outDistrict = d;
+    }
+}
+
+// ★ v0.9.57：地理编码从「三级串行」改成「三路并发竞速」。
+//
+//  老链路 cacGeoChain（本轮已删除）是**串行**的：
+//      彩云原样(12s 超时) → 彩云去后缀(12s) → open-meteo(15s) → Apple CLGeocoder
+//  一级一级排队等，最坏能把用户晾 40~50 秒；而这期间 _fetching 一直是 YES，
+//  悬浮窗全程只显示「天气加载中…」——「自动获取容易失败 + 一直加载中」就是这么来的。
+//
+//  这三路其实互不依赖，**同时问、谁先给出坐标就用谁**即可：
+//    · 彩云地名搜索 /v2/place —— 国内小城市覆盖最好、不校验 token；
+//    · Apple CLGeocoder     —— 系统级、国内覆盖好、通常 1~2 秒就回；
+//    · open-meteo geocoding —— 国际 / 大城市好用。
+//  最坏耗时从 ~45 秒压到 ~5 秒（单级超时也一并缩到 5 秒）。
+//  再叠一道 10 秒硬超时：不管哪一路不回调，都保证收口，绝不再挂死。
+- (void)cacGeocode:(NSString *)city then:(void (^)(void))then {
+    if (_cachedLat > 0 && _cachedLon > 0) { if (then) then(); return; }
+
+    __block BOOL settled = NO;
+    __block NSInteger pending = 3;      // 彩云链（两步算一路）/ Apple / open-meteo
+    __weak typeof(self) w = self;
+
+    // 收口：只允许成功一次（多路同时命中时，后来者直接忽略）
+    void (^settle)(void) = ^{
+        @synchronized (@"cacGeoRace") {
+            if (settled) return;
+            settled = YES;
+        }
+        CACWeather *s = w; if (!s) return;
+        if (then) then();
+    };
+
+    // 单路完成：拿到坐标立刻收口；没拿到就计数减一，三路都跑完仍没坐标才收口
+    // （收口后的 then 会走 cacFetchNow，那里会按「坐标为空」判失败并给出原因）
+    void (^oneDone)(void) = ^{
+        CACWeather *s = w; if (!s) return;
+        if (s->_cachedLat > 0 && s->_cachedLon > 0) { settle(); return; }
+        BOOL empty = NO;
+        @synchronized (@"cacGeoRace") {
+            pending--;
+            empty = (pending <= 0);
+        }
+        if (empty) settle();
+    };
+
+    // ① 彩云地名搜索：先按原样问，没命中再拿「去掉行政后缀」的名字问一次（同属一路）
+    [self cacGeoCaiyun:city then:^{
+        CACWeather *s = w; if (!s) return;
+        BOOL did = NO;
+        @synchronized (@"cacGeoRace") { did = settled; }
+        if (did) return;
+        if (s->_cachedLat > 0 && s->_cachedLon > 0) { settle(); return; }
+        NSString *st = CACGeoStripSuffix(city);
+        if (st.length == 0 || [st isEqualToString:city]) { oneDone(); return; }
+        [s cacAlways:@"[geo] 彩云未命中 → 去后缀重试：%@ → %@", city, st];
+        [s cacGeoCaiyun:st then:oneDone];
+    }];
+    // ② Apple CLGeocoder：与彩云同时发（系统级，通常最快）
+    [self cacGeoApple:city then:oneDone];
+    // ③ open-meteo geocoding：也同时发
+    [self cacGeoOpenMeteo:city then:oneDone];
+
+    // ④ 硬超时（10 秒）：三路都不回调（例如 CLGeocoder 无响应）也必须收口。
+    //    否则 _fetching 会一直挂住 —— 那正是「一直加载中」的成因。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BOOL did = NO;
+        @synchronized (@"cacGeoRace") { did = settled; }
+        if (did) return;
+        CACWeather *s = w; if (!s) return;
+        [s cacAlways:@"[geo] 10 秒硬超时收口（坐标%@）",
+            (s->_cachedLat > 0 ? @"已拿到" : @"仍为空，本轮判失败")];
+        settle();
+    });
+}
+
+/// ① 彩云地名搜索（免密钥、不校验 token，国内市县覆盖最好）
+- (void)cacGeoCaiyun:(NSString *)q0 then:(void (^)(void))next {
+    NSString *q = [q0 stringByAddingPercentEncodingWithAllowedCharacters:
+                       [NSCharacterSet URLQueryAllowedCharacterSet]];
+    if (q.length == 0) { if (next) next(); return; }
+    NSString *tok = [self cacCaiyunToken];
+    NSString *u = [NSString stringWithFormat:@"%@?query=%@&token=%@",
+                   kCACCaiyunPlaceAPI, q, (tok ?: @"")];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:u]
+                                        cachePolicy:NSURLRequestReloadIgnoringCacheData
+                                    timeoutInterval:5];
+    __weak typeof(self) w = self;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:req
+        completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        CACWeather *strong = w;
+        if (!strong) return;
+        @try {
+            if (d.length) {
+                id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                id p0 = CACWeatherArrObj([j objectForKey:@"places"], 0);
+                if (p0) {
+                    id loc = CACWeatherPath(p0, @"location");
+                    double lat = CACWeatherDblDef(loc, @"lat", 0);
+                    double lng = CACWeatherDblDef(loc, @"lng", 0);
+                    if (lat != 0 && lng != 0) {
+                        strong->_cachedLat = lat;
+                        strong->_cachedLon = lng;
+                        NSString *nm = nil, *dt = nil;
+                        CACGeoFromAddress(CACWeatherStr(p0, @"formatted_address"), &nm, &dt);
+                        strong->_cachedCity = (nm.length ? nm : q0);
+                        strong->_geoCity    = q0;          // ★ 记住“为哪个输入名解析的”
+                        strong->_locFromGPS = NO;          // ★ v0.9.56：坐标来自城市名解析
+                        if (dt.length) strong->_district = dt;
+                        [strong cacAlways:@"[geo] 彩云命中 %@ → %@ (%.4f,%.4f)",
+                            q0, strong->_cachedCity, lat, lng];
+                    }
+                }
+            }
+        } @catch (NSException *ex) {}
+        if (next) next();
+    }];
+    [task resume];
+}
+
+/// ② open-meteo 地理编码（原逻辑；国际 / 大城市 OK，国内小城市常查不到）
+- (void)cacGeoOpenMeteo:(NSString *)city then:(void (^)(void))next {
+    NSString *q = [city stringByAddingPercentEncodingWithAllowedCharacters:
+                       [NSCharacterSet URLQueryAllowedCharacterSet]];
+    if (q.length == 0) { if (next) next(); return; }
+    NSString *u = [NSString stringWithFormat:
+        @"https://geocoding-api.open-meteo.com/v1/search?name=%@&count=1&language=zh&format=json", q];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:u]
+                                         cachePolicy:NSURLRequestReloadIgnoringCacheData
+                                     timeoutInterval:5];
+    __weak typeof(self) w = self;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:req
+        completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        CACWeather *strong = w;
+        if (!strong) return;
+        @try {
+            if (d.length) {
+                id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                NSArray *res = [j valueForKeyPath:@"results"];
+                if (res.count) {
+                    id o = res[0];
+                    double lat = [[o valueForKey:@"latitude"] doubleValue];
+                    double lon = [[o valueForKey:@"longitude"] doubleValue];
+                    NSString *nm = [o valueForKey:@"name"];
+                    NSString *a1 = [o valueForKey:@"admin1"];
+                    NSString *a2 = [o valueForKey:@"admin2"];
+                    if (lat != 0 && lon != 0) {
+                        strong->_cachedLat  = lat;
+                        strong->_cachedLon  = lon;
+                        strong->_cachedCity = (nm.length ? nm : city);
+                        strong->_geoCity    = city;        // ★
+                        strong->_locFromGPS = NO;          // ★ v0.9.56：坐标来自城市名解析
+                        // 区县：优先 admin2（不同于城市名），否则 admin1（不同于城市名）
+                        NSMutableString *dd = [NSMutableString string];
+                        if ([a2 isKindOfClass:[NSString class]] && a2.length && ![a2 isEqualToString:nm])
+                            [dd appendString:a2];
+                        if ([a1 isKindOfClass:[NSString class]] && a1.length &&
+                            ![a1 isEqualToString:nm] && ![a1 isEqualToString:a2]) {
+                            if (dd.length) [dd appendString:@" "];
+                            [dd appendString:a1];
+                        }
+                        strong->_district = dd;
+                        [strong cacAlways:@"[geo] open-meteo 命中 %@ → %@ (%.4f,%.4f)",
+                            city, strong->_cachedCity, lat, lon];
+                    }
+                }
+            }
+        } @catch (NSException *ex) {}
+        if (next) next();
+    }];
+    [task resume];
+}
+
+/// ③ Apple CLGeocoder（系统自带，国内覆盖好；最后兜底）
+- (void)cacGeoApple:(NSString *)city then:(void (^)(void))next {
+    __weak typeof(self) w = self;
+    @try {
+        CLGeocoder *g = [[CLGeocoder alloc] init];
+        [g geocodeAddressString:city completionHandler:^(NSArray<CLPlacemark *> *pm, NSError *err) {
+            CACWeather *strong = w;
+            if (!strong) return;
+            @try {
+                CLPlacemark *p = pm.firstObject;
+                if (p && p.location) {
+                    CLLocationCoordinate2D c = p.location.coordinate;
+                    if (c.latitude != 0 && c.longitude != 0) {
+                        strong->_cachedLat  = c.latitude;
+                        strong->_cachedLon  = c.longitude;
+                        strong->_cachedCity = p.locality ?: (p.administrativeArea ?: city);
+                        strong->_geoCity    = city;    // ★
+                        strong->_locFromGPS = NO;      // ★ v0.9.56：坐标来自城市名解析
+                        NSString *dt = p.subLocality ?: p.administrativeArea;
+                        if ([dt isKindOfClass:[NSString class]] && dt.length &&
+                            ![dt isEqualToString:strong->_cachedCity])
+                            strong->_district = dt;
+                        [strong cacAlways:@"[geo] CLGeocoder 命中 %@ → %@ (%.4f,%.4f)",
+                            city, strong->_cachedCity, c.latitude, c.longitude];
+                    }
+                } else {
+                    [strong cacAlways:@"[geo] CLGeocoder 未命中 city=%@ err=%@",
+                        city, err ? err.localizedDescription : @"(无)"];
+                }
+            } @catch (NSException *ex) {}
+            if (next) next();
+        }];
+    } @catch (NSException *e) {
+        [self cacAlways:@"[geo] CLGeocoder 抛异常：%@", e];
+        if (next) next();
+    }
+}
+
+#pragma mark - ★ v0.9.57：tweak 侧 IP 定位兜底
+
+//  为什么必须内置在 tweak 里：设置面板那套 IP 定位要用户**手动点按钮**才跑。
+//  而用户在设置里选了「自动定位（GPS）」之后，SpringBoard 里的 CLLocationManager
+//  经常根本给不出坐标（授权未决 / 定位服务只对 App 可用 / 无 SIM / 系统掐断），
+//  _gpsLat 永远是 0 → 「自动定位」实际上从没发生过：老代码会一声不吭地
+//  退化成「拿手动城市名（默认北京）取天气」，用户看到的就是
+//  「自动获取还是容易失败」——画的是默认城市，城市名再查不到就一直加载中。
+//  这里让天气模块**自己**补一次 IP 定位，拿到城市 / 坐标就直接取天气。
+//
+//  接口与设置面板一致（前几个国内可直连），但只保留 4 个、超时压到 5 秒 ——
+//  这是无人值守的兜底链路，不能拖住刷新节奏。
+
+/// 从 IP 接口返回的字典里按候选键取第一个非空字符串
+static NSString *CACIpPickStr(NSDictionary *d, NSArray<NSString *> *keys) {
+    if (![d isKindOfClass:[NSDictionary class]]) return nil;
+    for (NSString *k in keys) {
+        id v = d[k];
+        if ([v isKindOfClass:[NSString class]] && [(NSString *)v length]) return (NSString *)v;
+    }
+    return nil;
+}
+
+/// 从 IP 接口返回的字典里按候选键取第一个非零数值
+static double CACIpPickDbl(NSDictionary *d, NSArray<NSString *> *keys) {
+    if (![d isKindOfClass:[NSDictionary class]]) return 0.0;
+    for (NSString *k in keys) {
+        id v = d[k];
+        if ([v isKindOfClass:[NSNumber class]]) return [(NSNumber *)v doubleValue];
+        if ([v isKindOfClass:[NSString class]]) {
+            double x = [(NSString *)v doubleValue];
+            if (x != 0.0) return x;
+        }
+    }
+    return 0.0;
+}
+
+/// 去掉行政后缀（IP 接口常回「深圳市」「广东省」，带后缀去查天气会查不到）
+static NSString *CACIpStripSuffix(NSString *s) {
+    NSString *t = [s stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (t.length == 0) return t;
+    for (NSString *x in @[@"特别行政区", @"自治区", @"省", @"市", @"区", @"县", @"州"]) {
+        if ([t hasSuffix:x] && (t.length - x.length) >= 2)
+            return [t substringToIndex:t.length - x.length];
+    }
+    return t;
+}
+
+- (void)cacIpLocate {
+    if (_ipLocating) return;
+    _ipLocating = YES;
+    [self cacAlways:@"[iploc] 自动定位兜底：GPS 坐标为空 → 试 IP 定位"];
+    NSArray<NSString *> *eps = @[
+        @"https://whois.pconline.com.cn/ipJson.jsp?ip=&json=true",   // 国内最准（返回 GBK）
+        @"https://realip.cc/",                                        // 国内可直连，带经纬度
+        @"https://ipwhois.app/json/?format=json",                      // 带经纬度
+        @"https://ipapi.co/json/",                                     // 带经纬度
+    ];
+    [self cacIpTry:eps idx:0];
+}
+
+- (void)cacIpTry:(NSArray<NSString *> *)eps idx:(NSUInteger)i {
+    if (i >= eps.count) {
+        _ipLocating  = NO;
+        _fetchFailed = YES;
+        _fetchErr    = @"定位失败，请检查网络或手动选城市";
+        [self cacAlways:@"[iploc] %lu 个 IP 接口全部失败", (unsigned long)eps.count];
+        __weak typeof(self) w = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CACWeather *s = w; if (s) [s update];
+        });
+        return;
+    }
+    NSString *urlStr = eps[i];
+    NSURL *u = [NSURL URLWithString:urlStr];
+    if (!u) { [self cacIpTry:eps idx:i + 1]; return; }
+
+    NSURLRequest *req = [NSURLRequest requestWithURL:u
+                                        cachePolicy:NSURLRequestReloadIgnoringCacheData
+                                    timeoutInterval:5];
+    __weak typeof(self) w = self;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:req
+        completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        CACWeather *strong = w;
+        if (!strong) return;
+        BOOL ok = NO;
+        @try {
+            if (d.length) {
+                // pconline 返回 GBK，其余是 UTF-8；两种都试
+                NSString *raw = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+                if (!raw) raw = [[NSString alloc] initWithData:d encoding:0x80000632];   // GBK
+                if (raw.length) {
+                    // 有的接口（pconline）会包一层 `if(window.IPCallBack){IPCallBack({...});}`，
+                    // 掐出最外层大括号内的 JSON 再解析
+                    NSString *js = raw;
+                    NSRange ob = [raw rangeOfString:@"{"];
+                    NSRange cb = [raw rangeOfString:@"}" options:NSBackwardsSearch];
+                    if (ob.location != NSNotFound && cb.location != NSNotFound && cb.location > ob.location)
+                        js = [raw substringWithRange:NSMakeRange(ob.location, cb.location - ob.location + 1)];
+
+                    id j = [NSJSONSerialization JSONObjectWithData:
+                                [js dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                    NSDictionary *jd = [j isKindOfClass:[NSDictionary class]] ? (NSDictionary *)j : nil;
+
+                    NSString *city = CACIpPickStr(jd, @[@"city", @"city_name", @"cityName",
+                                                        @"pro", @"province", @"region"]);
+                    double lat = CACIpPickDbl(jd, @[@"latitude", @"lat"]);
+                    double lon = CACIpPickDbl(jd, @[@"longitude", @"lon", @"lng"]);
+                    BOOL hasCoord = (lat != 0.0 && lon != 0.0);
+
+                    if (city.length || hasCoord) {
+                        NSString *nm = CACIpStripSuffix(city.length
+                                        ? city
+                                        : [NSString stringWithFormat:@"%.3f,%.3f", lat, lon]);
+                        strong->_gpsCity = [nm copy];
+                        // ★ 必须**同时**更新内存里的 _city：cacMaybeFetch 判「自动定位」时要
+                        //   求 `_city == _gpsCity`（不一致就认定用户手动改过城市、自动定位让位）。
+                        //   只写 _gpsCity 不改 _city 的话，IP 定位刚成功就被判成「被手动覆盖」，
+                        //   整条兜底白做 —— 这是容易漏的一步。
+                        strong->_city    = [nm copy];
+                        strong->_gpsLat  = hasCoord ? lat : 0;
+                        strong->_gpsLon  = hasCoord ? lon : 0;
+                        strong->_ipLocating = NO;
+                        strong->_lastTryTs  = 0;      // 放行：下一拍立刻按真位置取数
+                        strong->_lastIpTryTs = [NSDate timeIntervalSinceReferenceDate];
+                        // 同步落盘：设置面板能显示这个城市，冷启动也能直接复用
+                        [strong cacWritePref:nm            forKey:@"weatherCity"];
+                        [strong cacWritePref:nm            forKey:@"weatherGpsCity"];
+                        [strong cacWritePref:@(hasCoord ? lat : 0) forKey:@"weatherLat"];
+                        [strong cacWritePref:@(hasCoord ? lon : 0) forKey:@"weatherLon"];
+                        [strong cacAlways:@"[iploc] 命中 %@ → city=%@ lat=%.4f lon=%.4f",
+                            urlStr, nm, hasCoord ? lat : 0, hasCoord ? lon : 0];
+                        ok = YES;
+                    } else {
+                        [strong cacAlways:@"[iploc] 未解析出城市 %@", urlStr];
+                    }
+                }
+            }
+        } @catch (NSException *ex) {
+            [strong cacAlways:@"[iploc] 解析异常 %@：%@", urlStr, ex];
+        }
+        if (!ok) { [strong cacIpTry:eps idx:i + 1]; return; }
+        __weak typeof(strong) wp = strong;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CACWeather *s = wp; if (s) [s update];
+        });
+    }];
+    [task resume];
+}
+
+- (void)cacForecast {
+    // ★ v0.9.57：坐标为空 = **定位没成功**，不是「取数失败」。给出准确原因，
+    //   否则用户只看到一句含糊的「天气获取失败」，不知道要检查定位。
+    if (!(_cachedLat > 0)) {
+        _fetchFailed = YES; _fetching = NO;
+        _fetchErr    = @"定位未成功（自动定位失败可手动选城市）";
+        return;
+    }
+    NSString *u = [NSString stringWithFormat:
+        @"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+        // ★ v0.9.57：补上风向/体感/气压/云量/能见度 —— 不开彩云时也能凑齐
+        //   「彩云小组件」版式需要的字段（open-meteo 全部免费提供）。
+        @"&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,"
+        @"wind_direction_10m,apparent_temperature,surface_pressure,cloud_cover,visibility"
+        // ★ v0.9.40：日级数据 —— 原版关键字 zgwd/zdwd/jygl（今日）与
+        //   mrtq/mrzg/mrzd/mrjy（明日）都靠这一段；forecast_days=2 即「今天 + 明天」
+        // ★ v0.9.57：再补 sunrise/sunset/uv_index_max（日出日落 + 紫外线等级）
+        @"&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
+        @"sunrise,sunset,uv_index_max"
+        @"&forecast_days=2&timezone=auto",
+        _cachedLat, _cachedLon];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:u]
+                                         cachePolicy:NSURLRequestReloadIgnoringCacheData
+                                     timeoutInterval:8];
+    __weak typeof(self) w = self;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:req
+        completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        CACWeather *strong = w;
+        if (!strong) return;
+        @try {
+            if (d.length) {
+                id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                id cur = [j valueForKeyPath:@"current"];
+                if (cur) {
+                    NSInteger temp = (NSInteger)round([[cur valueForKey:@"temperature_2m"] doubleValue]);
+                    NSInteger humi = (NSInteger)round([[cur valueForKey:@"relative_humidity_2m"] doubleValue]);
+                    NSInteger code = [[cur valueForKey:@"weather_code"] integerValue];
+                    NSInteger wind = (NSInteger)round([[cur valueForKey:@"wind_speed_10m"] doubleValue]);
+                    CACWeatherData *wd = [CACWeatherData new];
+                    strong->_cachedCity = strong->_cachedCity ?: strong->_city;
+                    wd.city     = strong->_cachedCity ?: strong->_city;
+                    NSArray *wm = CACWeatherWMO(code);
+                    wd.emoji = wm[0]; wd.desc = wm[1];
+                    wd.code = code;
+                    wd.temp = temp; wd.humidity = humi; wd.wind = wind;
+
+                    // ★ v0.9.57：对齐彩云能给的字段，保证「不开彩云」也有完整的版式
+                    double wdv = CACWeatherDblDef(cur, @"wind_direction_10m", NAN);
+                    if (!isnan(wdv)) wd.windDir = (NSInteger)lround(wdv);
+                    wd.windLevel = CACWeatherBeaufortFromKmh((double)wind);
+                    double apv = CACWeatherDblDef(cur, @"apparent_temperature", NAN);
+                    if (!isnan(apv)) { wd.hasExtra = YES; wd.apparent = (NSInteger)lround(apv); }
+                    double prv = CACWeatherDblDef(cur, @"surface_pressure", NAN);
+                    if (!isnan(prv)) wd.pressure = (NSInteger)lround(prv);
+                    double ccv = CACWeatherDblDef(cur, @"cloud_cover", NAN);
+                    if (!isnan(ccv)) wd.cloud = (NSInteger)lround(ccv);
+                    double vsv = CACWeatherDblDef(cur, @"visibility", NAN);
+                    if (!isnan(vsv)) wd.visibility = (NSInteger)lround(vsv / 1000.0);  // open-meteo 给的是米
+
+                    // ★ v0.9.40：日级数据（今天 + 明天）。daily[i] 下标 0 = 今天、1 = 明天。
+                    id daily = [j valueForKeyPath:@"daily"];
+                    if ([daily isKindOfClass:[NSDictionary class]]) {
+                        NSArray *dmax = [daily objectForKey:@"temperature_2m_max"];
+                        NSArray *dmin = [daily objectForKey:@"temperature_2m_min"];
+                        NSArray *dcod = [daily objectForKey:@"weather_code"];
+                        NSArray *dpp  = [daily objectForKey:@"precipitation_probability_max"];
+                        if ([dmax isKindOfClass:[NSArray class]] && dmax.count > 0) {
+                            wd.hasDaily = YES;
+                            wd.tmax   = CACWeatherIntAt(dmax, 0);
+                            wd.tmin   = CACWeatherIntAt(dmin, 0);
+                            wd.precip = CACWeatherProbAt(dpp, 0);
+                            if (dmax.count > 1) {
+                                wd.mrMax    = CACWeatherIntAt(dmax, 1);
+                                wd.mrMin    = CACWeatherIntAt(dmin, 1);
+                                wd.mrPrecip = CACWeatherProbAt(dpp, 1);
+                                if (dcod.count > 1) {
+                                    NSInteger mc = CACWeatherIntAt(dcod, 1);
+                                    wd.mrCode = mc;
+                                    wd.mrDesc = CACWeatherWMO(mc)[1];
+                                }
+                            }
+                            // ★ v0.9.57：日出日落（ISO8601 → HH:mm）+ 紫外线等级
+                            id sr0 = CACWeatherArrObjAt([daily objectForKey:@"sunrise"], 0);
+                            if (sr0) wd.sunrise = CACWeatherHHMM(sr0);
+                            id ss0 = CACWeatherArrObjAt([daily objectForKey:@"sunset"], 0);
+                            if (ss0) wd.sunset = CACWeatherHHMM(ss0);
+                            id uv0 = CACWeatherArrObjAt([daily objectForKey:@"uv_index_max"], 0);
+                            if ([uv0 isKindOfClass:[NSNumber class]])
+                                wd.uv = CACWeatherUVText([(NSNumber *)uv0 doubleValue]);
+                        }
+                    }
+                    wd.ts   = [NSDate timeIntervalSinceReferenceDate];
+                    strong->_data = wd;
+                    strong->_fetchFailed = NO;
+                    strong->_fetchErr    = nil;   // ★ v0.9.42：切回 open-meteo 成功就清掉彩云的错误
+                    [strong cacSaveCacheFile];
+                    [strong cacDbg:@"forecast ok city=%@ temp=%ld code=%ld", wd.city, (long)temp, (long)code];
+                    __weak typeof(strong) wp = strong;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        CACWeather *ss = wp; if (ss) [ss cacApplyText];
+                    });
+                }
+            }
+        } @catch (NSException *ex) {}
+        if (!strong->_data) { [strong cacDbg:@"forecast FAIL: no data (d.len=%lu)", (unsigned long)d.length]; strong->_fetchFailed = YES; }
+        strong->_fetching = NO;
+    }];
+    [task resume];
+}
+
+/// ★ v0.9.42：按当前数据源分派（彩云 / open-meteo）。
+///   两个源的「经纬度 → 天气」是同一份 CACWeatherData，下游渲染完全不用管来源。
+- (void)cacFetchNow {
+    // ★ v0.9.56：彩云只在**用户填了自己的 Token** 时才请求。
+    //   内置官方示例 Token 实测长期 `API quota is exhausted`，拿它去请求等于每次刷新
+    //   白等一轮超时；没填就直接走 open-meteo —— 保证「一定有天气可看」。
+    if (_caiyunOn && _caiyunToken.length > 0) { [self cacForecastCaiyun]; return; }
+    if (_caiyunOn) [self cacAlways:@"[src] 彩云已开但未填 Token → 本次走 open-meteo"];
+    [self cacForecast];
+}
+
+/// 生效的彩云 token（用户没填就用内置的官方示例 token）
+- (NSString *)cacCaiyunToken {
+    return (_caiyunToken.length ? _caiyunToken : kCACCaiyunTokenDefault);
+}
+
+/// ★ v0.9.42：彩云天气 v2.6 取数。
+///
+/// 接口：`GET https://api.caiyunapp.com/v2.6/{token}/{经度},{纬度}/weather`
+///   ⚠️ 路径里是**经度在前**、纬度在后（与 open-meteo 的「纬度,经度」正好相反），
+///      而响应里的 `location` 数组又是 [纬度, 经度] —— 写反了会拿到别的城市的天气。
+/// 用到的块：`result.realtime`（温度/湿度/天空/风/体感/空气质量）、
+///          `result.daily`（今明两天的最高温最低温/天空/降水概率）、
+///          `result.forecast_keypoint`（一句话预报）。
+/// 坐标仍然复用 open-meteo 的地理编码（免密钥），彩云只负责天气本身。
+- (void)cacForecastCaiyun {
+    NSString *tok = [self cacCaiyunToken];
+    NSString *tokEnc = [tok stringByAddingPercentEncodingWithAllowedCharacters:
+                        [NSCharacterSet URLPathAllowedCharacterSet]];
+    if ((tokEnc ?: tok).length == 0) {
+        _fetchFailed = YES; _fetchErr = @"彩云 Token 为空"; _fetching = NO; return;
+    }
+    if (!(_cachedLat > 0)) {
+        _fetchFailed = YES; _fetching = NO;
+        _fetchErr    = @"定位未成功（自动定位失败可手动选城市）";
+        return;
+    }
+
+    NSString *u = [NSString stringWithFormat:
+        @"https://api.caiyunapp.com/v2.6/%@/%.4f,%.4f/weather"
+        @"?alert=true&dailysteps=2&hourlysteps=1&lang=zh_CN",
+        (tokEnc ?: tok), _cachedLon, _cachedLat];
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:u]
+                                         cachePolicy:NSURLRequestReloadIgnoringCacheData
+                                     timeoutInterval:8];
+    __weak typeof(self) w = self;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:req
+        completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        CACWeather *strong = w;
+        if (!strong) return;
+        @try {
+            if (d.length) {
+                id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+                NSString *st = CACWeatherStr(j, @"status");
+                if (st.length && ![st isEqualToString:@"ok"]) {
+                    // ★ 服务端明确报错：把原文透给用户（token 无效 / 额度耗尽 / 参数错）
+                    NSString *msg = CACWeatherStr(j, @"error");
+                    strong->_fetchErr = msg.length ? msg : @"彩云取数失败";
+                    [strong cacDbg:@"caiyun FAIL status=%@ err=%@", st, msg];
+                } else {
+                    id res = CACWeatherPath(j, @"result");
+                    id rt  = CACWeatherPath(res, @"realtime");
+                    double tv = 0;
+                    @try {
+                        id vx = CACWeatherPath(rt, @"temperature");
+                        tv = [vx isKindOfClass:[NSNumber class]] ? [(NSNumber *)vx doubleValue] : NAN;
+                    } @catch (NSException *ex) { tv = NAN; }
+                    if (!isnan(tv)) {
+                        CACWeatherData *wd = [CACWeatherData new];
+                        wd.src  = 1;
+                        wd.city = strong->_cachedCity ?: strong->_city;
+                        wd.temp = (NSInteger)round(tv);
+
+                        // 湿度：彩云给 0~1 的小数（0.55），open-meteo 给百分数（55）—— 都要认
+                        double hvf = CACWeatherDblDef(rt, @"humidity", NAN);
+                        wd.humidity = isnan(hvf) ? 0
+                                    : (NSInteger)round((hvf <= 1.0001 ? hvf * 100.0 : hvf));
+
+                        // 当前天空（realtime.skycon 优先，拿不到再看 daily.skycon[0]）
+                        NSString *sky = CACWeatherStr(rt, @"skycon");
+                        if (sky.length == 0)
+                            sky = CACWeatherStr(CACWeatherArrObj(CACWeatherPath(res, @"daily.skycon"), 0), @"value");
+                        NSArray<NSString *> *sk = CACWeatherCaiyunSkycon(sky);
+                        wd.code  = [sk[0] integerValue];
+                        wd.desc  = sk[1];
+                        wd.emoji = CACWeatherWMO(wd.code)[0];
+
+                        // 风速：彩云 m/s → 统一成 km/h（与 open-meteo 口径一致）
+                        double wsf = CACWeatherDblDef(CACWeatherPath(rt, @"wind"), @"speed", NAN);
+                        wd.wind = isnan(wsf) ? 0 : (NSInteger)round(wsf * 3.6);
+
+                        // 体感温度 / 空气质量（彩云独有）
+                        NSInteger ap = CACWeatherIntDef(rt, @"apparent_temperature", -999);
+                        if (ap != -999) { wd.hasExtra = YES; wd.apparent = ap; }
+                        // ★ v0.9.56：AQI / PM2.5 / 空气质量文字都改成「多候选路径」——
+                        //   彩云 realtime.air_quality 的形状各版本不一致（见上方助手注释）。
+                        id aq = CACWeatherPath(rt, @"air_quality");
+                        id aqx = (aq ? aq : rt);
+                        double aqv  = CACWeatherDblAnyPath(aqx, @[@"aqi.chn", @"aqi", @"chn"], -1);
+                        double pmv  = CACWeatherDblAnyPath(aqx, @[@"pm25", @"pm2_5"], -1);
+                        wd.aqi     = (aqv >= 0) ? (NSInteger)lround(aqv) : -1;
+                        wd.pm25    = (pmv >= 0) ? (NSInteger)lround(pmv) : -1;
+                        wd.aqiDesc = CACWeatherStrAnyPath(aqx, @[@"description.chn", @"description"]);
+
+                        // 一句话预报（{格式=cykp}）
+                        wd.keypoint = CACWeatherStr(res, @"forecast_keypoint");
+
+                        // ★ v0.9.57：彩云小组件要素。单位在各版本间不统一，一律做自适应，
+                        //   免得「能见度 25 显示成 0.025」这种低级错。
+                        double visv = CACWeatherDblDef(rt, @"visibility", NAN);
+                        if (!isnan(visv)) {
+                            double km = (visv > 1000.0) ? visv / 1000.0 : visv;   // 米 → km
+                            wd.visibility = (NSInteger)lround(km);
+                        }
+                        double prv = CACWeatherDblDef(rt, @"pressure", NAN);
+                        if (!isnan(prv)) {
+                            double hpa = (prv > 2000.0) ? prv / 100.0 : prv;      // Pa → hPa
+                            wd.pressure = (NSInteger)lround(hpa);
+                        }
+                        double clv = CACWeatherDblDef(rt, @"cloudrate", NAN);
+                        if (!isnan(clv)) {
+                            double pct = (clv <= 1.0001) ? clv * 100.0 : clv;     // 0~1 → %
+                            wd.cloud = (NSInteger)lround(pct);
+                        }
+                        // 风向：彩云只给角度，中文方位在 token 侧按 16 方位折算
+                        double wdv = CACWeatherDblDef(CACWeatherPath(rt, @"wind"), @"direction", NAN);
+                        if (!isnan(wdv)) wd.windDir = (NSInteger)lround(wdv);
+                        // 风级：两个源都只有风速，用 km/h 折算蒲福风级
+                        wd.windLevel = CACWeatherBeaufortFromKmh((double)wd.wind);
+                        // 未来两小时降水描述（彩云独有，小组件里很爱用）
+                        wd.minutely = CACWeatherStr(CACWeatherPath(res, @"minutely"), @"description");
+                        // 实时生活指数（只有紫外 / 舒适是实时的，其余在 daily 里）
+                        id rlife = CACWeatherPath(rt, @"life_index");
+                        wd.uv      = CACWeatherLifeDesc(rlife, @"ultraviolet", 0);
+                        wd.comfort = CACWeatherLifeDesc(rlife, @"comfort", 0);
+
+                        // 日级：今天 / 明天（zgwd / zdwd / jygl / mrtq / mrzg / mrzd / mrjy）
+                        id daily = CACWeatherPath(res, @"daily");
+                        id dt = CACWeatherPath(daily, @"temperature");
+                        if ([dt isKindOfClass:[NSArray class]] && [(NSArray *)dt count] > 0) {
+                            wd.hasDaily = YES;
+                            wd.tmax = CACWeatherIntDef(CACWeatherArrObj(dt, 0), @"max", 0);
+                            wd.tmin = CACWeatherIntDef(CACWeatherArrObj(dt, 0), @"min", 0);
+                            id dp = CACWeatherPath(daily, @"precipitation");
+                            wd.precip = CACWeatherProbNorm([CACWeatherArrObj(dp, 0) objectForKey:@"probability"]);
+                            if ([(NSArray *)dt count] > 1) {
+                                wd.mrMax = CACWeatherIntDef(CACWeatherArrObj(dt, 1), @"max", 0);
+                                wd.mrMin = CACWeatherIntDef(CACWeatherArrObj(dt, 1), @"min", 0);
+                                wd.mrPrecip = CACWeatherProbNorm([CACWeatherArrObj(dp, 1) objectForKey:@"probability"]);
+                            }
+                            // 明日天气文字：daily.skycon[1]
+                            id ds = CACWeatherPath(daily, @"skycon");
+                            if ([(id)ds isKindOfClass:[NSArray class]] && [(NSArray *)ds count] > 1) {
+                                NSString *mr = CACWeatherStr(CACWeatherArrObj(ds, 1), @"value");
+                                if (mr.length) {
+                                    NSArray<NSString *> *mm = CACWeatherCaiyunSkycon(mr);
+                                    wd.mrDesc = mm[1];
+                                    wd.mrCode = [mm[0] integerValue];
+                                }
+                            }
+                            // ★ v0.9.57：日出日落（daily.astro[0]）+ 逐日生活指数。
+                            //   穿衣 / 洗车 / 感冒只在 daily 里有；舒适度与紫外线 realtime 也给了，
+                            //   这里用 daily 的覆盖（口径是「今天」）。
+                            id astro0 = CACWeatherArrObjAt(CACWeatherPath(daily, @"astro"), 0);
+                            if ([astro0 isKindOfClass:[NSDictionary class]]) {
+                                wd.sunrise = CACWeatherAstroTime([(NSDictionary *)astro0 objectForKey:@"sunrise"]);
+                                wd.sunset  = CACWeatherAstroTime([(NSDictionary *)astro0 objectForKey:@"sunset"]);
+                            }
+                            id dlife = CACWeatherPath(daily, @"life_index");
+                            NSString *lvv = nil;
+                            lvv = CACWeatherLifeDesc(dlife, @"dressing",   0); if (lvv.length) wd.dressing = lvv;
+                            lvv = CACWeatherLifeDesc(dlife, @"carWashing", 0); if (lvv.length) wd.carWash  = lvv;
+                            lvv = CACWeatherLifeDesc(dlife, @"coldRisk",   0); if (lvv.length) wd.coldRisk = lvv;
+                            lvv = CACWeatherLifeDesc(dlife, @"comfort",    0); if (lvv.length) wd.comfort  = lvv;
+                            if (!wd.uv.length) {
+                                lvv = CACWeatherLifeDesc(dlife, @"ultraviolet", 0);
+                                if (lvv.length) wd.uv = lvv;
+                            }
+                        }
+                        wd.ts = [NSDate timeIntervalSinceReferenceDate];
+                        strong->_data       = wd;
+                        strong->_fetchFailed = NO;
+                        strong->_fetchErr    = nil;
+                        [strong cacSaveCacheFile];
+                        [strong cacDbg:@"caiyun ok city=%@ skycon=%@ temp=%ld humi=%ld aqi=%ld kp=%@",
+                            wd.city, sky, (long)wd.temp, (long)wd.humidity, (long)wd.aqi, wd.keypoint];
+                        __weak typeof(strong) wp = strong;
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            CACWeather *ss = wp; if (ss) [ss cacApplyText];
+                        });
+                    }
+                }
+            }
+        } @catch (NSException *ex) {}
+        if (!strong->_data) {
+            // ★ v0.9.55：彩云取不到（额度耗尽 / Token 无效 / 网络不通）→ **自动回落 open-meteo**，
+            //   保证「一定有天气可看」。这一步很关键：内置示例 Token 实测已长期
+            //   `API quota is exhausted`，老代码只会把「彩云额度已用完」画在悬浮窗上、
+            //   用户就觉得「换了彩云 API 反而啥都没有」。
+            //   回落用的坐标此刻一定已经拿到（地理编码链路先跑），所以 open-meteo 必定能出数。
+            [strong cacAlways:@"[cy] 彩云失败 → 回落 open-meteo：%@",
+                (strong->_fetchErr.length ? strong->_fetchErr : @"无数据")];
+            if (!strong->_caiyunFellBack) {
+                strong->_caiyunFellBack = YES;
+                strong->_fetchFailed    = NO;   // 先别标失败；回落成功就什么都不用说
+                [strong cacForecast];           // 回落取数（open-meteo）
+            }
+        }
+        strong->_fetching = NO;
+    }];
+    [task resume];
+}
+
+#pragma mark - 跨进程缓存文件
+
+- (void)cacSaveCacheFile {
+    @try {
+        if (!_data) return;
+        NSDictionary *d = @{ @"city": (_data.city ?: @""),
+                             // ★ v0.9.55：存「用户输入的城市名」——判缓存是否可用靠它，
+                             //   比接口回显名（可能把「温岭市」回成「温岭」）可靠。
+                             @"geocity": (_geoCity ?: @""),
+                             // ★ v0.9.56：这组坐标是否来自 GPS/IP —— 读回后据此判定
+                             //   「位置身份」还能不能复用（自动定位模式才认它）
+                             @"fromgps": @(_locFromGPS),
+                             @"district": (_district ?: @""),
+                             @"lat":  @(_cachedLat),
+                             @"lon":  @(_cachedLon),
+                             @"temp": @(_data.temp),
+                             @"humi": @(_data.humidity),
+                             @"wind": @(_data.wind),
+                             @"wcode": @(_data.code),
+                             @"hasdaily": @(_data.hasDaily),
+                             @"tmax": @(_data.tmax),
+                             @"tmin": @(_data.tmin),
+                             @"precip": @(_data.precip),
+                             @"mrdesc": (_data.mrDesc ?: @""),
+                             @"mrmax": @(_data.mrMax),
+                             @"mrmin": @(_data.mrMin),
+                             @"mrpp": @(_data.mrPrecip),
+                             @"code": (_data.desc ?: @""),
+                             @"emoji":(_data.emoji ?: @""),
+                             // ★ v0.9.42：彩云扩展字段（老缓存没有这些键 → 读回时保持「无」）
+                             @"src":  @(_data.src),
+                             @"apparent": @(_data.apparent),
+                             @"hasextra": @(_data.hasExtra),
+                             @"aqi":  @(_data.aqi),
+                             @"pm25": @(_data.pm25),
+                             @"aqidesc": (_data.aqiDesc ?: @""),
+                             @"keypoint": (_data.keypoint ?: @""),
+                             // ★ v0.9.57：彩云小组件要素（老缓存没这些键 → 读回时保持「无」）
+                             @"vis":      @(_data.visibility),
+                             @"pres":     @(_data.pressure),
+                             @"cloud":    @(_data.cloud),
+                             @"wdir":     @(_data.windDir),
+                             @"wlv":      @(_data.windLevel),
+                             @"dirtext":  (_data.windDirText ?: @""),
+                             @"sunrise":  (_data.sunrise   ?: @""),
+                             @"sunset":   (_data.sunset    ?: @""),
+                             @"uv":       (_data.uv        ?: @""),
+                             @"dressing": (_data.dressing  ?: @""),
+                             @"comfort":  (_data.comfort   ?: @""),
+                             @"carwash":  (_data.carWash   ?: @""),
+                             @"coldrisk": (_data.coldRisk  ?: @""),
+                             @"minutely": (_data.minutely  ?: @""),
+                             @"ts":   @(_data.ts) };
+        NSData *j = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
+        if (j) [j writeToFile:kCACCachePath atomically:YES];
+    } @catch (NSException *e) {}
+}
+
+- (void)cacLoadCacheFile {
+    @try {
+        NSData *j = [NSData dataWithContentsOfFile:kCACCachePath];
+        if (!j) return;
+        NSDictionary *d = [NSJSONSerialization JSONObjectWithData:j options:0 error:nil];
+        if (![d isKindOfClass:[NSDictionary class]]) return;
+        NSString *c = d[@"city"];
+        NSString *gc = d[@"geocity"];    // ★ v0.9.55：用户输入的城市名
+        double ts = [d[@"ts"] doubleValue];
+        if (![c isKindOfClass:[NSString class]] || c.length == 0 || !(ts > 0)) return;
+        // ★ v0.9.55：缓存可用性优先比「输入名 geocity」；老缓存文件没这个键 → 退回比接口回显的 city。
+        if ([gc isKindOfClass:[NSString class]] && gc.length) {
+            if (![_city isEqualToString:gc]) return;
+        } else {
+            if (![_city isEqualToString:c]) return;
+        }
+        // ★ 放宽「展示用」缓存年龄：只要位置对得上就先用上次的天气（旧总比「加载中」好），
+        //   是否真正后台刷新由 cacMaybeFetch 的 fresh 判据决定。
+        //   ★ v0.9.56：24h → 7 天。缓存里的**坐标**比天气数值值钱得多 ——
+        //   有坐标就不必再走地理编码（那正是「小城市取不到」的那一步）。
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (fabs(now - ts) > 7.0 * 24.0 * 3600.0) return;
+        CACWeatherData *wd = [CACWeatherData new];
+        wd.city = c;
+        wd.temp = [d[@"temp"] integerValue];
+        wd.humidity = [d[@"humi"] integerValue];
+        wd.wind = [d[@"wind"] integerValue];
+        wd.desc = d[@"code"]; wd.emoji = d[@"emoji"]; wd.ts = ts;
+        wd.code = CACWeatherIntFromDict(d, @"wcode", 0);
+        // ★ v0.9.40：日级字段（老缓存文件里没有 → 保持「无」，token 显示为空而不是 0）
+        wd.hasDaily  = [d[@"hasdaily"] boolValue];
+        wd.tmax      = CACWeatherIntFromDict(d, @"tmax", 0);
+        wd.tmin      = CACWeatherIntFromDict(d, @"tmin", 0);
+        wd.precip    = CACWeatherIntFromDict(d, @"precip", -1);
+        wd.mrDesc    = [d[@"mrdesc"] isKindOfClass:[NSString class]] ? d[@"mrdesc"] : @"";
+        wd.mrMax     = CACWeatherIntFromDict(d, @"mrmax", 0);
+        wd.mrMin     = CACWeatherIntFromDict(d, @"mrmin", 0);
+        wd.mrPrecip  = CACWeatherIntFromDict(d, @"mrpp", -1);
+        // ★ v0.9.42：彩云扩展字段（老缓存文件里没有 → 保持默认「无」）
+        wd.src        = CACWeatherIntFromDict(d, @"src", 0);
+        wd.hasExtra   = [d[@"hasextra"] boolValue];
+        wd.apparent   = CACWeatherIntFromDict(d, @"apparent", 0);
+        wd.aqi        = CACWeatherIntFromDict(d, @"aqi", -1);
+        wd.pm25       = CACWeatherIntFromDict(d, @"pm25", -1);
+        wd.aqiDesc    = [d[@"aqidesc"] isKindOfClass:[NSString class]] ? d[@"aqidesc"] : @"";
+        wd.keypoint   = [d[@"keypoint"] isKindOfClass:[NSString class]] ? d[@"keypoint"] : @"";
+        // ★ v0.9.57：彩云小组件要素（老缓存文件里没有 → 保持默认「无」）
+        wd.visibility = CACWeatherIntFromDict(d, @"vis", -1);
+        wd.pressure   = CACWeatherIntFromDict(d, @"pres", -1);
+        wd.cloud      = CACWeatherIntFromDict(d, @"cloud", -1);
+        wd.windDir    = CACWeatherIntFromDict(d, @"wdir", -1);
+        wd.windLevel  = CACWeatherIntFromDict(d, @"wlv", -1);
+        wd.windDirText= [d[@"dirtext"]  isKindOfClass:[NSString class]] ? d[@"dirtext"]  : @"";
+        wd.sunrise    = [d[@"sunrise"]  isKindOfClass:[NSString class]] ? d[@"sunrise"]  : @"";
+        wd.sunset     = [d[@"sunset"]   isKindOfClass:[NSString class]] ? d[@"sunset"]   : @"";
+        wd.uv         = [d[@"uv"]       isKindOfClass:[NSString class]] ? d[@"uv"]       : @"";
+        wd.dressing   = [d[@"dressing"] isKindOfClass:[NSString class]] ? d[@"dressing"] : @"";
+        wd.comfort    = [d[@"comfort"]  isKindOfClass:[NSString class]] ? d[@"comfort"]  : @"";
+        wd.carWash    = [d[@"carwash"]  isKindOfClass:[NSString class]] ? d[@"carwash"]  : @"";
+        wd.coldRisk   = [d[@"coldrisk"] isKindOfClass:[NSString class]] ? d[@"coldrisk"] : @"";
+        wd.minutely   = [d[@"minutely"] isKindOfClass:[NSString class]] ? d[@"minutely"] : @"";
+        _data = wd;
+        _cachedCity = c;
+        _geoCity = ([gc isKindOfClass:[NSString class]] && gc.length) ? gc : c;   // ★ v0.9.55
+        _district = [d[@"district"] isKindOfClass:[NSString class]] ? d[@"district"] : @"";
+        _cachedLat = [d[@"lat"] doubleValue];
+        _cachedLon = [d[@"lon"] doubleValue];
+        _locFromGPS = [d[@"fromgps"] boolValue];   // ★ v0.9.56
+    } @catch (NSException *e) {}
+}
+
+#pragma mark - v0.9.35 GPS 定位（在 dylib / SpringBoard 内取真实坐标）
+
+- (void)cacSetupGPSObserver {
+    @try {
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        (__bridge void *)self,
+                                        &CACWeatherGPSRequestCB,
+                                        (__bridge CFStringRef)kCACWeatherGPSRequest,
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorCoalesce);
+    } @catch (NSException *e) {}
+}
+
+static void CACWeatherGPSRequestCB(CFNotificationCenterRef center, void *observer,
+                                   CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    @try {
+        CACWeather *self = (__bridge CACWeather *)observer;
+        [self cacGPSRequest];
+    } @catch (NSException *e) {}
+}
+
+/// 收到设置面板的请求：只有 SpringBoard 进程真正发起定位（系统进程有定位能力、不弹 App 级授权窗）。
+/// 其它被注入进程（设置、各 App）一律忽略，避免重复发起。
+- (void)cacGPSRequest {
+    if (!CACSharedProcessIsSpringBoard()) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [self cacGPSStart]; } @catch (NSException *e) {}
+    });
+}
+
+- (void)cacGPSStart {
+    // ★ v0.9.49：不再因为「上一次请求还没回来」就静默丢弃本次请求 ——
+    //   老写法 `if (_gpsReqPending) return;` 会让设置端白等 10 秒后报「GPS 无响应」，
+    //   用户看到的就是「点了获取定位没反应」。现在无条件重开一轮。
+    [self cacAlways:@"[gps] start（上一次 pending=%d）", _gpsReqPending];
+
+    if (![CLLocationManager locationServicesEnabled]) {
+        [self cacAlways:@"[gps] 系统「定位服务」总开关是关的"];
+        [self cacGPSFail]; return;
+    }
+    if (!_locMgr) {
+        _locMgr = [[CLLocationManager alloc] init];
+        _locMgr.delegate = self;
+    }
+    _locMgr.desiredAccuracy = kCLLocationAccuracyKilometer;
+    _locMgr.distanceFilter  = CLLocationDistanceMax;
+
+    CLAuthorizationStatus st = _locMgr.authorizationStatus;   // 实例方法（类方法 iOS14 已弃用）
+    [self cacAlways:@"[gps] authStatus=%d（0未决 1受限 2拒绝 3总是 4使用时）", (int)st];
+    if (st == kCLAuthorizationStatusDenied || st == kCLAuthorizationStatusRestricted) {
+        [self cacGPSFail]; return;
+    }
+    if (st == kCLAuthorizationStatusNotDetermined) {
+        // SpringBoard 属于系统进程，这一步不会弹窗；补上是为了避免
+        // 「进程从未请求过授权 → 请求定位永远不回调」这个死局。
+        @try { [_locMgr requestWhenInUseAuthorization]; } @catch (NSException *e) {}
+    }
+
+    _gpsReqPending = YES;
+    _gpsTimedOut   = NO;
+
+    // 兜底 1：3.5 秒没结果 → requestLocation 在某些进程里不被支持，改持续更新
+    __weak typeof(self) w1 = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(w1) ss = w1;
+        if (ss && ss->_gpsReqPending) {
+            [ss cacAlways:@"[gps] requestLocation 3.5 秒无响应 → 改 startUpdatingLocation"];
+            @try { [ss->_locMgr startUpdatingLocation]; } @catch (NSException *e) {}
+        }
+    });
+
+    // 兜底 2：12 秒还没拿到就当失败，让设置端退回 IP 定位
+    __weak typeof(self) w2 = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(w2) ss = w2;
+        if (ss && ss->_gpsReqPending && !ss->_gpsTimedOut) {
+            [ss cacAlways:@"[gps] 12 秒超时，判失败"];
+            ss->_gpsReqPending = NO;
+            [ss cacGPSFail];
+        }
+    });
+
+    [self cacAlways:@"[gps] requestLocation …"];
+    @try { [_locMgr requestLocation]; }
+    @catch (NSException *e) {
+        [self cacAlways:@"[gps] requestLocation 抛异常：%@", e];
+        @try { [_locMgr startUpdatingLocation]; } @catch (NSException *e2) {}
+    }
+}
+
+- (void)cacGPSFail {
+    _gpsReqPending = NO;
+    [self cacAlways:@"[gps] FAIL → 通知设置端退回 IP 定位"];
+    @try {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kCACWeatherGPSFail, NULL, NULL, true);
+    } @catch (NSException *e) {}
+}
+
+- (void)cacGPSCommit:(CLLocationCoordinate2D)c name:(NSString *)name {
+    _gpsReqPending = NO;
+    _gpsTimedOut   = YES;
+    [self cacAlways:@"[gps] OK lat=%.5f lon=%.5f city=%@", c.latitude, c.longitude, name ?: @"(空)"];
+    @try {
+        [self cacWritePref:@(c.latitude)  forKey:@"weatherLat"];
+        [self cacWritePref:@(c.longitude) forKey:@"weatherLon"];
+        [self cacWritePref:(name ?: @"")   forKey:@"weatherGpsCity"];
+        [self cacWritePref:(name ?: @"")   forKey:@"weatherCity"];
+        // 让 dylib 重新读偏好（天气改用坐标取数）
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kCACPrefsNotifyLocal, NULL, NULL, true);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)kCACWeatherGPSSuccess, NULL, NULL, true);
+    } @catch (NSException *e) {}
+}
+
+- (void)cacWritePref:(id)value forKey:(NSString *)key {
+    @try {
+        CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
+                                 (__bridge CFStringRef)kCACDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kCACDomain);
+    } @catch (NSException *e) {}
+}
+
+#pragma mark CLLocationManagerDelegate（仅 SpringBoard 真正调用）
+
+- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
+    CLLocation *loc = locations.firstObject;
+    [self cacAlways:@"[gps] didUpdateLocations n=%lu lat=%.5f lon=%.5f acc=%.0f",
+        (unsigned long)locations.count,
+        loc ? loc.coordinate.latitude  : 0.0,
+        loc ? loc.coordinate.longitude : 0.0,
+        loc ? loc.horizontalAccuracy   : -1.0];
+    if (!loc || !(loc.coordinate.latitude != 0.0) || !(loc.coordinate.longitude != 0.0)) {
+        [manager stopUpdatingLocation];
+        [self cacGPSFail]; return;
+    }
+    CLLocationCoordinate2D c = loc.coordinate;
+    [manager stopUpdatingLocation];
+    __weak typeof(self) w = self;
+    CLGeocoder *geo = [[CLGeocoder alloc] init];
+    [geo reverseGeocodeLocation:loc completionHandler:^(NSArray<CLPlacemark *> *pm, NSError *err) {
+        __strong typeof(w) ss = w; if (!ss) return;
+        NSString *name = nil;
+        if (pm.count) {
+            CLPlacemark *p = pm[0];
+            name = p.locality ?: p.administrativeArea ?: p.name;
+        }
+        if (!name) name = [NSString stringWithFormat:@"%.2f,%.2f", c.latitude, c.longitude];
+        [ss cacAlways:@"[gps] 反向地理编码 city=%@ err=%@", name,
+                        err ? err.localizedDescription : @"(无)"];
+        [ss cacGPSCommit:c name:name];
+    }];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
+    [self cacAlways:@"[gps] didFailWithError domain=%@ code=%ld %@",
+        error.domain, (long)error.code, error.localizedDescription ?: @""];
+    [manager stopUpdatingLocation];
+    [self cacGPSFail];
+}
+
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
+    CLAuthorizationStatus st = manager.authorizationStatus;
+    [self cacAlways:@"[gps] 授权变化 → %d", (int)st];
+    if (st == kCLAuthorizationStatusDenied || st == kCLAuthorizationStatusRestricted) {
+        if (_gpsReqPending) [self cacGPSFail];
+    }
+}
+
+@end
