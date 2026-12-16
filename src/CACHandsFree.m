@@ -1546,17 +1546,8 @@ static void CACHFIslandRejectTry(NSString *from, int attempt) {
     }
 }
 
-static void CACHFIslandCmdCallback(CFNotificationCenterRef center, void *observer,
-                                   CFStringRef name, const void *object,
-                                   CFDictionaryRef userInfo) {
-    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kICCmdFile];
-    if (![d isKindOfClass:[NSDictionary class]]) return;
-    NSString *action = d[@"action"];
-    double ts = d[@"ts"] ? [d[@"ts"] doubleValue] : 0;
-    if (fabs([[NSDate date] timeIntervalSince1970] - ts) > 10.0) return;   // 过期指令
-    CACHFLog(@"[island] 收到指令 action=%@ ts=%.0f", action, ts);
-
+static void CACHFIslandHandleAction(NSString *action, NSString *src) {
+    CACHFLog(@"[island] 收到指令 action=%@ src=%@", action, src ?: @"?");
     if ([action isEqualToString:@"answer_normal"]) {
         dispatch_async(dispatch_get_main_queue(), ^{ CACHFIslandAnswerTry(@"上岛-正常接听", 1); });
     } else if ([action isEqualToString:@"answer_speaker"]) {
@@ -1575,6 +1566,45 @@ static void CACHFIslandCmdCallback(CFNotificationCenterRef center, void *observe
     }
 }
 
+/// 旧通道：只带一条通用通知，靠读共享文件拿 action。
+/// ★ 0.9.376：InCallService 沙盒读不到 /var/mobile/Library/CallAssist，这条只做兼容保留。
+static void CACHFIslandCmdCallback(CFNotificationCenterRef center, void *observer,
+                                   CFStringRef name, const void *object,
+                                   CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kICCmdFile];
+    if (![d isKindOfClass:[NSDictionary class]]) {
+        CACHFLog(@"[island] 旧通知到达但读不到指令文件（沙盒），忽略");
+        return;
+    }
+    NSString *action = d[@"action"];
+    double ts = d[@"ts"] ? [d[@"ts"] doubleValue] : 0;
+    if (fabs([[NSDate date] timeIntervalSince1970] - ts) > 10.0) return;   // 过期指令
+    CACHFIslandHandleAction(action, @"file");
+}
+
+// 0.9.376：action 编进 Darwin 通知名，不依赖文件
+static void CACHFIslandNotifyNormal(CFNotificationCenterRef c, void *o, CFStringRef n,
+                                    const void *obj, CFDictionaryRef u) {
+    (void)c; (void)o; (void)n; (void)obj; (void)u;
+    CACHFIslandHandleAction(@"answer_normal", @"notify");
+}
+static void CACHFIslandNotifySpeaker(CFNotificationCenterRef c, void *o, CFStringRef n,
+                                     const void *obj, CFDictionaryRef u) {
+    (void)c; (void)o; (void)n; (void)obj; (void)u;
+    CACHFIslandHandleAction(@"answer_speaker", @"notify");
+}
+static void CACHFIslandNotifyMute(CFNotificationCenterRef c, void *o, CFStringRef n,
+                                  const void *obj, CFDictionaryRef u) {
+    (void)c; (void)o; (void)n; (void)obj; (void)u;
+    CACHFIslandHandleAction(@"answer_mute", @"notify");
+}
+static void CACHFIslandNotifyDecline(CFNotificationCenterRef c, void *o, CFStringRef n,
+                                     const void *obj, CFDictionaryRef u) {
+    (void)c; (void)o; (void)n; (void)obj; (void)u;
+    CACHFIslandHandleAction(@"decline", @"notify");
+}
+
 #pragma mark - 安装
 
 void CACHandsFreeInstall(void) {
@@ -1588,6 +1618,23 @@ void CACHandsFreeInstall(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                     NULL, &CACHFIslandCmdCallback,
                                     CFSTR("com.dev.callassiststatusbar.island.answer"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    // 0.9.376：action 走通知名（沙盒进程读不到共享文件）
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, &CACHFIslandNotifyNormal,
+                                    CFSTR("com.dev.callassiststatusbar.island.answer.answer_normal"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, &CACHFIslandNotifySpeaker,
+                                    CFSTR("com.dev.callassiststatusbar.island.answer.answer_speaker"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, &CACHFIslandNotifyMute,
+                                    CFSTR("com.dev.callassiststatusbar.island.answer.answer_mute"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, &CACHFIslandNotifyDecline,
+                                    CFSTR("com.dev.callassiststatusbar.island.answer.decline"),
                                     NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 
     CACHFDumpAPIs();
