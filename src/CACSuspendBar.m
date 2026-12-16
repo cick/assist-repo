@@ -116,6 +116,37 @@ static BOOL SBEnabled(SBKind k) {
     }
 }
 
+
+#pragma mark - 菜单拖动排序（v0.9.295）
+
+/// 偏好里的排序 id → kind（与设置页 CACOrderEditor.m 的 CACOrderKeyForItem 一致）
+static SBKind SBKindFromOrderKey(NSString *key) {
+    if ([key isEqualToString:@"recents"])    return SBKindRecents;
+    if ([key isEqualToString:@"contacts"])   return SBKindContacts;
+    if ([key isEqualToString:@"keypad"])     return SBKindKeypad;
+    if ([key isEqualToString:@"recordings"]) return SBKindRecordings;
+    return SBKindUnknown;
+}
+/// 读 suspendTabOrder（用户拖动后的顺序），归一化成 kind 数组；没写过时用默认顺序。
+static NSArray<NSNumber *> *SBDesiredKinds(void) {
+    NSArray *raw = [CACPrefs arrayForKey:@"suspendTabOrder" def:nil];
+    NSMutableArray<NSNumber *> *out = [NSMutableArray array];
+    if ([raw isKindOfClass:[NSArray class]]) {
+        for (id x in raw) {
+            if (![x isKindOfClass:[NSString class]]) continue;
+            SBKind k = SBKindFromOrderKey(x);
+            if (k == SBKindUnknown) continue;
+            if ([out containsObject:@(k)]) continue;
+            [out addObject:@(k)];
+        }
+    }
+    // 默认顺序补齐缺失项：最近通话 → 通讯录 → 拨号键盘 → 录音文件
+    for (NSNumber *n in @[@(SBKindRecents), @(SBKindContacts), @(SBKindKeypad), @(SBKindRecordings)]) {
+        if (![out containsObject:n]) [out addObject:n];
+    }
+    return out;
+}
+
 #pragma mark - 胶囊视图
 
 @interface CACSuspendBarView : UIView
@@ -173,15 +204,28 @@ static BOOL SBEnabled(SBKind k) {
     }
     UITabBarController *tbc = self.owner;
     NSArray<UIViewController *> *vcs = tbc.viewControllers;
-    NSMutableArray<NSNumber *> *idx = [NSMutableArray array];
+    // ★ v0.9.295：先按 kind 建「vc 下标 → kind」表，再按用户拖动的顺序生成按钮。
+    //   按钮 tag 仍是真实的 vc 下标，点击照旧走 selectedIndex，不影响跳转。
+    NSMutableDictionary<NSNumber *, NSNumber *> *kindAtIndex = [NSMutableDictionary dictionary];
     for (NSUInteger i = 0; i < vcs.count; i++) {
         SBKind k = SBKindOf(vcs[i]);
-        if (k == SBKindUnknown) continue;
+        if (k != SBKindUnknown) kindAtIndex[@(i)] = @(k);
+    }
+    NSMutableArray<NSNumber *> *idx = [NSMutableArray array];
+    for (NSNumber *kn in SBDesiredKinds()) {
+        SBKind k = kn.integerValue;
         if (!SBEnabled(k)) continue;
-        [idx addObject:@(i)];
+        // 找到该 kind 对应的真实 vc 下标
+        NSNumber *found = nil;
+        for (NSNumber *i in kindAtIndex.allKeys) {
+            if ([kindAtIndex[i] isEqualToNumber:kn]) { found = i; break; }
+        }
+        if (!found) continue;                    // 当前 tab 里没有这个入口
+        NSUInteger real = found.unsignedIntegerValue;
+        [idx addObject:found];
 
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.tag = 1000 + (NSInteger)i;
+        b.tag = 1000 + (NSInteger)real;
         UIImage *img = [UIImage systemImageNamed:SBSymbol(k)];
         if (!img) img = [UIImage systemImageNamed:@"circle"];
         [b setImage:img forState:UIControlStateNormal];
@@ -195,6 +239,14 @@ static BOOL SBEnabled(SBKind k) {
     self.built = YES;
     [self setNeedsLayout];
     [self updateSelection];
+    // v0.9.295：记录胶囊按钮的实际排列（便于验证拖动排序生效）
+    {
+        NSMutableArray *names = [NSMutableArray array];
+        for (UIButton *b in _stack.arrangedSubviews) {
+            if ([b isKindOfClass:[UIButton class]]) [names addObject:b.accessibilityLabel ?: @"?"];
+        }
+        SBLog(@"胶囊按钮顺序：%@", [names componentsJoinedByString:@" → "]);
+    }
 }
 
 - (void)tapItem:(UIButton *)b {
@@ -328,15 +380,23 @@ static void SBApply(void) {
     if (!bar.built) [bar rebuild];
     else {
         // 开关变了：项数/索引可能变，重建一次（很轻）
+        // ★ v0.9.295：want 必须带顺序比较 —— 只换顺序、项数不变时也要重建胶囊
         NSMutableArray<NSNumber *> *want = [NSMutableArray array];
         NSArray<UIViewController *> *vcs = tbc.viewControllers;
+        NSMutableDictionary<NSNumber *, NSNumber *> *kindAt = [NSMutableDictionary dictionary];
         for (NSUInteger i = 0; i < vcs.count; i++) {
             SBKind k = SBKindOf(vcs[i]);
-            if (k != SBKindUnknown && SBEnabled(k)) [want addObject:@(i)];
+            if (k != SBKindUnknown) kindAt[@(i)] = @(k);
+        }
+        for (NSNumber *kn in SBDesiredKinds()) {
+            if (!SBEnabled(kn.integerValue)) continue;
+            for (NSNumber *i in kindAt.allKeys) {
+                if ([kindAt[i] isEqualToNumber:kn]) { [want addObject:i]; break; }
+            }
         }
         if (![want isEqualToArray:bar.indexes ?: @[]]) {
             [bar rebuild];
-            SBLog(@"底栏项变化 → 重建（%lu 项）", (unsigned long)want.count);
+            SBLog(@"底栏项/顺序变化 → 重建（%lu 项）", (unsigned long)want.count);
         }
     }
     [bar updateSelection];

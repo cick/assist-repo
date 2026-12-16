@@ -11,106 +11,112 @@
 			<string>来去电振动详细设置</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>振动设置[启用]</string>
-			<key>subtitle</key>
-			<string>总开关，开启后来去电的接通或挂断后反馈。注意：务必选择好振动模式</string>
-			<key>key</key>
-			<string>isVibration</string>
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>isVibration</string>
+			<key>label</key>
+			<string>振动设置[启用]</string>
+			<key>subtitle</key>
+			<string>总开关，开启后来去电的接通或挂断后反馈。注意：务必选择好振动模式</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>isCallVibration</string>
 			<key>label</key>
 			<string>接通振动[去电]</string>
 			<key>subtitle</key>
 			<string>开启去电接通后的振动反馈</string>
-			<key>key</key>
-			<string>isCallVibration</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>isOldVibration</string>
 			<key>label</key>
 			<string>挂断振动[去电]</string>
 			<key>subtitle</key>
 			<string>开启去电挂断后的振动反馈</string>
-			<key>key</key>
-			<string>isOldVibration</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>inCallVibration</string>
 			<key>label</key>
 			<string>接通振动[来电]</string>
 			<key>subtitle</key>
 			<string>开启来电接通后的振动反馈</string>
-			<key>key</key>
-			<string>inCallVibration</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>挂断振动[来电]</string>
-			<key>subtitle</key>
-			<string>开启来电挂断后的振动反馈</string>
-			<key>key</key>
-			<string>inCallOldVibration</string>
 			<key>default</key>
 			<false/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>inCallOldVibration</string>
+			<key>label</key>
+			<string>挂断振动[来电]</string>
+			<key>subtitle</key>
+			<string>开启来电挂断后的振动反馈</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSMultiValueSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSegmentCell</string>
-			<key>label</key>
-			<string>选择振动[模式]</string>
-			<key>key</key>
-			<string>vibPattern</string>
 			<key>default</key>
 			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>vibPattern</string>
+			<key>label</key>
+			<string>选择振动[模式]</string>
+			<key>subtitle</key>
+			<string>成功提示短振（Haptic Feedback）</string>
 			<key>validTitles</key>
 			<array>
 				<string>短振</string>
@@ -127,74 +133,68 @@
 				<integer>3</integer>
 				<integer>4</integer>
 			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>subtitle</key>
-			<string>成功提示短振（Haptic Feedback）</string>
 		</dict>
 		<dict>
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
-			<key>label</key>
-			<string>自定义振动模式</string>
 			<key>footerText</key>
 			<string>开启后，振动模式将优先使用自定义模式</string>
+			<key>label</key>
+			<string>自定义振动模式</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>自定义振动模式</string>
-			<key>subtitle</key>
-			<string>开启后，振动模式将优先使用自定义模式</string>
-			<key>key</key>
-			<string>isCustomVibration</string>
 			<key>default</key>
 			<false/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>isCustomVibration</string>
+			<key>label</key>
+			<string>自定义振动模式</string>
+			<key>subtitle</key>
+			<string>开启后，振动模式将优先使用自定义模式</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSTextFieldSpecifier</string>
-			<key>label</key>
-			<string>振动强度</string>
-			<key>subtitle</key>
-			<string>0.1 ~ 1.0，越大越强</string>
+			<key>default</key>
+			<string>1.0</string>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>VibrationValue</string>
-			<key>default</key>
-			<string>1.0</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>label</key>
+			<string>振动强度</string>
 			<key>placeholder</key>
 			<string>1.0</string>
+			<key>subtitle</key>
+			<string>0.1 ~ 1.0，越大越强</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
 			<string>PSTextFieldSpecifier</string>
-			<key>label</key>
-			<string>振动时长</string>
-			<key>subtitle</key>
-			<string>单位秒，建议 0.1 ~ 1.0</string>
-			<key>key</key>
-			<string>VibrationlengthValue</string>
 			<key>default</key>
 			<string>0.35</string>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>VibrationlengthValue</string>
+			<key>label</key>
+			<string>振动时长</string>
 			<key>placeholder</key>
 			<string>0.35</string>
+			<key>subtitle</key>
+			<string>单位秒，建议 0.1 ~ 1.0</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -206,10 +206,10 @@
 		<dict>
 			<key>Type</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>点击测试振动</string>
 			<key>action</key>
 			<string>vibrationTest</string>
+			<key>label</key>
+			<string>点击测试振动</string>
 		</dict>
 	</array>
 	<key>Title</key>
@@ -223,106 +223,112 @@
 			<string>来去电振动详细设置</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>振动设置[启用]</string>
-			<key>subtitle</key>
-			<string>总开关，开启后来去电的接通或挂断后反馈。注意：务必选择好振动模式</string>
-			<key>key</key>
-			<string>isVibration</string>
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>isVibration</string>
+			<key>label</key>
+			<string>振动设置[启用]</string>
+			<key>subtitle</key>
+			<string>总开关，开启后来去电的接通或挂断后反馈。注意：务必选择好振动模式</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>isCallVibration</string>
 			<key>label</key>
 			<string>接通振动[去电]</string>
 			<key>subtitle</key>
 			<string>开启去电接通后的振动反馈</string>
-			<key>key</key>
-			<string>isCallVibration</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>isOldVibration</string>
 			<key>label</key>
 			<string>挂断振动[去电]</string>
 			<key>subtitle</key>
 			<string>开启去电挂断后的振动反馈</string>
-			<key>key</key>
-			<string>isOldVibration</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>inCallVibration</string>
 			<key>label</key>
 			<string>接通振动[来电]</string>
 			<key>subtitle</key>
 			<string>开启来电接通后的振动反馈</string>
-			<key>key</key>
-			<string>inCallVibration</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>挂断振动[来电]</string>
-			<key>subtitle</key>
-			<string>开启来电挂断后的振动反馈</string>
-			<key>key</key>
-			<string>inCallOldVibration</string>
 			<key>default</key>
 			<false/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>inCallOldVibration</string>
+			<key>label</key>
+			<string>挂断振动[来电]</string>
+			<key>subtitle</key>
+			<string>开启来电挂断后的振动反馈</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSegmentCell</string>
 			<key>cellClass</key>
 			<string>CACSegmentCell</string>
-			<key>label</key>
-			<string>选择振动[模式]</string>
-			<key>key</key>
-			<string>vibPattern</string>
 			<key>default</key>
 			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>vibPattern</string>
+			<key>label</key>
+			<string>选择振动[模式]</string>
+			<key>subtitle</key>
+			<string>成功提示短振（Haptic Feedback）</string>
 			<key>validTitles</key>
 			<array>
 				<string>短振</string>
@@ -339,74 +345,68 @@
 				<integer>3</integer>
 				<integer>4</integer>
 			</array>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
-			<key>subtitle</key>
-			<string>成功提示短振（Haptic Feedback）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>自定义振动模式</string>
 			<key>footerText</key>
 			<string>开启后，振动模式将优先使用自定义模式</string>
+			<key>label</key>
+			<string>自定义振动模式</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
-			<key>label</key>
-			<string>自定义振动模式</string>
-			<key>subtitle</key>
-			<string>开启后，振动模式将优先使用自定义模式</string>
-			<key>key</key>
-			<string>isCustomVibration</string>
 			<key>default</key>
 			<false/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>isCustomVibration</string>
+			<key>label</key>
+			<string>自定义振动模式</string>
+			<key>subtitle</key>
+			<string>开启后，振动模式将优先使用自定义模式</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSEditTextCell</string>
-			<key>label</key>
-			<string>振动强度</string>
-			<key>subtitle</key>
-			<string>0.1 ~ 1.0，越大越强</string>
+			<key>default</key>
+			<string>1.0</string>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>VibrationValue</string>
-			<key>default</key>
-			<string>1.0</string>
-			<key>defaults</key>
-			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>label</key>
+			<string>振动强度</string>
 			<key>placeholder</key>
 			<string>1.0</string>
+			<key>subtitle</key>
+			<string>0.1 ~ 1.0，越大越强</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>cell</key>
 			<string>PSEditTextCell</string>
-			<key>label</key>
-			<string>振动时长</string>
-			<key>subtitle</key>
-			<string>单位秒，建议 0.1 ~ 1.0</string>
-			<key>key</key>
-			<string>VibrationlengthValue</string>
 			<key>default</key>
 			<string>0.35</string>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
-			<key>PostNotification</key>
-			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>key</key>
+			<string>VibrationlengthValue</string>
+			<key>label</key>
+			<string>振动时长</string>
 			<key>placeholder</key>
 			<string>0.35</string>
+			<key>subtitle</key>
+			<string>单位秒，建议 0.1 ~ 1.0</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -416,12 +416,12 @@
 最好选择振动模式后等待几秒再进行测试</string>
 		</dict>
 		<dict>
+			<key>action</key>
+			<string>vibrationTest</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>点击测试振动</string>
-			<key>action</key>
-			<string>vibrationTest</string>
 		</dict>
 	</array>
 	<key>title</key>

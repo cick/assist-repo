@@ -5,12 +5,12 @@
 	<key>PreferenceSpecifiers</key>
 	<array>
 		<dict>
+			<key>File</key>
+			<string>CACStatusBarTimers</string>
 			<key>Title</key>
 			<string>状态栏时间</string>
 			<key>Type</key>
 			<string>PSChildPaneSpecifier</string>
-			<key>File</key>
-			<string>CACStatusBarTimers</string>
 			<key>cacIcon</key>
 			<string>clock.fill</string>
 			<key>cacTint</key>
@@ -23,12 +23,12 @@
 			<string>状态栏时间</string>
 		</dict>
 		<dict>
+			<key>File</key>
+			<string>CACStatusBarBattery</string>
 			<key>Title</key>
 			<string>状态栏电池</string>
 			<key>Type</key>
 			<string>PSChildPaneSpecifier</string>
-			<key>File</key>
-			<string>CACStatusBarBattery</string>
 			<key>cacIcon</key>
 			<string>battery.100</string>
 			<key>cacTint</key>
@@ -41,12 +41,12 @@
 			<string>状态栏电池</string>
 		</dict>
 		<dict>
+			<key>File</key>
+			<string>CACStatusBarIcon</string>
 			<key>Title</key>
 			<string>状态栏图标</string>
 			<key>Type</key>
 			<string>PSChildPaneSpecifier</string>
-			<key>File</key>
-			<string>CACStatusBarIcon</string>
 			<key>cacIcon</key>
 			<string>square.grid.2x2.fill</string>
 			<key>cacTint</key>
@@ -57,6 +57,22 @@
 			<integer>96</integer>
 			<key>label</key>
 			<string>状态栏图标</string>
+		</dict>
+		<dict>
+			<key>Title</key>
+			<string>快捷时间胶囊</string>
+			<key>cacIcon</key>
+			<string>calendar.badge.clock</string>
+			<key>cacTint</key>
+			<string>blue</string>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>label</key>
+			<string>快捷时间胶囊</string>
 		</dict>
 	</array>
 	<key>Title</key>
@@ -116,6 +132,20 @@
 			<true/>
 			<key>label</key>
 			<string>状态栏图标</string>
+		</dict>
+		<dict>
+			<key>cacIcon</key>
+			<string>calendar.badge.clock</string>
+			<key>cacTint</key>
+			<string>blue</string>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>label</key>
+			<string>快捷时间胶囊</string>
 		</dict>
 	</array>
 	<key>title</key>

@@ -56,6 +56,9 @@ static void CACCellDumpMirror(void) {
     } @catch (NSException *e) {}
 }
 
+/// ★ v0.9.295：对外暴露的镜像导出（通用排序页写值后调用）
+void CACDumpPrefsMirror(void) { CACCellDumpMirror(); }
+
 void CACCellWriteValue(PSSpecifier *sp, id value) {
     if (!sp) return;
     NSString *key = [sp propertyForKey:@"key"];

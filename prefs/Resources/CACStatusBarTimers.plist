@@ -418,13 +418,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFrameScaling</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.2</real>
+			<real>0.20000000000000001</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -444,7 +444,7 @@
 			<key>max</key>
 			<integer>3</integer>
 			<key>min</key>
-			<real>0.2</real>
+			<real>0.20000000000000001</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
@@ -1167,13 +1167,13 @@
 			<key>label</key>
 			<string>网速字重</string>
 			<key>max</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>min</key>
 			<real>0.0</real>
 			<key>placeholder</key>
 			<string>默认: 0.5</string>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>0 细 / 0.5 常规 / 1 加粗（不会再糊成一片）</string>
 		</dict>
@@ -1471,13 +1471,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<string>63</string>
+			<string>0</string>
 			<key>Key</key>
 			<string>WinSpeedSizeWidth</string>
 			<key>KeyboardType</key>
 			<string>Default</string>
 			<key>Placeholder</key>
-			<string>默认: 63</string>
+			<string>0 = 自动贴合文字</string>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -1487,7 +1487,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<integer>63</integer>
+			<integer>0</integer>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -1499,19 +1499,19 @@
 			<key>min</key>
 			<integer>-414</integer>
 			<key>placeholder</key>
-			<string>默认: 63</string>
+			<string>0 = 自动贴合文字</string>
 			<key>stepValue</key>
 			<integer>1</integer>
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<string>13</string>
+			<string>0</string>
 			<key>Key</key>
 			<string>WinSpeedSizeHeight</string>
 			<key>KeyboardType</key>
 			<string>Default</string>
 			<key>Placeholder</key>
-			<string>默认: 13</string>
+			<string>0 = 自动贴合文字</string>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -1521,7 +1521,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<integer>13</integer>
+			<integer>0</integer>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -1533,7 +1533,7 @@
 			<key>min</key>
 			<integer>-796</integer>
 			<key>placeholder</key>
-			<string>默认: 13</string>
+			<string>0 = 自动贴合文字</string>
 			<key>stepValue</key>
 			<integer>1</integer>
 		</dict>
@@ -2612,13 +2612,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatEyeSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -2628,7 +2628,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2636,25 +2636,25 @@
 			<key>label</key>
 			<string>眼球动画速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>1.0 = 标准；往右拉更快、往左更慢。影响瞳孔游走 / 眨眼的节奏（飘星星的背景速度不变）</string>
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>16.0</real>
+			<real>16</real>
 			<key>Key</key>
 			<string>timeFloatEyeSize</string>
 			<key>MaximumValue</key>
-			<real>26.0</real>
+			<real>26</real>
 			<key>MinimumValue</key>
-			<real>8.0</real>
+			<real>8</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -2664,7 +2664,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>16.0</real>
+			<real>16</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2672,15 +2672,15 @@
 			<key>label</key>
 			<string>眼睛大小</string>
 			<key>max</key>
-			<real>26.0</real>
+			<real>26</real>
 			<key>min</key>
-			<real>8.0</real>
+			<real>8</real>
 			<key>showInt</key>
 			<true/>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>subtitle</key>
 			<string>左右两颗眼白的直径（8~26pt，默认 16）。嫌眨眼时那两颗太大就往左拉，想更醒目就往右</string>
 		</dict>
@@ -2690,9 +2690,9 @@
 			<key>Key</key>
 			<string>timeFloatEyeBlinkScale</string>
 			<key>MaximumValue</key>
-			<real>0.6</real>
+			<real>0.59999999999999998</real>
 			<key>MinimumValue</key>
-			<real>0.04</real>
+			<real>0.040000000000000001</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -2710,9 +2710,9 @@
 			<key>label</key>
 			<string>眨眼闭合幅度</string>
 			<key>max</key>
-			<real>0.6</real>
+			<real>0.59999999999999998</real>
 			<key>min</key>
-			<real>0.04</real>
+			<real>0.040000000000000001</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
@@ -2722,13 +2722,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>2.1</real>
+			<real>2.1000000000000001</real>
 			<key>Key</key>
 			<string>timeFloatEyeBlinkInterval</string>
 			<key>MaximumValue</key>
-			<real>10.0</real>
+			<real>10</real>
 			<key>MinimumValue</key>
-			<real>0.6</real>
+			<real>0.59999999999999998</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -2738,7 +2738,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>2.1</real>
+			<real>2.1000000000000001</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2746,13 +2746,13 @@
 			<key>label</key>
 			<string>眨眼频率</string>
 			<key>max</key>
-			<real>10.0</real>
+			<real>10</real>
 			<key>min</key>
-			<real>0.6</real>
+			<real>0.59999999999999998</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>多少秒眨一次（默认 2.1）：往左更勤（0.6 最勤），往右更懒（10 秒一次）。上面的「动画速度」会整体再乘一遍</string>
 		</dict>
@@ -2834,13 +2834,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatShipSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -2850,7 +2850,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2858,13 +2858,13 @@
 			<key>label</key>
 			<string>星舰航速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>尾焰闪烁与背景星流的快慢，1.0 = 标准</string>
 		</dict>
@@ -2918,13 +2918,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatCatSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -2934,7 +2934,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2942,13 +2942,13 @@
 			<key>label</key>
 			<string>猫咪活跃度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>眨眼频率与背景暖光呼吸的快慢</string>
 		</dict>
@@ -3002,13 +3002,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatRobotSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3018,7 +3018,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3026,13 +3026,13 @@
 			<key>label</key>
 			<string>机器人扫描速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>LED 呼吸、扫描线与背景光带的快慢</string>
 		</dict>
@@ -3086,13 +3086,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatMedusaSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3102,7 +3102,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3110,13 +3110,13 @@
 			<key>label</key>
 			<string>水母漂游速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>触手摆动与气泡上升的快慢</string>
 		</dict>
@@ -3170,13 +3170,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>6.0</real>
+			<real>6</real>
 			<key>Key</key>
 			<string>timeFloatGhostFloat</string>
 			<key>MaximumValue</key>
-			<real>14.0</real>
+			<real>14</real>
 			<key>MinimumValue</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3186,7 +3186,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>6.0</real>
+			<real>6</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3194,13 +3194,13 @@
 			<key>label</key>
 			<string>幽灵漂浮幅度</string>
 			<key>max</key>
-			<real>14.0</real>
+			<real>14</real>
 			<key>min</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>subtitle</key>
 			<string>背景雾光左右飘动的范围（pt），越大越飘</string>
 		</dict>
@@ -3254,13 +3254,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatHeartRate</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3270,7 +3270,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3278,13 +3278,13 @@
 			<key>label</key>
 			<string>爱心跳动频率</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>双拍心跳与背景光晕的快慢，1.0 = 标准</string>
 		</dict>
@@ -3338,13 +3338,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatNeonSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3354,7 +3354,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3362,13 +3362,13 @@
 			<key>label</key>
 			<string>霓虹流速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>描边与瞳孔循环变色的快慢，1.0 = 标准</string>
 		</dict>
@@ -3422,13 +3422,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatJellySpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3438,7 +3438,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3446,13 +3446,13 @@
 			<key>label</key>
 			<string>果冻弹性</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>柔光弹跳与瞳孔 Q 弹的快慢，1.0 = 标准</string>
 		</dict>
@@ -3506,13 +3506,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatAuroraSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3522,7 +3522,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3530,13 +3530,13 @@
 			<key>label</key>
 			<string>极光流速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>极光带流动与呼吸的快慢，1.0 = 标准</string>
 		</dict>
@@ -3590,13 +3590,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatGalaxySpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3606,7 +3606,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3614,13 +3614,13 @@
 			<key>label</key>
 			<string>星河流速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>星云与星点上浮的快慢，1.0 = 标准</string>
 		</dict>
@@ -3674,13 +3674,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatPulseSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3690,7 +3690,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3698,13 +3698,13 @@
 			<key>label</key>
 			<string>脉冲节奏</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>光球呼吸与扩散光环的快慢，1.0 = 标准</string>
 		</dict>
@@ -3758,13 +3758,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatRunnerSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3774,7 +3774,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3782,13 +3782,13 @@
 			<key>label</key>
 			<string>小人跑速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>跑动与翻跟头的快慢，1.0 = 标准</string>
 		</dict>
@@ -3842,13 +3842,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatBounceSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3858,7 +3858,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3866,13 +3866,13 @@
 			<key>label</key>
 			<string>弹跳节奏</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>小球穿越胶囊的速度，1.0 = 标准</string>
 		</dict>
@@ -3926,13 +3926,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatFireflySpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -3942,7 +3942,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -3950,13 +3950,13 @@
 			<key>label</key>
 			<string>萤火飘速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>萤火虫游走与明灭的快慢，1.0 = 标准</string>
 		</dict>
@@ -4010,13 +4010,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>timeFloatRainSpeed</string>
 			<key>MaximumValue</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>MinimumValue</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -4026,7 +4026,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -4034,13 +4034,13 @@
 			<key>label</key>
 			<string>落雨速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>雨丝下落快慢，1.0 = 标准</string>
 		</dict>
@@ -4459,7 +4459,7 @@
 			<key>max</key>
 			<integer>3</integer>
 			<key>min</key>
-			<real>0.2</real>
+			<real>0.20000000000000001</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
@@ -4978,13 +4978,13 @@
 			<key>label</key>
 			<string>网速字重</string>
 			<key>max</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>min</key>
 			<real>0.0</real>
 			<key>placeholder</key>
 			<string>默认: 0.5</string>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>0 细 / 0.5 常规 / 1 加粗（不会再糊成一片）</string>
 		</dict>
@@ -5204,7 +5204,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<integer>63</integer>
+			<integer>0</integer>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -5216,7 +5216,7 @@
 			<key>min</key>
 			<integer>-414</integer>
 			<key>placeholder</key>
-			<string>默认: 63</string>
+			<string>0 = 自动贴合文字</string>
 			<key>stepValue</key>
 			<integer>1</integer>
 		</dict>
@@ -5228,7 +5228,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<integer>13</integer>
+			<integer>0</integer>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -5240,7 +5240,7 @@
 			<key>min</key>
 			<integer>-796</integer>
 			<key>placeholder</key>
-			<string>默认: 13</string>
+			<string>0 = 自动贴合文字</string>
 			<key>stepValue</key>
 			<integer>1</integer>
 		</dict>
@@ -5977,7 +5977,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -5985,13 +5985,13 @@
 			<key>label</key>
 			<string>眼球动画速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>1.0 = 标准；往右拉更快、往左更慢。影响瞳孔游走 / 眨眼的节奏（飘星星的背景速度不变）</string>
 		</dict>
@@ -6003,7 +6003,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>16.0</real>
+			<real>16</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6011,15 +6011,15 @@
 			<key>label</key>
 			<string>眼睛大小</string>
 			<key>max</key>
-			<real>26.0</real>
+			<real>26</real>
 			<key>min</key>
-			<real>8.0</real>
+			<real>8</real>
 			<key>showInt</key>
 			<true/>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>subtitle</key>
 			<string>左右两颗眼白的直径（8~26pt，默认 16）。嫌眨眼时那两颗太大就往左拉，想更醒目就往右</string>
 		</dict>
@@ -6039,9 +6039,9 @@
 			<key>label</key>
 			<string>眨眼闭合幅度</string>
 			<key>max</key>
-			<real>0.6</real>
+			<real>0.59999999999999998</real>
 			<key>min</key>
-			<real>0.04</real>
+			<real>0.040000000000000001</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
@@ -6057,7 +6057,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>2.1</real>
+			<real>2.1000000000000001</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6065,13 +6065,13 @@
 			<key>label</key>
 			<string>眨眼频率</string>
 			<key>max</key>
-			<real>10.0</real>
+			<real>10</real>
 			<key>min</key>
-			<real>0.6</real>
+			<real>0.59999999999999998</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>多少秒眨一次（默认 2.1）：往左更勤（0.6 最勤），往右更懒（10 秒一次）。上面的「动画速度」会整体再乘一遍</string>
 		</dict>
@@ -6127,7 +6127,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6135,13 +6135,13 @@
 			<key>label</key>
 			<string>星舰航速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>尾焰闪烁与背景星流的快慢，1.0 = 标准</string>
 		</dict>
@@ -6183,7 +6183,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6191,13 +6191,13 @@
 			<key>label</key>
 			<string>猫咪活跃度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>眨眼频率与背景暖光呼吸的快慢</string>
 		</dict>
@@ -6239,7 +6239,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6247,13 +6247,13 @@
 			<key>label</key>
 			<string>机器人扫描速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>LED 呼吸、扫描线与背景光带的快慢</string>
 		</dict>
@@ -6295,7 +6295,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6303,13 +6303,13 @@
 			<key>label</key>
 			<string>水母漂游速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>触手摆动与气泡上升的快慢</string>
 		</dict>
@@ -6351,7 +6351,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>6.0</real>
+			<real>6</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6359,13 +6359,13 @@
 			<key>label</key>
 			<string>幽灵漂浮幅度</string>
 			<key>max</key>
-			<real>14.0</real>
+			<real>14</real>
 			<key>min</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>subtitle</key>
 			<string>背景雾光左右飘动的范围（pt），越大越飘</string>
 		</dict>
@@ -6407,7 +6407,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6415,13 +6415,13 @@
 			<key>label</key>
 			<string>爱心跳动频率</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>双拍心跳与背景光晕的快慢，1.0 = 标准</string>
 		</dict>
@@ -6463,7 +6463,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6471,13 +6471,13 @@
 			<key>label</key>
 			<string>霓虹流速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>描边与瞳孔循环变色的快慢，1.0 = 标准</string>
 		</dict>
@@ -6519,7 +6519,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6527,13 +6527,13 @@
 			<key>label</key>
 			<string>果冻弹性</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>柔光弹跳与瞳孔 Q 弹的快慢，1.0 = 标准</string>
 		</dict>
@@ -6575,7 +6575,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6583,13 +6583,13 @@
 			<key>label</key>
 			<string>极光流速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>极光带流动与呼吸的快慢，1.0 = 标准</string>
 		</dict>
@@ -6631,7 +6631,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6639,13 +6639,13 @@
 			<key>label</key>
 			<string>星河流速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>星云与星点上浮的快慢，1.0 = 标准</string>
 		</dict>
@@ -6687,7 +6687,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6695,13 +6695,13 @@
 			<key>label</key>
 			<string>脉冲节奏</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>光球呼吸与扩散光环的快慢，1.0 = 标准</string>
 		</dict>
@@ -6743,7 +6743,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6751,13 +6751,13 @@
 			<key>label</key>
 			<string>小人跑速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>跑动与翻跟头的快慢，1.0 = 标准</string>
 		</dict>
@@ -6799,7 +6799,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6807,13 +6807,13 @@
 			<key>label</key>
 			<string>弹跳节奏</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>小球穿越胶囊的速度，1.0 = 标准</string>
 		</dict>
@@ -6855,7 +6855,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6863,13 +6863,13 @@
 			<key>label</key>
 			<string>萤火飘速</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>萤火虫游走与明灭的快慢，1.0 = 标准</string>
 		</dict>
@@ -6911,7 +6911,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -6919,13 +6919,13 @@
 			<key>label</key>
 			<string>落雨速度</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>雨丝下落快慢，1.0 = 标准</string>
 		</dict>

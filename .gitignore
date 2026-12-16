@@ -1,6 +1,8 @@
 # 构建产物
 .theos/
+**/.theos/
 packages/
+dateinfo/packages/
 prefs/.theos/
 *.deb
 control.tar.gz
@@ -14,3 +16,7 @@ control.tar.gz
 
 # 本地 agent 记录
 .workbuddy/
+
+# 本地备份与临时文件
+snapshots/
+prefs/HuiGuanJia.Client.YBDataBase.dll

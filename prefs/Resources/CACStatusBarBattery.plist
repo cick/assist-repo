@@ -800,7 +800,7 @@
 			<key>min</key>
 			<integer>5</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认:8号</string>
 		</dict>
@@ -856,7 +856,7 @@
 			<key>min</key>
 			<integer>5</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认: 20.0</string>
 		</dict>
@@ -900,7 +900,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<real>7.7</real>
+			<real>7.7000000000000002</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -912,7 +912,7 @@
 			<key>min</key>
 			<integer>5</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认: 7.7</string>
 		</dict>
@@ -1026,7 +1026,7 @@
 			<key>min</key>
 			<integer>0</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认:1.0</string>
 		</dict>
@@ -1096,7 +1096,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<real>1.4</real>
+			<real>1.3999999999999999</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -1108,7 +1108,7 @@
 			<key>min</key>
 			<integer>0</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认: 1.4</string>
 		</dict>
@@ -1967,7 +1967,7 @@
 			<key>min</key>
 			<integer>5</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认:8号</string>
 		</dict>
@@ -2009,7 +2009,7 @@
 			<key>min</key>
 			<integer>5</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认: 20.0</string>
 		</dict>
@@ -2039,7 +2039,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<real>7.7</real>
+			<real>7.7000000000000002</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2051,7 +2051,7 @@
 			<key>min</key>
 			<integer>5</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认: 7.7</string>
 		</dict>
@@ -2133,7 +2133,7 @@
 			<key>min</key>
 			<integer>0</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认:1.0</string>
 		</dict>
@@ -2179,7 +2179,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<real>1.4</real>
+			<real>1.3999999999999999</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -2191,7 +2191,7 @@
 			<key>min</key>
 			<integer>0</integer>
 			<key>stepValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>subtitle</key>
 			<string>默认: 1.4</string>
 		</dict>

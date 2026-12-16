@@ -15,6 +15,353 @@
 
 ---
 
+## 零之五、v0.9.369：总开关管住录音 + 上岛适配（灵动岛来电卡）
+
+用户反馈：① 打开通话录音后关总开关，录音还在；② 要有「上岛适配」开关，打开后
+来电能静音接听 / 免提接听；③ 每个子功能仍由各自开关单独控制。真机连接后实测确认。
+
+### ① 总开关真正管住通话录音
+- **根因**：录音采集在独立 root 守护进程 `CACRecDaemon`（launchd 常驻），它只认
+  `reccmd.start` 命令、只看 `recEnable`，**从不读首页总开关 `Enabled`**。
+  dylib 关掉后不再发 stop，正在录的 daemon 就一直录；旧指令残留也会照录。
+- **修复（daemon/main.m）**：新增 `CACMasterEnabled()` 读镜像
+  `/var/jb/usr/share/callassist/prefs.plist` 的 `Enabled`；`CACStartRecording` 开头 gate，
+  关闭即拒绝开录。 daemon 与 tweak 一起打包（重编+重签，191 项 entitlements 必须
+  从旧二进制 `codesign -d --entitlements :-` 导出，用仓库那份会掉权限/录音全哑）。
+- **修复（Tweak.x）**：总开关由开→关的瞬间，先写 `rec_cmd.plist` 的 stop 命令 +
+  发 `reccmd.stop` 通知，再杀注入进程/respring，不必等通话自然结束。
+
+### ② 上岛适配开关 `islandCallUI`（默认关）
+- 新增偏好开关（设置首页「启用插件」下方，橙色 `phone.bubble.left` 图标），
+  Root.plist 的 `items` 与 `PreferenceSpecifiers` 两份都加。
+- 新模块 `src/CACIslandCall.m/.h`：只在 SpringBoard + `islandCallUI=1` 时装，
+  `CXCallObserver` 只接管**语音 / 呼入 / 未接通**来电（视频来电仍交 CACVideoRing）。
+  顶部弹「灵动岛样式」胶囊卡，带【拒接 / 免提接听 / 静音接听】三颗按钮；
+  窗口 `hidden=NO`、`UIWindowLevelAlert+12`、绝不 makeKey（沿用已验证机制）。
+  接听直接提交 `CXAnswerCallAction` / `CXEndCallAction`（CallKit 动态调用，不 import 框架）。
+- **音频侧跨进程**：卡在 SpringBoard，音频 session 在 InCallService。点免提/静音接听时
+  写 `island_call_cmd.plist` + 发 `island.answer` 通知；CACHandsFree（InCallService 进程）
+  收到后打「本通强制免提」标记（`CACAudioRouteForceSpeakerForCurrentCall`），静音再多发
+  `CACHFAttemptMute` 6 次。**不重复接听**，避免两次接听打架。
+- 调试：通知 `com.dev.callassiststatusbar.island.test` 预览卡（30s 自动收）；
+  日志 `/var/mobile/Library/Preferences/com.dev.callassiststatusbar.islandcall.log`。
+
+★ 关/开总开关会自动 respring + 重启注入进程（0.9.368 机制），这是让开关立即全装/全不装的必要动作。
+
+---
+
+## 零之五、v0.9.368：总开关关闭要重启所有注入进程（不能只 respring SpringBoard）
+
+用户反馈：0.9.367 关掉总开关后「最近通话还是单条汇总显示」——归纳仍在跑。
+根因：`CACPrefsChangedCallback` 只在 SpringBoard 里 `exit(0)` respring，但 Filter 白名单
+里 `com.apple.mobilephone`(MobilePhone)、`InCallService`、`com.apple.Preferences`、
+`MobileSMS`、`MobileAddressBook`、`MobileSlideshow`、`imagent` 等是**独立进程**，
+SpringBoard 重启不会重启它们；它们内存里的旧 dylib 还挂着我装的所有 hook，
+所以关总开关后这些进程的功能照常生效，表现为「关不干净」。
+
+0.9.368 修复：`CACKillInjectedHosts()` 用 `sysctl(KERN_PROC_ALL)` 枚举进程，
+按白名单进程名 `kill(pid, SIGKILL)`（跳过自己），在 SpringBoard 的
+`dispatch_after(0.8s)` 里**先杀掉全部注入宿主，再 `exit(0)` 重启 SpringBoard**。
+这样每个进程被系统重新拉起时 `%ctor` 都重新读总开关：关 → 一个 hook 都不装；
+开 → 装全套，其后的每个子项仍由各自的开关单独控制。
+
+---
+
+## 零之五、v0.9.367：「启用插件」总开关变成真正总闸
+
+用户反馈：设置首页的「启用插件」关掉后，一半功能还在跑（T9、通话录音、归属地、
+悬浮底栏、拨号背景、免提、归纳、振动、闹钟、胶囊扩展各自有开关，完全不看总开关）。
+0.9.367 起总开关 = **没装插件**：
+
+- `CACPrefs +masterEnabled` 统一读取 `Enabled`（域 `com.dev.callassiststatusbar`，
+  `def:NO`，与 `Root.plist` default 及 `CACController`/`CACTimeHook` 对齐），走镜像优先 +
+  CFPreferences 兜底，MobilePhone / InCallService / 微信进程都能读到。
+- **`%ctor` 总闸**：宿主判定之后、微信早退和 `CACCrashInstall` 之前判断——关闭就
+  `return`，**一个 hook / 定时器 / 悬浮窗都不装**；通知监听提前到 gate 之前注册（否则
+  关着就再也收不到「重新打开」的通知）。
+- **切换即 respring**：`CACPrefsChangedCallback` 头部比较 `masterEnabled` 与缓存，
+  变化就由 SpringBoard 延迟 0.6s `exit(0)`（`CACRespringCallback` 那条注销通知保留，
+  否则关着开关没法从设置页注销）。这样开→全装、关→全不装，立即一致。
+- 测试类通知（振动测试 / 重建联系人索引）也加总开关判断；daemon 只认 dylib 发的
+  录音通知，dylib 不装就不会录，无需改 daemon。
+
+---
+
+## 零之五、v0.9.366：深色模式可读性 + 备注折叠 + 背景自定义
+
+- **深色模式下文字不可读根因**：`CACBXPanelStyleFor()` 的「浅色 / 液态」两套主题用
+  `labelColor / secondaryLabelColor / tertiaryLabelColor`，系统切深色后这些**动态色变白**，
+  但毛玻璃底仍是浅色 → 白字压浅底。改成固定「浅底 + 深字」；`CACPopupShowNote`
+  与闹钟卡片的备注字号 12.5 → 14.5，颜色从 0.86/0.45 alpha 提到 0.94/用 `ps.sub`。
+- **列表面板备注折叠**：默认最多 2 行，超过才显示「展开全文 ▾ / 收起 ▴」，
+  点击只重排面板（`toggleNote:`），不会误进子卡片；`heightForItem:` 同步按展开态算高。
+- **闹钟备注按内容自适应**：不再截 3 行，按剩余屏幕高度计算 `maxNoteH` 后一次铺开。
+- **弹窗背景可配**：新增 `CACPopupBgMode`（主题默认 / 自定义底色 / 自定义背景图）、
+  `CACPopupBgColor`（8 个预设色）、`CACPopupBgImage`（图片绝对路径）。底色按亮度自动选
+  深/浅前景色；背景图铺满并加 0.46 黑色遮罩保证文字可读。闹钟卡和列表面板共用同一组键。
+- **稍后/停止响铃**：删掉 15s 轮询队列，稍后改用独立 `NSTimer`，并用
+  `CACAHSnoozedKey` 挡住同一条被轮询重复弹；响铃加 `gCACAHBellOn` 标志，
+  「停止响铃」后已排队的 tick 不再补一声。
+
+---
+
+## 零之五、v0.9.365：几何修正 + 详情子卡片
+
+### 跑马灯几何（按 DIBubbleView 真实蒙版重画）
+| 项 | 旧 | 新 |
+|---|---|---|
+| 圆角 | `MIN(22, …)` 拍脑袋 | `14 - inset`（= `kDIBubbleCardRadius`） |
+| 卡片顶 | 假定箭头区 9pt | 同（`cardMask.origin.y = 9`） |
+| 箭头位置 | **画在正中间** | `DIBubbleView.arrowX`（实测 84，跟着时间文字走） |
+| 周长 | 手写分段求和 | `CACBXPathLength()` 按 `CGPathApply` 采样真实路径 |
+
+新增样式 `CACRainbowMode = 3`「虚线段（流动）」：`lineDashPattern @[6,6]`，
+相位走**整数个图案周期**（`k = floor(per/12)`，时长按比例换算）→ 回绕无缝。
+`mode 2` 虚线框改成只框卡片主体（y=9 起、圆角 14），和内层卡片严丝合缝。
+
+### 气泡其他
+- **油价标题只显示省名**（去掉「油价省份（…）」4 个字，右侧日期/涨跌不再被挤掉）；
+  标题行按 178 宽重排：省名 16…62 / ↻ 66…77 / 日期 92…140 / 涨跌 140…178。
+- **网速条** 30 → 24pt，字号 11 → 10、行高 16 → 14；底部安全区 10 → 4（底栏顶边不动）。
+- **天气定位图标**：`locationPinView.tintColor = systemTeal`（受「彩色图标」开关控制）。
+- **城市名跟随设置**：原生只在数据回来那一刻写一次 `DIWeatherCity()`，改设置不刷新 →
+  每次布局按 `CACMultiCityEnabled ? 轮播当前城市 : WeatherCity` 对齐一次，并按新文案补宽度。
+
+### 纪念日详情子卡片
+点列表面板任意一条 → `CACBXHolidayDetail`（同窗口 level 1000000）：
+彩带标签 + 类型、名称 21pt、大数字（倒数/当天/正数/考试四种语义）、胶囊副标签、
+日期（考试显示区间）、备注全文（可滚动）、底部提示。主题走 `CACPopupThemeForEntry()`。
+
+### 编辑页键盘
+`CACHolidayForm` 监听 `UIKeyboardWillChangeFrame/WillHide`：按遮挡高度设
+`contentInset`，并把当前 first responder 滚进可见区；备注/名称加「完成」工具条；
+备注加浅色占位文案 + 0.5pt 描边。
+
+---
+
+## 零之四、v0.9.362–364：纪念日正/倒数 + 到点全屏闹钟
+
+### 0.9.362
+- 纪念日条目新增 `type / tag / theme / opacity / rangeEnd / rangeEveryDay / times`，
+  设置页整页重写（类型分段、考试区间、彩带标签、8 主题、透明度、备注多行、左滑修改）。
+- 气泡里的纪念日行改富文本：左侧天数胶囊、右侧彩带标签、当天红字。
+
+### 0.9.363
+- **正数日**：`CACBXHolidayDays` 已过返回真实负数，列表不再丢弃已过条目（未来在前）。
+- **多时间点提醒**：`times` 数组（最多 6 个），fired key 带时间点。
+- 弹窗主题独立：`CACPopupTheme`（-1 = 跟随类型色），与卡片详情主题 `CACBubblePanelTheme` 分开。
+
+### 0.9.364（全屏闹钟）
+`CACAHFire` 不再用 `UIAlertController`，改成自绘全屏闹钟 `CACAlarmView`：
+
+| 状态 | 上方小字 | 大数字 | 副标签 | 主色 |
+|---|---|---|---|---|
+| 倒数日 | 距离 | N 天 | 还有 N 天 | 主题色（跟随=午夜蓝） |
+| 当天 | 就是 | 今天 | 第 N 周年 | 红 |
+| 正数日 | 已经 | N 天 | DAY +N | 粉（跟随=樱粉） |
+| 考试区间 | 今天是第 | N / 共 M 天 | 还剩 M 天考完 | 主题色 + 进度条 |
+
+设置（`DateInfoPrefs.bundle/Root.plist` 的「纪念日弹窗」组）：`CACPopupTheme`、
+`CACSnoozeMinutes`（5/10/30）、`CACPopupShowNote`。
+
+调试入口（Darwin 通知，仅 SpringBoard）：
+`DebugAlarm`（第一条）、`DebugAlarmExam`（合成考试区间）、
+`DebugAlarmPast`（合成正数日）、`DebugAlarmClose`（收掉弹窗）。
+日志 `/var/mobile/Library/Preferences/cac_alarm.log`。
+
+**踩过的三个坑（都是「窗口挡住触摸但一片空白」）：**
+1. `CACAHStartBell()` 内部第一句就是 `CACAHStopBell()`；如果在 StopBell 里顺手
+   `removeFromSuperview`，刚挂上的弹窗会立刻把自己删掉。必须把「停铃」和「收卡片」拆开。
+2. `UIWindow` 关掉弹窗后是 `hidden`，下次复用时必须先 `hidden = NO`，否则第二条弹窗永不出现。
+3. Darwin 通知回调在后台线程，直接建 UI 只会得到「窗口在、内容不画」，必须 `dispatch_async` 回主线程。
+
+另：负数天数不能用 `(NSInteger)(delta / 86400.0 + 0.5)`（恰好 -36 天会算成 -35），要 `llround`。
+
+---
+
+## 零之三、v0.9.356~358：气泡定位 / 数据刷新
+
+真机日志逐层定位出来的三个漏项（0.9.355 只补了「手势」，气泡仍是 0×0）：
+
+| 版本 | 日志证据 | 补的东西 |
+|---|---|---|
+| 0.9.355 | `点击时钟 | 热点手势触发（handler=1）` | 状态栏热点 + tap 手势 |
+| 0.9.356 | `气泡 | 已展示 window=1 frame={{0,0},{0,0}}` | `DIPresentBubble()` 的展示日志 / 异常捕获 / `bubbleDidShow` |
+| 0.9.357 | `定位 size=168x210 anchor=74,45 frame={{8,46.8},{168,210}}` | 按热点锚点设 frame + arrowX |
+| 0.9.358 | — | `DIBubbleRefresh()`：掩码 / 天气 / 节假日 / 系统监控快照，`onUpdate` 回调 |
+
+`DIPresentBubble()` 现在按 `gDIHotspotRect`（热点在屏幕固定坐标系里的范围）换算锚点：
+`x = anchor.x - width/2`、`y = anchor.y + 2`，再钳进窗口边界，
+`arrowX = anchor.x - x` 让箭头继续指着时钟。
+
+--- 
+
+## 零之二、v0.9.355：补回「点状态栏时间弹气泡」+ 入口位置 + 精简胶囊设置
+
+### 1. 点时间没气泡 —— 源码重建时漏了热点安装
+
+`DateInfoMain` 的 `%ctor` 原本只有 6 步里的 2 步：`DIInstallStatusBarHotspot`、
+`DISetStatusBarHotspotEnabled`、`DIStartConfigObservation`、`DIHolidayProvider start`、
+天气 `configureWithEnabled` 全漏了。结果源码版 dylib 被 SpringBoard 加载后，
+**`DIPresentBubble()` 没有任何调用方**，点时间自然不弹。
+
+之前能弹是因为 SpringBoard 里还 mmap 着**原版二进制**（磁盘上换成源码版不影响已加载的进程）；
+14:19 那次重装 respring 后才换成源码版，症状立刻出现。
+
+补回的实现（`dateinfo/src/DIClockTapTarget.m`）：
+
+- hook `_UIStatusBarForegroundView` / `STUIStatusBarForegroundView` 的 `layoutSubviews`；
+- 先调原实现，再往前景视图上加一个透明 74×38 的 UIView；
+  有真实时钟 rect 时以时钟中心定位，没有就退回「状态栏中央、y=2」；
+- 视图上挂 `UITapGestureRecognizer` → `DIClockTapTarget handleTap:` → 弹/收气泡；
+- 同步把热点的**屏幕固定坐标**写进 `gDIHotspotRect`，`sendEvent:` 钩子据此放过触摸，
+  否则「刚弹出就被自己的 dismiss 逻辑收掉」；
+- 同时补上总开关回调、配置观察、节假日 provider `start` 和天气 `configureWithEnabled`。
+
+日志里能看到 `状态栏热点 | 安装完成 legacy=… modern=…` 和 `点击时钟 | 热点手势触发`。
+
+### 2. 设置入口位置
+
+「气泡边框与倒计时」从 Root 第 9 项挪到 **「状态栏和图标」→「快捷时间胶囊」的下一项**。
+两个 plist（`items` / `PreferenceSpecifiers`）都要同步改。
+
+### 3. 去掉胶囊页的「外观 / 七色跑马灯边框」
+
+第三方 `DateInfoPrefs.bundle/Root.plist` 的第 24~28 项是「外观」分组（七色跑马灯边框 /
+转一圈秒数 / 跑马灯样式 / 反向流动）。这些偏好已经有独立设置页，留着就是两套入口。
+
+不直接改第三方 bundle 的文件（升级会被还原），而是在 `CACDateInfoHostController`
+动态子类里覆写 `-specifiers`，按 key 过滤掉那四项和「外观」分组标题。
+
+--- 
+
+## 零之一、v0.9.354：修「设置里点新入口没效果」
+
+0.9.353 只加了 `prefs/Resources/CACBubble.plist`，**没建控制器类**。
+Root.plist 的 `PSLinkCell` 里 `detail` 存的是**类名**（`NSClassFromString` 后 push），
+`CACBubble` 这个类不存在 → 拿到 nil → 点入口什么都不发生（不崩溃、也不跳转）。
+
+修法（`prefs/CACControllers.m`，CACExtras 段后面）：
+
+```objc
+@interface CACBubble : CACBaseListController
+@end
+@implementation CACBubble
+- (NSString *)cacPlistName { return @"CACBubble"; }
+@end
+```
+
+每个子页都是「`PSListController` 子类 + `cacPlistName` 返回同名 plist」这一对，缺一个就废：
+- 只有类没 plist → 走兜底面板（`plist 未能加载，这是兜底面板`）
+- 只有 plist 没类 → **点了没反应**（本节）
+
+--- 
+
+## 零、v0.9.353：油价省名 / 倒计时主题 / 一段流长度可调
+
+### 1. 油价行改成「油价省份【江苏】」
+
+原来标题是 `%@油价`（如「江苏油价」），换成 `油价省份【%@】`，省名用橙色 semibold 高亮。
+8 个全角字放不进原来的 62pt，所以：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 标题 | `江苏油价` 12pt，宽 62 | `油价省份【江苏】` 9.5pt，宽 78 |
+| 刷新 ↻ | x=78 | x=94 |
+| 日期 | x=92 宽 46，`12.10 预计` | x=106 宽 34，`12.10` |
+| 涨跌 | x=140 宽 38 | 不变 |
+
+「预计」两个字让给了省名——涨跌箭头本身已经表示这是预测值，日期才是用户要看的
+「下次调价 / 数据时间」。省名超过 3 字（黑龙江 / 内蒙古）时 `adjustsFontSizeToFitWidth`
+自动缩到 0.85，不截断。
+
+换省走的是 `CACOilProvince` 偏好 + Darwin 通知，选完立刻重绘，**不用重开气泡**。
+
+### 2. 倒计时弹窗五套主题
+
+`CACBXHolidayPanel` 的配色原来全硬编码（深色毛玻璃 + 白字）。现在抽了一张
+`CACBXPanelStyle` 表，只换「底色 / 描边 / 圆角 / 文字色 / 遮罩浓度」，
+**布局、行高、滚动区和点按命中区一行没动**，所以换主题不会把「点外面关闭」弄坏。
+
+| # | 主题 | 卡片 | 圆角 |
+|---|---|---|---|
+| 0 | 深色（默认，与 0.9.352 完全一致） | `UIBlurEffectStyleDark` | 22 |
+| 1 | 浅色 | `SystemMaterialLight` | 22 |
+| 2 | 午夜蓝 | `#0B1322` 96% + 蓝描边 1pt | 20 |
+| 3 | 霓虹 | 近黑 94% + 青色描边 1.5pt | 24 |
+| 4 | 奶白纸质 | `#F7F3EA` 不透明 + 0.5pt 淡描边 | 18 |
+
+偏好键 `CACBubblePanelTheme`（整数 0~4）。模糊主题仍用 `UIVisualEffectView`，
+实色主题直接铺 `backgroundColor`；取内容视图走 `isKindOfClass:` 判断，
+不再写死 `card.contentView`（普通 UIView 没这个属性）。
+
+### 3. 一段流的长度可拖
+
+`CACBXRainbowView` 原来把段长写死 `0.30 / 2.0`（路径接了两圈所以除以 2）。
+现在加 `segment` 属性，从 `CACRainbowSegment` 偏好读：
+
+```objc
+CGFloat segPref = CACBXFloatPref(@"CACRainbowSegment", 30.0);
+rv.segment = (segPref > 1.0) ? segPref / 100.0 : segPref;   // 设置页存百分比
+```
+
+★ **`_appliedSegment` 必须进 `startSpinning` 的「参数没变就别重启动画」比较**，
+否则拖完滑块 `startSpinning` 直接 return，长度看起来毫无反应
+（这和 0.9.350「一段流动不生效」是同一个坑）。
+
+### 4. 新设置页「气泡边框与倒计时」
+
+之前跑马灯的四个偏好（`CACRainbowEnabled/Speed/Mode/Reverse`）**在设置里根本没有入口**，
+只有 dylib 在读 —— 这次补上了，顺便加段长滑块：
+
+`prefs/Resources/CACBubble.plist`（新），入口挂在 Root 的第 9 项（「其他增强设置」之后），
+图标 `sparkles` / purple。
+
+- 气泡边框跑马灯：显示开关 / 流动方式（全局·一段）/ 一段流的长度（8~85%）/ 跑完一圈秒数（0.6~20）/ 反向流动
+- 倒计时弹窗主题：深色 / 浅色 / 午夜 / 霓虹 / 纸质
+
+★ plist 必须**两份**：`items`（自定义 cell 用 `key`/`label`/`validTitles`）和
+`PreferenceSpecifiers`（Settings 用 `Type`/`Key`/`Titles`/`Values`）。
+只写一份时，走另一条路径会「cell 类对、数据没有」→ 整行空白。
+
+---
+
+## 零之零、DateInfo 已并入本工程（2026-12-10）
+
+`DateInfo.dylib`（原作者「快捷时间胶囊 1.5.3」的二进制）此前只是躺在
+`layout/Library/MobileSubstrate/DynamicLibraries/` 里当静态文件，改不了。
+现在它已被完整还原成 Objective-C 源码，放在本工程 **`dateinfo/`** 子目录，
+并由主 Makefile 自动构建：
+
+```
+make package        # 先编 dateinfo → 覆盖 layout 里的 DateInfo.dylib → 打一个 deb
+make dateinfo       # 只编 DateInfo
+make dateinfo-clean # 清 DateInfo 中间产物
+```
+
+`before-package` 已把 `DateInfo.dylib` / `DateInfo.plist` 列入自检，
+缺一个就中止打包，避免再打出「DateInfo 是旧二进制 / 干脆没有」的残包。
+
+| | 原版二进制 | 现在（源码编译） |
+|---|---|---|
+| 大小 | 945,216 | 899,216 |
+| 架构 | arm64 + arm64e | arm64 + arm64e |
+| 源码 | 无 | `dateinfo/src/`（17 个 .m）+ `dateinfo/headers/` |
+
+- 源码结构、还原依据、改法：见 `dateinfo/README.md`
+- 原始反编译伪代码留在 `dateinfo/decompiled/`，逆向脚本在 `dateinfo/tools/`
+
+> ★ 坑：子 make 必须清掉主 make 导出的 `THEOS_PROJECT_DIR` / `_THEOS_LOCAL_DATA_DIR`
+> 等变量（`env -u`），否则会拿主工程的 layout 与 .theos，报
+> `internal-library-stage_ Error 13 (os error 2)`。别改成 `$(MAKE) -C`。
+>
+> ★★ 另一个坑（0.9.355）：Theos 的 `package` 顺序是
+> `package:: internal-package-check stage before-package internal-package` ——
+> **stage 在 before-package 之前**。所以 dateinfo 必须挂在 `before-stage`，
+> 挂在 `before-package` 会导致编出来的新 dylib 晚于 stage 的拷贝，
+> deb 里装的还是上一次的旧文件（layout 已是 933200，包里还是 899216）。
+
+
 ## 零、v0.9.29 本轮：修「点开设置直接闪退」+ 探针层安全整改 + 崩溃现场记录器
 
 ### 用户反馈
@@ -1713,3 +2060,173 @@ ZNAME = 媳妇
 VoIP 业务 ID 只做精确比较，避免 `zhaojuan772886768` 里那串数字误配到别的号码）。
 所以合并行的详情会同时列出微信通话与所有电话通话，录音按时间窗匹配照常挂上 ——
 只有录音文件被删掉时才会没有播放条。合并始终是**展示层**行为，不写 CallHistoryDB、不删任何记录。
+
+### 9.4 三个独立开关 + 录音统一命名（0.9.293）
+
+「通话录音设置」里「隐藏个人收藏」下面现在有三个彼此独立的开关：
+
+| key | 标签 | 默认 | 作用 |
+| --- | --- | --- | --- |
+| `recentsMerge` | 合并最近通话记录 | 开 | 原「合并微信通话」改名挪位；关掉立即恢复系统原生列表 |
+| `recHideContacts` | 隐藏通讯录 | 关 | 只摘电话 App 的通讯录 tab，不影响合并 |
+| `recHideRecordings` | 隐藏录音文件 | 关 | 只摘集成录音管理 tab，录音功能照常 |
+
+实现要点：`CRTApplyHideTab(tbc, contacts, hide)` 用关联对象记住被摘掉的 VC 和原索引，
+恢复时插回原位并钳制 `selectedIndex`，避免 iOS 16 五 tab 场景出现空白页。
+plist 的 `items` 与 `PreferenceSpecifiers` 两份都要写，且控制器要同时实现无参/带参 action。
+
+录音落盘与「最近通话分享 / 录音文件分享」统一命名：
+
+```
+【主号|副号|微信音频】-【来电|去电】-【名称或号码】_yyyyMMdd-HHmmss.m4a
+主号-来电-张三_20261130-161746.m4a
+副号-去电-10086_20261130-161746.m4a
+微信音频-来电-媳妇_20261130-161746.m4a
+```
+
+★ 末尾 `_yyyyMMdd-HHmmss`（15 位）不能动：`RBStampDate / RBStampTextOfPath /
+CACRenameOne` 都靠「最后一个下划线后 15 位」关联播放条。字段间用 `-`，
+名字里的 `-` 与非法字符在 `CACRNSafeToken` 里换成 `_`。
+daemon 通过 CallHistoryDB 的 `ZLOCALPARTICIPANTUUID` 判主副号，
+学习结果落 `/var/jb/usr/share/callassist/simmap.plist`（客服号校准：10086 主、10010/10000 副）；
+拿不到 UUID 的标「微信音频」。分享文件名直接复用录音文件名，旧文件用
+`CACRNStampFromName` 重组时间戳，兼容历史记录。
+
+验证：0.9.293 正式包已装机（`dpkg -s` 版本 0.9.293），重启
+MobilePhone / Preferences / SpringBoard / CACRecDaemon 后无新增崩溃；
+真机设置 plist 的两份结构均含三个 key；命名函数单测输出符合上述格式。
+
+真机开关实测（临时改偏好，验完已还原）：`recHideContacts` + `recHideRecordings`
+同时打开时，`cac-rectab.log` 依次打出
+`隐藏「通讯录」tab（原第 1 个，剩 3）`、`隐藏「录音文件」tab（原第 2 个，剩 2）`，
+tab 数 4 → 2，两个开关互不干扰；`recentsMerge=NO` 时 `cac-merge.log` 的
+`INSTALLED ... enabled=0`，恢复后 `enabled=1`。电话 App 日志路径：
+`/var/mobile/Containers/Data/Application/<UUID>/tmp/cac-rectab.log` 与 `cac-merge.log`。
+
+### 9.5 0.9.294：录音丢失修复 + 悬浮底栏职责拆分
+
+**录音丢失根因**：0.9.293 重编 `daemon/main.m` 时只做了 `codesign -s -`，
+没带 entitlements。旧版 daemon 有 191 项权限（`platform-application`、
+`no-sandbox`、`CallHistory` 存储、`com.apple.security.device.audio-input`、
+`com.apple.coreaudio.CanTapTelephony` 等），新版一个都没有。真机日志表现：
+
+```
+[file] 容器可读 count=0 err=The file “Application” couldn’t be opened ...
+[sess] setActive=0 err=Session activation failed
+[spk] AudioQueueNewInput rc=-66676
+[mic] AudioQueueNewInput rc=-66676
+[sess] 两路都建不起来，放弃
+```
+
+所以去电结束后根本没有 m4a 落盘，详情页与录音文件页自然都看不到。
+修复：从 0.9.292 的 daemon 导出权限到 `daemon/CACRecDaemon.entitlements`，
+重签后的二进制放回 `layout/usr/local/bin/CACRecDaemon`。实测重启后
+`容器可读 count=237 err=无`，模拟 start 得到 `setActive=1 err=nil`、
+spk/mic 两路 `就绪`，权限问题消除。
+★ 以后任何重新编译 daemon 的步骤都必须带 `--entitlements daemon/CACRecDaemon.entitlements`，
+否则录音会静默失效。
+
+**职责拆分**（用户 2026-11-30 要求）：
+- 悬浮底栏设置页新增 `suspendMergeRecents`（合并最近通话记录，默认开）。
+  `CACMREnabled()` 在 `suspendBar=YES` 时读这个键，`suspendBar=NO` 时读
+  `recentsMerge`；两边互不影响，切总开关会触发重新归纳/还原。
+- 悬浮底栏自己的 `suspendTab*` 开关只决定胶囊里显示哪些图标，不动原生 tab。
+- 通话录音设置里的 `recHideFavorites / recentsMerge / recHideContacts /
+  recHideRecordings` 只在**悬浮底栏关闭**时控制原生底栏；悬浮底栏开启时
+  `CRTPatchTabBar` 一律把原生 tab 还原，避免摘 tab 导致索引错位、
+  胶囊面板和录音入口对不上。
+- `CRTParseName` 兼容新命名 `主号-来电-张三` / `副号-去电-10086` /
+  `微信音频-来电-媳妇`，否则标题整串显示、方向一律算来电。
+
+0.9.294 真机验证（22:12）：悬浮底栏开 + 四个隐藏开关全开时，
+`cac-rectab.log` 没有摘 tab 记录、tab 数保持 5，胶囊 4 项；
+`suspendMergeRecents=NO` 时 `cac-merge.log` 为 `enabled=0`。
+恢复原偏好后合并 `enabled=1`、tab 数 4、胶囊撤掉，设置与测试前一致。
+正式包 `0.9.294` 已装机，daemon 启动 `容器可读 count=237 err=无`。
+
+### 9.6 0.9.295：两套独立的菜单拖动排序
+
+**需求**：悬浮底栏设置里加拖动排序调整胶囊菜单位置；关闭底栏后，通话录音设置里也加拖动排序调整原生底部标签。两套互不干扰，各自管各自；悬浮栏开时用悬浮栏那套排序。
+
+**实现**：
+- 两个独立偏好键：`suspendTabOrder`（悬浮栏胶囊）、`recTabOrder`（原生底栏）。
+  值都是 id 数组（`recents/contacts/keypad/recordings`），默认 `最近通话→通讯录→拨号键盘→录音文件`。
+- 新增共用排序页 `prefs/CACOrderEditor.{h,m}`（`CACOrderEditorController`）：
+  InsetGrouped 表格 + editing 模式，系统原生拖动把手，拖完即写偏好 → `CACDumpPrefsMirror()`
+  导出镜像 → post `com.dev.callassiststatusbar/prefs`；dylib 收到即重排，无需重启。
+  两个设置页分别 push 它、传不同 `prefKey`，互不干扰：
+  - 悬浮底栏页 → `suspendSortOrder` → `suspendTabOrder`
+  - 通话录音页 → `recTabSortOrder` → `recTabOrder`
+- `CACSuspendBar.m`：`SBDesiredKinds()` 读 `suspendTabOrder` 归一化成 kind 顺序，
+  `rebuild` 按该顺序生成按钮（按钮 tag 仍是真实 vc 下标，点击跳转不变）；
+  `SBApply` 的 want 比较也带顺序，只换顺序不换项数时照样重建。
+- `CACRecordingsTab.m`：`CRTApplyTabOrder()` 只在 `suspendBar=NO` 时按 `recTabOrder`
+  重排 `tbc.viewControllers`，保持选中的是同一个 VC；幂等（顺序相同就不 set，避免定时器闪烁）。
+  调用点放在隐藏 tab 逻辑**之后**，隐藏/恢复插入后当轮就修正顺序。重排放在
+  `CRTApplyHideTab` 之后、`NSArray *vcs = tbc.viewControllers` 之前。
+- ★ `CACPrefs` 新增 `arrayForKey:def:`（镜像优先、回落 CFPreferences）。
+- ★ `CACCells.m` 新增全局 `CACDumpPrefsMirror()` 包装，供排序页写值后导出镜像。
+
+验证（待装机）：悬浮栏开时拖 `suspendTabOrder` 胶囊重排、原生 tab 不变；
+悬浮栏关时拖 `recTabOrder` 原生 tab 重排、胶囊不影响；两套偏好互不相干。
+
+**0.9.295 真机验证（23:31）**：
+- 悬浮栏开 + `suspendTabOrder=[recordings,keypad,contacts,recents]`：
+  胶囊日志 `胶囊按钮顺序：录音文件 → 拨号键盘 → 通讯录 → 最近通话`，正确。
+- 悬浮栏关 + `recTabOrder=[keypad,recents,recordings,contacts]`：
+  原生 tab 重排日志 `按 recTabOrder 重排原生 tab：选中 1→0（3 项）`，
+  实得 `#0 拨号键盘 / #1 最近通话 / #2 录音文件`（通讯录被隐藏开关摘掉），正确。
+- 互斥：悬浮栏开时改 `recTabOrder` 不触发原生重排；两套键在镜像里各自独立存储。
+- 恢复基线偏好后胶囊回默认顺序，无崩溃。
+
+**★ 打包坑（0.9.295 踩到）**：主 `Makefile` 里也有一份 `CACPrefs_FILES`，
+**优先于** `prefs/Makefile`。只改子 Makefile 加新 .m 不会编进 bundle →
+运行时 `NSClassFromString(@"CACOrderEditorController")` 拿到 nil、点按钮崩。
+新增设置页源文件必须同时改主 Makefile 的 `CACPrefs_FILES`。
+核验方法：`nm -a CACPrefs.bundle/CACPrefs | grep <类名>`，必须是 `S`/`T`（已定义），
+出现 `U`（未定义）就是没编进去。
+
+### 9.7 0.9.296：录音命名四段化 + 目录只留 m4a
+
+**需求（2026-12-01）**：最近通话分享、录音文件分享、设置里的录音列表、Filza 目录
+统一成 `【主号/副号/微信音频】-【来电/去电】-【联系人】-【电话】_时间戳`；
+联系人取通讯录名字（微信通话取微信昵称），之前只有名字没有号码；
+并且录音目录不允许再出现 `.caf`。
+
+**统一规则**（`src/CACRecordName.h` 新增 `CACRNBaseNameFull` / `CACRNParse`）：
+```
+主号-去电-张三-13800138000_20261201-113500.m4a
+副号-来电-10086-10086_20261201-113500.m4a
+微信音频-来电-媳妇-微信_20261201-113500.m4a
+电话-来电-未知号码-无号码_20261201-113500.m4a
+```
+- 第 3 段联系人：通讯录名 → 微信昵称 → 号码 → 未知号码。
+- 第 4 段电话：真实号码；微信通话没有号码，优先用 CallHistory 里含字母的业务 ID
+  （`CACLookupWXHandle`），拿不到写「微信」；完全没有号码写「无号码」。
+- 微信通话的「卡」段仍是 `微信音频`（不破坏历史文件解析）。
+- ★ 时间戳必须留在最后一个下划线之后（`RBStampDate` / `CACRenameOne` 都按这个解析）。
+
+**改动点**：
+- `daemon/main.m`：落盘用 `CACRNBaseNameFull(card, dir, contact, tel, now)`；
+  联系人/电话分开取，不再 `who = cname ?: phone`。
+- `daemon/main.m`：`CACRenameOneAtPath` 改成「所有非 4 段 / 名字仍未知的文件」
+  都查库补全并重命名；微信文件保留昵称、只补微信号。无记录的先统一成
+  `电话-来电-未知号码-无号码`，下次启动继续尝试补名（幂等）。
+- `daemon/main.m`：新增 `CACPurgeOrphanCAF` —— 启动 + 每 60s 异步扫录音目录，
+  把 5 分钟前的 `.spk.caf/.mic.caf/.caf` 混音成 m4a（单次最多 4 组），转完删 caf
+  并按新规则改名。`CACStopRecording` 双路混音失败时改为单路转 m4a，仍失败就删 caf，
+  **目录里不再保留任何 caf**。
+- `src/CACRecordingsTab.m`：`CRTParseName` 改走 `CACRNParse`；列表标题
+  `卡-方向-联系人-电话`；左滑分享非 4 段文件现场重组。
+- `src/CACRecPlayback.m`：最近通话播放条分享同样按 4 段重组。
+- `prefs/CACControllers.m`：设置里的录音列表 `CACRecItem` / cell 标题 / 左滑与批量
+  分享全部改成 4 段；`Makefile` 的 `CACPrefs_CFLAGS` 加 `-I$(CURDIR)/src`。
+
+**真机验证（12-01 11:47）**：
+```
+[fix] 主号-去电-10086_20261130-222532.m4a -> 主号-去电-10086-10086_20261130-222532.m4a
+[fix] 副号-来电-18066059850_... -> 副号-来电-18066059850-18066059850_...
+[caf] 清理 呼入-未知号码_20261130-163753（转成 m4a=1）   ← 79MB spk.caf 转成 2.8MB m4a
+[fix] 呼入-未知号码_... -> 电话-来电-未知号码-无号码_...
+```
+目录最终 6 个文件全是 `.m4a` 且全是 4 段命名，`.caf` 归零。

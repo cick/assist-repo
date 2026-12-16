@@ -26,6 +26,8 @@
 
 #import "CACPrefsShim.h"
 #import "CACCells.h"
+#import "CACOrderEditor.h"   // ★ v0.9.295：菜单拖动排序页
+#import "CACRecordName.h"    // ★ v0.9.296：录音文件统一命名
 #import "../src/CACWeatherTemplates.h"   // ★ v0.9.56：彩云小组件模板（与 dylib 共用同一份定义）
 #import <spawn.h>
 #import <QuartzCore/QuartzCore.h>   // ★ v0.9.118 首页品牌卡渐变
@@ -33,8 +35,11 @@
 #import <math.h>
 #import <CoreLocation/CoreLocation.h>
 #import <objc/message.h>   // v0.9.116：PSListController 的 tableView 没导出头文件   // （v0.9.35 起 GPS 改在 dylib/SpringBoard 取，设置侧不再直接使用）
+#import <objc/runtime.h>   // ★ v0.9.323：运行期子类（把 -bundle 钉到 /var/jb 的真实路径）
+#import <stdarg.h>         // ★ v0.9.323：入口诊断日志
 #import <AVFoundation/AVFoundation.h>   // ★ v0.9.146：录音列表播放
 #import <PhotosUI/PhotosUI.h>          // ★ v0.9.282：拨号背景「从相册选择」
+#import "../src/CACEdgeLight.h"        // ★ 0.9.373：来电流光（与 dylib 共用同一份动画视图）
 
 // ★ v0.9.172：版本号单一真理。Makefile 从 control 读出后以 -DCAC_VERSION 注入，
 //   设置页直接用它 —— 不再依赖 CACPrefs.bundle 的 Info.plist 手写版本
@@ -111,6 +116,7 @@ static NSString *CACPrefsVersionString(void) {
 @interface CACBaseListController : PSListController <UIColorPickerViewControllerDelegate, PHPickerViewControllerDelegate> {
     BOOL _cacGpsObsReady;     // GPS 结果监听是否已挂（每实例一次）
     BOOL _cacGpsSettled;      // 本次取定位是否已收到成功/失败回执（避免重复退回 IP）
+    BOOL _cacPickerForIsland; // ★ 0.9.371：当前相册选择器是给「上岛背景」用的
 }
 // ★ 0.9.287：拨号背景页要接管取色结果，显式声明以便子类 super 调用
 - (void)cacApplyPickedUIColor:(UIColor *)color;
@@ -210,6 +216,343 @@ static UIColor *CACDBGKeyColor(void) {
     if (c) return c;
     return [UIColor colorWithRed:0.498 green:0.890 blue:1.0 alpha:1.0];
 }
+
+#pragma mark - 0.9.373 中英文 / 上岛来电 / 来电流光 工具
+
+/// 界面语言跟随系统首选语言：英文系统显示 English，其余显示中文
+static BOOL CACUIEnglish(void) {
+    static BOOL en = NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        @try {
+            NSString *lang = [NSLocale preferredLanguages].firstObject ?: @"";
+            en = [lang.lowercaseString hasPrefix:@"en"];
+        } @catch (NSException *e) {}
+    });
+    return en;
+}
+
+static NSString *CACL(NSString *zh, NSString *en) {
+    return CACUIEnglish() ? en : zh;
+}
+
+static id CACUIPrefValue(NSString *key) {
+    if (![key isKindOfClass:[NSString class]]) return nil;
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                    (__bridge CFStringRef)CACPrefsDomain);
+    return (__bridge_transfer id)v;
+}
+static BOOL CACUIPrefBool(NSString *key, BOOL def) {
+    id v = CACUIPrefValue(key);
+    return v ? [v boolValue] : def;
+}
+static CGFloat CACUIPrefFloat(NSString *key, CGFloat def) {
+    id v = CACUIPrefValue(key);
+    return v ? [v doubleValue] : def;
+}
+static NSInteger CACUIPrefInt(NSString *key, NSInteger def) {
+    id v = CACUIPrefValue(key);
+    return v ? [v integerValue] : def;
+}
+static NSString *CACUIPrefString(NSString *key, NSString *def) {
+    id v = CACUIPrefValue(key);
+    return [v isKindOfClass:[NSString class]] ? (NSString *)v : def;
+}
+/// 写偏好 + 同步 + 导出镜像 + 发通知（写字符串 / 数组 / 数字均走这里）
+static void CACUIWritePref(NSString *key, id value) {
+    if (![key isKindOfClass:[NSString class]] || key.length == 0) return;
+    @try {
+        CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                                 (__bridge CFPropertyListRef)(value ?: @""),
+                                 (__bridge CFStringRef)CACPrefsDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)CACPrefsDomain);
+        CACDumpPrefsMirror();
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)CACPrefsNotify,
+                                             NULL, NULL, true);
+    } @catch (NSException *e) {}
+}
+
+static NSString *CACUIEdgeColorHex(void) {
+    NSString *hex = CACUIPrefString(@"islandEdgeColor", CACEdgeDefaultColorHex);
+    if (![hex isKindOfClass:[NSString class]] || hex.length == 0) hex = CACEdgeDefaultColorHex;
+    return hex;
+}
+
+static NSArray *CACUIEdgeContacts(void) {
+    id v = CACUIPrefValue(@"islandEdgeContacts");
+    return [v isKindOfClass:[NSArray class]] ? (NSArray *)v : @[];
+}
+static void CACUISaveEdgeContacts(NSArray *arr) {
+    CACUIWritePref(@"islandEdgeContacts", arr ?: @[]);
+}
+
+/// 已保存的上岛卡中心点（islandPosX / islandPosY）
+static BOOL CACUISavedIslandCenter(CGPoint *out) {
+    id xv = CACUIPrefValue(@"islandPosX");
+    id yv = CACUIPrefValue(@"islandPosY");
+    if (![xv respondsToSelector:@selector(doubleValue)] ||
+        ![yv respondsToSelector:@selector(doubleValue)]) return NO;
+    CGFloat x = [xv doubleValue], y = [yv doubleValue];
+    if (x < 5.0 || y < 5.0) return NO;
+    if (out) *out = CGPointMake(x, y);
+    return YES;
+}
+
+static void CACUIConfigureEdge(CACEdgeLightView *ev, NSInteger mode, NSString *hex,
+                               CGFloat speed, CGFloat width, CGFloat intensity) {
+    if (!ev) return;
+    if (mode < 1 || mode > 5) mode = 1;
+    UIColor *c = CACEdgeColorFromHex(hex, CACEdgeColorFromHex(CACEdgeDefaultColorHex, nil));
+    [ev configureMode:mode color:c speed:speed lineWidth:width intensity:intensity cornerRadius:28.0];
+}
+
+/// 按全局偏好配置（contactIndex>=0 时用该联系人的 mode/color 覆盖）
+static void CACUIConfigureEdgeByPrefs(CACEdgeLightView *ev, NSInteger contactIndex) {
+    if (!ev) return;
+    NSInteger mode = CACUIPrefInt(@"islandEdgeMode", 1);
+    NSString *hex = CACUIEdgeColorHex();
+    if (contactIndex >= 0) {
+        NSArray *arr = CACUIEdgeContacts();
+        if (contactIndex < (NSInteger)arr.count && [arr[(NSUInteger)contactIndex] isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *d = arr[(NSUInteger)contactIndex];
+            id m = d[@"mode"];
+            if ([m respondsToSelector:@selector(integerValue)]) {
+                NSInteger mm = [m integerValue];
+                if (mm >= 1 && mm <= 5) mode = mm;
+            }
+            id c = d[@"color"];
+            if ([c isKindOfClass:[NSString class]] && [(NSString *)c length]) hex = c;
+        }
+    }
+    CACUIConfigureEdge(ev, mode, hex,
+                       CACUIPrefFloat(@"islandEdgeSpeed", 1.0),
+                       CACUIPrefFloat(@"islandEdgeWidth", 3.0),
+                       CACUIPrefFloat(@"islandEdgeIntensity", 0.85));
+}
+
+#pragma mark - 上岛背景（0.9.371）
+
+static NSString *CACIBGDirPath(void) {
+    return @"/var/jb/usr/share/callassist/IslandBG";
+}
+
+static NSArray<NSString *> *CACIBGExts(void) {
+    return @[ @"mp4", @"mov", @"m4v", @"jpg", @"jpeg", @"png", @"heic", @"webp" ];
+}
+
+static NSString *CACIBGCurrent(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACIBGDirPath();
+    for (NSString *e in CACIBGExts()) {
+        NSString *p = [dir stringByAppendingPathComponent:[@"bg" stringByAppendingPathExtension:e]];
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:NULL];
+    for (NSString *f in files) {
+        if ([CACIBGExts() containsObject:f.pathExtension.lowercaseString]) {
+            return [dir stringByAppendingPathComponent:f];
+        }
+    }
+    return nil;
+}
+
+static BOOL CACIBGIsVideo(NSString *path) {
+    NSString *e = path.pathExtension.lowercaseString;
+    return ([e isEqualToString:@"mp4"] || [e isEqualToString:@"mov"] || [e isEqualToString:@"m4v"]);
+}
+
+/// 预览效果：深色底上按真实上岛卡的比例画一张不可交互的卡，图片 / 视频（循环静音）直接铺进去
+@interface CACIslandBGPreviewController : UIViewController
+@property (nonatomic, copy)   NSString *path;
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIImageView *bgImageView;
+@property (nonatomic, strong) UIView *dimView;
+@property (nonatomic, strong) AVQueuePlayer *player;
+@property (nonatomic, strong) AVPlayerLooper *looper;
+@property (nonatomic, strong) AVPlayerLayer *playerLayer;
+@property (nonatomic, strong) CACEdgeLightView *edgeView;
+@end
+
+@implementation CACIslandBGPreviewController
+
+- (UIImage *)cacSymbol:(NSString *)name {
+    if (@available(iOS 13.0, *)) {
+        return [UIImage systemImageNamed:name
+                       withConfiguration:[UIImageSymbolConfiguration
+                                           configurationWithPointSize:19.0
+                                                               weight:UIImageSymbolWeightSemibold]];
+    }
+    return nil;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1.0];
+
+    UIView *card = [UIView new];
+    card.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.09 alpha:0.94];
+    card.layer.cornerRadius = 28.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.masksToBounds = YES;
+    [self.view addSubview:card];
+    self.card = card;
+
+    if (CACIBGIsVideo(self.path)) {
+        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:self.path]];
+        AVQueuePlayer *q = [[AVQueuePlayer alloc] init];
+        AVPlayerLooper *looper = [AVPlayerLooper playerLooperWithPlayer:q templateItem:item];
+        q.muted = YES;
+        AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:q];
+        layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        [card.layer addSublayer:layer];
+        self.player = q;
+        self.looper = looper;
+        self.playerLayer = layer;
+        [q play];
+    } else {
+        UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:self.path]];
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        iv.clipsToBounds = YES;
+        [card addSubview:iv];
+        self.bgImageView = iv;
+    }
+    // 0.9.373：背景透明度（与真实来电卡一致）
+    CGFloat alpha = CACUIPrefFloat(@"islandBgAlpha", 0.60);
+    alpha = MAX(0.10, MIN(1.0, alpha));
+    if (self.bgImageView) self.bgImageView.alpha = alpha;
+    if (self.playerLayer) self.playerLayer.opacity = (float)alpha;
+
+    UIView *dim = [UIView new];
+    dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.40 * alpha];
+    dim.userInteractionEnabled = NO;
+    [card addSubview:dim];
+    self.dimView = dim;
+
+    // 0.9.373：开启「来电流光」时一起预览
+    if (CACUIPrefBool(@"islandEdgeEnable", NO)) {
+        CACEdgeLightView *ev = [[CACEdgeLightView alloc] initWithFrame:CGRectZero];
+        ev.userInteractionEnabled = NO;
+        [self.view addSubview:ev];
+        self.edgeView = ev;
+        CACUIConfigureEdgeByPrefs(ev, -1);
+    }
+
+    UILabel *nm = [UILabel new];
+    nm.tag = 101;
+    nm.text = @"测试来电（预览）";
+    nm.textAlignment = NSTextAlignmentCenter;
+    nm.textColor = [UIColor whiteColor];
+    nm.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
+    nm.adjustsFontSizeToFitWidth = YES;
+    nm.minimumScaleFactor = 0.6;
+    [card addSubview:nm];
+
+    UILabel *num = [UILabel new];
+    num.tag = 102;
+    num.text = @"138 0013 8000";
+    num.textAlignment = NSTextAlignmentCenter;
+    num.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    num.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    [card addSubview:num];
+
+    NSArray<UIColor *> *colors = @[
+        [UIColor colorWithRed:1.0  green:0.23 blue:0.19 alpha:1],
+        [UIColor colorWithRed:0.16 green:0.50 blue:0.96 alpha:1],
+        [UIColor colorWithRed:0.95 green:0.72 blue:0.16 alpha:1],
+        [UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:1]
+    ];
+    NSArray<NSString *> *symbols = @[ @"phone.down.fill", @"speaker.wave.2.fill",
+                                      @"speaker.slash.fill", @"phone.fill" ];
+    NSArray<NSString *> *captions = @[ @"拒接", @"免提接听", @"静音接听", @"正常接听" ];
+    for (NSUInteger i = 0; i < colors.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.tag = (NSInteger)(111 + i);
+        b.backgroundColor = colors[i];
+        b.layer.cornerRadius = 26.0;
+        b.layer.masksToBounds = YES;
+        b.userInteractionEnabled = NO;
+        [b setImage:[self cacSymbol:symbols[i]] forState:UIControlStateNormal];
+        b.tintColor = [UIColor whiteColor];
+        b.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        [card addSubview:b];
+
+        UILabel *cap = [UILabel new];
+        cap.tag = (NSInteger)(121 + i);
+        cap.text = captions[i];
+        cap.textAlignment = NSTextAlignmentCenter;
+        cap.textColor = [UIColor colorWithWhite:1.0 alpha:0.8];
+        cap.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+        [card addSubview:cap];
+    }
+
+    UILabel *hint = [UILabel new];
+    hint.tag = 131;
+    hint.text = @"上岛来电卡 · 背景预览（仅示意，实际以接听界面为准）";
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    hint.numberOfLines = 0;
+    [self.view addSubview:hint];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.tag = 132;
+    [close setTitle:@"关闭预览" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    close.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    close.layer.cornerRadius = 19.0;
+    close.layer.cornerCurve = kCACornerCurveContinuous;
+    [close addTarget:self action:@selector(cacClosePreview) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:close];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat W = CGRectGetWidth(self.view.bounds);
+    CGFloat H = CGRectGetHeight(self.view.bounds);
+    CGFloat top = 0;
+    if (@available(iOS 11.0, *)) top = self.view.safeAreaInsets.top;
+    if (top < 20) top = 44;
+    CGFloat cardW = MIN(360.0, W - 28.0);
+    CGFloat cardH = 190.0;
+    self.card.frame = CGRectMake((W - cardW) / 2.0, top + 8.0, cardW, cardH);
+    self.bgImageView.frame = self.card.bounds;
+    self.dimView.frame = self.card.bounds;
+    self.playerLayer.frame = self.card.bounds;
+    if (self.edgeView) self.edgeView.frame = self.card.frame;
+
+    UIView *nm = [self.card viewWithTag:101];
+    nm.frame = CGRectMake(16, 16, cardW - 32, 30);
+    UIView *num = [self.card viewWithTag:102];
+    num.frame = CGRectMake(16, 46, cardW - 32, 20);
+
+    CGFloat btn = 52.0;
+    CGFloat gap = (cardW - 32 - btn * 4) / 3.0;
+    CGFloat by = 96.0;
+    for (NSUInteger i = 0; i < 4; i++) {
+        UIView *b = [self.card viewWithTag:(NSInteger)(111 + i)];
+        b.frame = CGRectMake(16 + (btn + gap) * i, by, btn, btn);
+        UIView *cap = [self.card viewWithTag:(NSInteger)(121 + i)];
+        cap.frame = CGRectMake(b.frame.origin.x - 8, by + btn + 4, btn + 16, 16);
+    }
+    UIView *hint = [self.view viewWithTag:131];
+    hint.frame = CGRectMake(20, CGRectGetMaxY(self.card.frame) + 14.0, W - 40, 36.0);
+    UIView *close = [self.view viewWithTag:132];
+    close.frame = CGRectMake((W - 120.0) / 2.0, H - 74.0, 120.0, 38.0);
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [self.player pause];
+}
+
+- (void)cacClosePreview {
+    [self.player pause];
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
 
 @implementation CACBaseListController
 
@@ -336,8 +679,13 @@ static UIColor *CACDBGKeyColor(void) {
                 }
             }
 
-            // ① 统一偏好域
-            [sp setProperty:CACPrefsDomain forKey:@"defaults"];
+            // ① 统一偏好域（胶囊入口例外：它读写 com.zhuifeng.dateinfo 域，不能被覆盖）
+            NSString *spLabel = [sp propertyForKey:@"label"];
+            BOOL isCapsuleEntry = ([spLabel isKindOfClass:[NSString class]] &&
+                                   [spLabel isEqualToString:@"快捷时间胶囊"]);
+            if (!isCapsuleEntry) {
+                [sp setProperty:CACPrefsDomain forKey:@"defaults"];
+            }
 
             // ② cellClass 字符串若解析不到类，直接清掉，避免框架拿到 nil 类
             id cc = [sp propertyForKey:@"cellClass"];
@@ -449,6 +797,7 @@ static UIColor *CACDBGKeyColor(void) {
                                  (__bridge CFPropertyListRef)value,
                                  (__bridge CFStringRef)CACPrefsDomain);
         CFPreferencesAppSynchronize((__bridge CFStringRef)CACPrefsDomain);
+        CACDumpPrefsMirror();   // ★ v0.9.305：文本输入项也要同步镜像
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              (__bridge CFStringRef)CACPrefsNotify,
                                              NULL, NULL, true);
@@ -488,6 +837,10 @@ static UIColor *CACDBGKeyColor(void) {
 - (void)dialerBGPreview { [self dialerBGPreview:nil]; }
 - (void)dialerBGClear   { [self dialerBGClear:nil]; }
 - (void)dialerBGOpenDir { [self dialerBGOpenDir:nil]; }
+- (void)islandBGChoose   { [self islandBGChoose:nil]; }
+- (void)islandBGPreview  { [self islandBGPreview:nil]; }
+- (void)islandBGClear    { [self islandBGClear:nil]; }
+- (void)islandBGOpenDir  { [self islandBGOpenDir:nil]; }
 
 // 统一写偏好 + 通知 dylib
 - (void)cacWriteValue:(id)value forKey:(NSString *)key {
@@ -983,6 +1336,7 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
 
 - (void)dialerBGChoose:(PSSpecifier *)specifier {
     (void)specifier;
+    _cacPickerForIsland = NO;
     PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
     cfg.filter = [PHPickerFilter anyFilterMatchingSubfilters:
                   @[ PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter ]];
@@ -998,6 +1352,8 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
+    BOOL forIsland = _cacPickerForIsland;
+    _cacPickerForIsland = NO;
     if (results.count == 0) return;
     PHPickerResult *r = results.firstObject;
     NSItemProvider *prov = r.itemProvider;
@@ -1014,16 +1370,19 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
             return;
         }
         NSError *err = nil;
-        BOOL ok = [ws cacImportDialerBG:url error:&err];
+        BOOL ok = forIsland ? [ws cacImportIslandBG:url error:&err]
+                            : [ws cacImportDialerBG:url error:&err];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!ok) {
                 [ws cacToast:[NSString stringWithFormat:@"写入素材目录失败：%@",
                               err.localizedDescription ?: @"权限不足"]];
                 return;
             }
-            [ws cacWriteValue:@YES forKey:@"dialerBGEnable"];
+            [ws cacWriteValue:@YES forKey:(forIsland ? @"islandBgEnable" : @"dialerBGEnable")];
+            CACDumpPrefsMirror();
             [ws reloadSpecifiers];
-            [ws cacToast:@"已应用，去「拨号键盘」看看效果"];
+            [ws cacToast:(forIsland ? @"已设为上岛背景，可点「预览效果」查看"
+                                    : @"已应用，去「拨号键盘」看看效果")];
         });
     }];
 }
@@ -1119,6 +1478,96 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
     NSURL *u = [NSURL URLWithString:[@"filza://" stringByAppendingString:CACDBGDirPath()]];
     @try {
         if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+    } @catch (NSException *e) {}
+}
+
+#pragma mark 上岛背景（0.9.371）
+
+- (BOOL)cacImportIslandBG:(NSURL *)url error:(NSError **)outErr {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACIBGDirPath();
+    if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:outErr]) return NO;
+    [fm setAttributes:@{ NSFilePosixPermissions : @0777 } ofItemAtPath:dir error:NULL];
+    for (NSString *e in CACIBGExts()) {
+        [fm removeItemAtPath:[dir stringByAppendingPathComponent:
+                              [@"bg" stringByAppendingPathExtension:e]] error:NULL];
+    }
+    NSString *ext = url.pathExtension.lowercaseString;
+    if (!ext.length || ![CACIBGExts() containsObject:ext]) ext = @"mp4";
+    NSString *dst = [dir stringByAppendingPathComponent:[@"bg" stringByAppendingPathExtension:ext]];
+    if (![fm copyItemAtURL:url toURL:[NSURL fileURLWithPath:dst] error:outErr]) return NO;
+    [fm setAttributes:@{ NSFilePosixPermissions : @0644 } ofItemAtPath:dst error:NULL];
+    return YES;
+}
+
+- (void)islandBGChoose:(PSSpecifier *)specifier {
+    (void)specifier;
+    _cacPickerForIsland = YES;
+    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+    cfg.filter = [PHPickerFilter anyFilterMatchingSubfilters:
+                  @[ PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter ]];
+    cfg.selectionLimit = 1;
+    PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    p.delegate = self;
+    @try {
+        [self presentViewController:p animated:YES completion:nil];
+    } @catch (NSException *e) {
+        _cacPickerForIsland = NO;
+        [self cacToast:@"打不开相册选择器"];
+    }
+}
+
+- (void)islandBGPreview:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSString *path = CACIBGCurrent();
+    if (!path.length) { [self cacToast:@"还没有背景素材，先点「选择背景 / 视频」"]; return; }
+    CACIslandBGPreviewController *vc = [CACIslandBGPreviewController new];
+    vc.path = path;
+    vc.modalPresentationStyle = UIModalPresentationFullScreen;
+    @try {
+        [self presentViewController:vc animated:YES completion:nil];
+    } @catch (NSException *e) {
+        [self cacToast:@"打不开预览"];
+    }
+}
+
+- (void)islandBGClear:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACIBGDirPath();
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:dir error:NULL] ?: @[];
+    NSUInteger n = 0;
+    for (NSString *f in files) {
+        if (![CACIBGExts() containsObject:f.pathExtension.lowercaseString]) continue;
+        if ([fm removeItemAtPath:[dir stringByAppendingPathComponent:f] error:NULL]) n++;
+    }
+    [self cacWriteValue:@NO forKey:@"islandBgEnable"];
+    CACDumpPrefsMirror();
+    [self reloadSpecifiers];
+    [self cacToast:[NSString stringWithFormat:@"已清理 %lu 个素材，并关闭上岛背景", (unsigned long)n]];
+}
+
+- (void)islandBGOpenDir:(PSSpecifier *)specifier {
+    (void)specifier;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = CACIBGDirPath();
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    [fm setAttributes:@{ NSFilePosixPermissions : @0777 } ofItemAtPath:dir error:NULL];
+    NSURL *u = [NSURL URLWithString:[@"filza://" stringByAppendingString:dir]];
+    if (!u) { [self cacToast:@"打不开文件管理器"]; return; }
+    __weak typeof(self) ws = self;
+    @try {
+        [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL success) {
+            if (success) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIAlertController *a = [UIAlertController
+                    alertControllerWithTitle:@"打不开 Filza"
+                                     message:[NSString stringWithFormat:@"请先安装 Filza，或手动前往素材目录：\n%@", dir]
+                              preferredStyle:UIAlertControllerStyleAlert];
+                [a addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
+                [ws presentViewController:a animated:YES completion:nil];
+            });
+        }];
     } @catch (NSException *e) {}
 }
 
@@ -1837,10 +2286,1024 @@ static double CACPickDouble(NSDictionary *d, NSArray<NSString *> *keys) {
 
 @end
 
-@interface CACRootListController : CACBaseListController
+#pragma mark - 0.9.373 上岛来电目录（配置页）
+
+static BOOL CACICIsGroupSp(PSSpecifier *sp) {
+    @try {
+        id cell = [sp propertyForKey:@"cell"];
+        id type = [sp propertyForKey:@"Type"];
+        if ([cell isKindOfClass:[NSString class]] && [cell isEqualToString:@"PSGroupCell"]) return YES;
+        if ([type isKindOfClass:[NSString class]] && [type isEqualToString:@"PSGroupSpecifier"]) return YES;
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+@interface CACIslandCall : CACBaseListController {
+    NSArray *_icAllSpecs;
+    BOOL _icBgOnLast;
+}
+- (void)cacIslandPrefsMaybeChanged;
 @end
 
+static void CACIslandCallPrefsCB(CFNotificationCenterRef center, void *observer,
+                                 CFStringRef name, const void *object, CFDictionaryRef info) {
+    (void)center; (void)name; (void)object; (void)info;
+    CACIslandCall *self = (__bridge CACIslandCall *)observer;
+    if (!self) return;
+    [self cacIslandPrefsMaybeChanged];
+}
+
+@implementation CACIslandCall
+
+- (NSString *)cacPlistName { return @"CACIslandCall"; }
+
+- (void)viewDidLoad {
+    @try { [super viewDidLoad]; } @catch (NSException *e) {}
+    self.title = CACL(@"上岛来电", @"Island Call");
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    (__bridge const void *)(self),
+                                    CACIslandCallPrefsCB,
+                                    (__bridge CFStringRef)CACPrefsNotify,
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorCoalesce);
+    _icBgOnLast = CACUIPrefBool(@"islandBgEnable", NO);
+    [self cacIslandLocalizeAndApply];
+}
+
+- (void)dealloc {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                       (__bridge const void *)(self),
+                                       (__bridge CFStringRef)CACPrefsNotify,
+                                       NULL);
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    @try { [super viewWillAppear:animated]; } @catch (NSException *e) {}
+    self.title = CACL(@"上岛来电", @"Island Call");
+    [self cacIslandLocalizeAndApply];
+}
+
+- (void)reloadSpecifiers {
+    _icAllSpecs = nil;
+    @try { [super reloadSpecifiers]; } @catch (NSException *e) {}
+    [self cacIslandLocalizeAndApply];
+}
+
+- (void)cacIslandPrefsMaybeChanged {
+    BOOL on = CACUIPrefBool(@"islandBgEnable", NO);
+    if (on == _icBgOnLast) return;
+    _icBgOnLast = on;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [self reloadSpecifiers]; } @catch (NSException *e) {}
+    });
+}
+
+- (void)cacIslandLocalizeSpecifier:(PSSpecifier *)sp {
+    NSString *key = [sp propertyForKey:@"key"];
+    NSString *act = [sp propertyForKey:@"action"];
+    NSString *lab = [sp propertyForKey:@"label"];
+
+    if (CACICIsGroupSp(sp)) {
+        if (![lab isKindOfClass:[NSString class]]) return;
+        if (!CACUIEnglish()) return;
+        if ([lab isEqualToString:@"上岛来电"]) {
+            [sp setProperty:@"Island Call" forKey:@"label"];
+            [sp setProperty:@"When “Island Call Card” is on, incoming calls show an island-style card (Decline / Speaker / Mute / Answer). Use the options below to pick a photo or video background, adjust opacity and set the card position."
+                     forKey:@"footerText"];
+        } else if ([lab isEqualToString:@"来电卡位置"]) {
+            [sp setProperty:@"Card Position" forKey:@"label"];
+            [sp setProperty:@"Turn on the switch, then long-press the call card (or Preview) for about 0.3 s and drag it anywhere. The new position is remembered and restored on the next call or preview."
+                     forKey:@"footerText"];
+        } else if ([lab isEqualToString:@"来电流光"]) {
+            [sp setProperty:@"Edge Light" forKey:@"label"];
+            [sp setProperty:@"Animated glow around the incoming call card: Comet, Breath, Spread, Double Trail and Rainbow, with custom color and parameters, per-contact effects and live preview."
+                     forKey:@"footerText"];
+        }
+        return;
+    }
+    if (!CACUIEnglish()) return;
+    if ([key isEqualToString:@"islandCallUI"]) {
+        [sp setProperty:@"Island Call Card" forKey:@"label"];
+        [sp setProperty:@"Show an island-style incoming call card with Decline / Speaker / Mute / Answer"
+                 forKey:@"subtitle"];
+    } else if ([key isEqualToString:@"islandBgEnable"]) {
+        [sp setProperty:@"Enable Island Background" forKey:@"label"];
+        [sp setProperty:@"Use a photo or video behind the incoming call card; the options below appear when on"
+                 forKey:@"subtitle"];
+    } else if ([key isEqualToString:@"islandBgAlpha"]) {
+        [sp setProperty:@"Background Opacity" forKey:@"label"];
+        [sp setProperty:@"Lower = more transparent and text stays clear; higher = stronger background (0.4–0.7 recommended)"
+                 forKey:@"subtitle"];
+    } else if ([act isEqualToString:@"islandBGPreview"]) {
+        [sp setProperty:@"Preview" forKey:@"label"];
+        [sp setProperty:@"Preview the call card with current background, opacity and edge light" forKey:@"subtitle"];
+    } else if ([act isEqualToString:@"islandBGClear"]) {
+        [sp setProperty:@"Clear Background" forKey:@"label"];
+        [sp setProperty:@"Delete background files and turn off Island Background" forKey:@"subtitle"];
+    } else if ([act isEqualToString:@"islandBGOpenDir"]) {
+        [sp setProperty:@"Open Materials Folder" forKey:@"label"];
+        [sp setProperty:@"Open /var/jb/usr/share/callassist/IslandBG in Filza" forKey:@"subtitle"];
+    } else if ([key isEqualToString:@"islandDragEnable"]) {
+        [sp setProperty:@"Drag Card Position" forKey:@"label"];
+        [sp setProperty:@"Long-press the call card (~0.3 s) and drag it anywhere; the new position is remembered"
+                 forKey:@"subtitle"];
+    } else if ([act isEqualToString:@"islandPosReset"]) {
+        [sp setProperty:@"Reset to Default Position" forKey:@"label"];
+    } else if ([act isEqualToString:@"islandBGChoose"]) {
+        [sp setProperty:@"Choose Background / Video" forKey:@"label"];
+    } else if ([act isEqualToString:@"islandBGPreview"] == NO && [sp propertyForKey:@"label"] != nil &&
+               [[sp propertyForKey:@"label"] isEqualToString:@"来电流光（来电边缘灯效）"]) {
+        [sp setProperty:@"Edge Light (Incoming Call Glow)" forKey:@"label"];
+    }
+}
+
+- (void)cacIslandLocalizeAndApply {
+    if (![_icAllSpecs isKindOfClass:[NSArray class]] || _icAllSpecs.count == 0) {
+        NSArray *all = nil;
+        @try { all = [super specifiers]; } @catch (NSException *e) { all = nil; }
+        if (![all isKindOfClass:[NSArray class]] || all.count == 0) return;
+        _icAllSpecs = all;
+    }
+    BOOL bgOn = CACUIPrefBool(@"islandBgEnable", NO);
+    _icBgOnLast = bgOn;
+    NSString *cur = CACIBGCurrent();
+    NSString *chooseSub = cur.length
+        ? [NSString stringWithFormat:CACL(@"当前素材：%@（点此可更换）", @"Current file: %@ (tap to change)"),
+           cur.lastPathComponent]
+        : CACL(@"从相册选一张图片或一段视频作为上岛来电卡背景",
+               @"Pick a photo or video from Photos as the card background");
+
+    NSMutableArray *vis = [NSMutableArray arrayWithCapacity:_icAllSpecs.count];
+    for (PSSpecifier *sp in _icAllSpecs) {
+        if (![sp isKindOfClass:[PSSpecifier class]]) { [vis addObject:sp]; continue; }
+        NSString *act = nil, *key = nil;
+        @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) {}
+        @try { key = [sp propertyForKey:@"key"]; } @catch (NSException *e) {}
+        [self cacIslandLocalizeSpecifier:sp];
+
+        BOOL isBgRow = ([act isKindOfClass:[NSString class]] && [act hasPrefix:@"islandBG"]) ||
+                       ([key isEqualToString:@"islandBgAlpha"]);
+        if (isBgRow && !bgOn) continue;
+
+        if ([act isKindOfClass:[NSString class]] && [act isEqualToString:@"islandBGChoose"]) {
+            [sp setProperty:chooseSub forKey:@"subtitle"];
+        } else if ([act isKindOfClass:[NSString class]] && [act isEqualToString:@"islandPosReset"]) {
+            CGPoint c = CGPointZero;
+            BOOL has = CACUISavedIslandCenter(&c);
+            NSString *sub = has
+                ? [NSString stringWithFormat:CACL(@"当前保存位置：%.0f, %.0f（点此恢复默认）",
+                                                 @"Saved position: %.0f, %.0f (tap to reset)"), c.x, c.y]
+                : CACL(@"当前为默认位置（屏幕顶部居中）", @"Currently at the default position (top center)");
+            [sp setProperty:sub forKey:@"subtitle"];
+        }
+        [vis addObject:sp];
+    }
+    @try { [self setValue:vis forKey:@"specifiers"]; } @catch (NSException *e) { return; }
+    @try { [[self tableView] reloadData]; } @catch (NSException *e) {}
+}
+
+- (void)islandPosReset { [self islandPosReset:nil]; }
+- (void)islandPosReset:(PSSpecifier *)specifier {
+    (void)specifier;
+    @try {
+        CFStringRef domain = (__bridge CFStringRef)CACPrefsDomain;
+        CFPreferencesSetAppValue(CFSTR("islandPosX"), NULL, domain);
+        CFPreferencesSetAppValue(CFSTR("islandPosY"), NULL, domain);
+        CFPreferencesAppSynchronize(domain);
+        CACDumpPrefsMirror();
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.dev.callassiststatusbar.island.resetpos"),
+                                             NULL, NULL, true);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             (__bridge CFStringRef)CACPrefsNotify,
+                                             NULL, NULL, true);
+        [self reloadSpecifiers];
+        [self cacToast:CACL(@"位置已恢复默认", @"Position reset to default")];
+    } @catch (NSException *e) {}
+}
+
+@end
+
+#pragma mark - 0.9.373 来电流光：实时预览页
+
+@interface CACIslandEdgePreviewController : UIViewController <UIColorPickerViewControllerDelegate>
+@property (nonatomic, assign) NSInteger contactIndex;   // -1 = 全局默认效果
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) CACEdgeLightView *edgeView;
+@property (nonatomic, strong) UILabel *titleLab;
+@property (nonatomic, strong) UILabel *subLab;
+@property (nonatomic, strong) UIButton *closeBtn;
+@property (nonatomic, strong) UISegmentedControl *modeSeg;
+@property (nonatomic, strong) UIButton *colorBtn;
+@property (nonatomic, strong) UIView *colorDot;
+@property (nonatomic, strong) NSArray<UIView *> *sliderRows;
+@property (nonatomic, strong) UILabel *widthVal;
+@property (nonatomic, strong) UILabel *intenVal;
+@property (nonatomic, strong) UILabel *hintLab;
+@end
+
+@implementation CACIslandEdgePreviewController {
+    NSInteger _mode;
+    NSString *_colorHex;
+    CGFloat _speed, _width, _intensity;
+    NSString *_contactWho;
+}
+
+- (UIImage *)cacEdgeSymbol:(NSString *)name {
+    if (@available(iOS 13.0, *)) {
+        return [UIImage systemImageNamed:name
+                       withConfiguration:[UIImageSymbolConfiguration
+                                           configurationWithPointSize:19.0
+                                                               weight:UIImageSymbolWeightSemibold]];
+    }
+    return nil;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithRed:0.055 green:0.065 blue:0.090 alpha:1.0];
+
+    // 读当前参数（联系人专属模式：mode/color 取该联系人，speed/width/intensity 仍为全局）
+    _mode = CACUIPrefInt(@"islandEdgeMode", 1);
+    _colorHex = [CACUIEdgeColorHex() copy];
+    _speed = CACUIPrefFloat(@"islandEdgeSpeed", 1.0);
+    _width = CACUIPrefFloat(@"islandEdgeWidth", 3.0);
+    _intensity = CACUIPrefFloat(@"islandEdgeIntensity", 0.85);
+    if (self.contactIndex >= 0) {
+        NSArray *arr = CACUIEdgeContacts();
+        if (self.contactIndex < (NSInteger)arr.count && [arr[(NSUInteger)self.contactIndex] isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *d = arr[(NSUInteger)self.contactIndex];
+            id w = d[@"who"];
+            _contactWho = [w isKindOfClass:[NSString class]] ? [w copy] : @"?";
+            id m = d[@"mode"];
+            if ([m respondsToSelector:@selector(integerValue)]) {
+                NSInteger mm = [m integerValue];
+                if (mm >= 1 && mm <= 5) _mode = mm;
+            }
+            id c = d[@"color"];
+            if ([c isKindOfClass:[NSString class]] && [(NSString *)c length]) _colorHex = [(NSString *)c copy];
+        }
+    }
+    if (_mode < 1 || _mode > 5) _mode = 1;
+    if (_speed < 0.3 || _speed > 3.0) _speed = 1.0;
+    if (_width < 1.5 || _width > 8.0) _width = 3.0;
+    if (_intensity < 0.2 || _intensity > 1.0) _intensity = 0.85;
+
+    // 顶部标题 / 关闭
+    self.titleLab = [UILabel new];
+    self.titleLab.text = CACL(@"实时预览", @"Live Preview");
+    self.titleLab.textColor = [UIColor whiteColor];
+    self.titleLab.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    [self.view addSubview:self.titleLab];
+
+    self.subLab = [UILabel new];
+    if (self.contactIndex >= 0) {
+        self.subLab.text = [NSString stringWithFormat:CACL(@"联系人专属：%@", @"Contact effect: %@"),
+                            _contactWho ?: @"?"];
+    } else {
+        self.subLab.text = CACL(@"默认效果（全局）", @"Default effect (global)");
+    }
+    self.subLab.textColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    self.subLab.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    [self.view addSubview:self.subLab];
+
+    self.closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.closeBtn setTitle:CACL(@"关闭", @"Close") forState:UIControlStateNormal];
+    [self.closeBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.closeBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.closeBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    self.closeBtn.layer.cornerRadius = 16.0;
+    [self.closeBtn addTarget:self action:@selector(cacEdgeClosePreview) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.closeBtn];
+
+    // 演示卡片
+    UIView *card = [UIView new];
+    card.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.09 alpha:0.94];
+    card.layer.cornerRadius = 28.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.masksToBounds = YES;
+    [self.view addSubview:card];
+    self.card = card;
+
+    UILabel *nm = [UILabel new];
+    nm.tag = 301;
+    nm.text = CACL(@"测试来电（预览）", @"Test Call (Preview)");
+    nm.textAlignment = NSTextAlignmentCenter;
+    nm.textColor = [UIColor whiteColor];
+    nm.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
+    nm.adjustsFontSizeToFitWidth = YES;
+    nm.minimumScaleFactor = 0.6;
+    [card addSubview:nm];
+
+    UILabel *num = [UILabel new];
+    num.tag = 302;
+    num.text = @"138 0013 8000";
+    num.textAlignment = NSTextAlignmentCenter;
+    num.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    num.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    [card addSubview:num];
+
+    NSArray<UIColor *> *colors = @[
+        [UIColor colorWithRed:1.0  green:0.23 blue:0.19 alpha:1],
+        [UIColor colorWithRed:0.16 green:0.50 blue:0.96 alpha:1],
+        [UIColor colorWithRed:0.95 green:0.72 blue:0.16 alpha:1],
+        [UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:1]
+    ];
+    NSArray<NSString *> *symbols = @[ @"phone.down.fill", @"speaker.wave.2.fill",
+                                      @"speaker.slash.fill", @"phone.fill" ];
+    NSArray<NSString *> *captions = @[
+        CACL(@"拒接", @"Decline"), CACL(@"免提接听", @"Speaker"),
+        CACL(@"静音接听", @"Mute"), CACL(@"正常接听", @"Answer")
+    ];
+    for (NSUInteger i = 0; i < colors.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.tag = (NSInteger)(311 + i);
+        b.backgroundColor = colors[i];
+        b.layer.cornerRadius = 26.0;
+        b.layer.masksToBounds = YES;
+        b.userInteractionEnabled = NO;
+        [b setImage:[self cacEdgeSymbol:symbols[i]] forState:UIControlStateNormal];
+        b.tintColor = [UIColor whiteColor];
+        b.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        [card addSubview:b];
+
+        UILabel *cap = [UILabel new];
+        cap.tag = (NSInteger)(321 + i);
+        cap.text = captions[i];
+        cap.textAlignment = NSTextAlignmentCenter;
+        cap.textColor = [UIColor colorWithWhite:1.0 alpha:0.82];
+        cap.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+        [card addSubview:cap];
+    }
+
+    // 边缘灯效（盖在卡片上方、同位置）
+    CACEdgeLightView *ev = [[CACEdgeLightView alloc] initWithFrame:CGRectZero];
+    ev.userInteractionEnabled = NO;
+    [self.view addSubview:ev];
+    self.edgeView = ev;
+
+    // 动画类型
+    NSMutableArray *titles = [NSMutableArray array];
+    for (NSInteger m = 1; m <= 5; m++) [titles addObject:CACEdgeModeTitle(m, CACUIEnglish())];
+    self.modeSeg = [[UISegmentedControl alloc] initWithItems:titles];
+    self.modeSeg.selectedSegmentIndex = _mode - 1;
+    self.modeSeg.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    [self.modeSeg addTarget:self action:@selector(cacEdgeModeChanged:)
+           forControlEvents:UIControlEventValueChanged];
+    [self.view addSubview:self.modeSeg];
+
+    // 颜色按钮
+    self.colorBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.colorBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    self.colorBtn.layer.cornerRadius = 12.0;
+    [self.colorBtn addTarget:self action:@selector(cacEdgePickColor)
+            forControlEvents:UIControlEventTouchUpInside];
+    UILabel *cl = [UILabel new];
+    cl.tag = 401;
+    cl.text = CACL(@"灯光颜色", @"Glow Color");
+    cl.textColor = [UIColor whiteColor];
+    cl.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    cl.userInteractionEnabled = NO;
+    [self.colorBtn addSubview:cl];
+    UIView *dot = [UIView new];
+    dot.tag = 402;
+    dot.layer.cornerRadius = 13.0;
+    dot.layer.borderWidth = 2.0;
+    dot.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
+    dot.userInteractionEnabled = NO;
+    [self.colorBtn addSubview:dot];
+    self.colorDot = dot;
+    [self.view addSubview:self.colorBtn];
+
+    // 三个滑块
+    NSMutableArray *rows = [NSMutableArray array];
+    [rows addObject:[self cacEdgeRow:CACL(@"动画速度", @"Speed") min:0.3 max:3.0 val:_speed tag:1]];
+    [rows addObject:[self cacEdgeRow:CACL(@"灯带粗细", @"Thickness") min:1.5 max:8.0 val:_width tag:2]];
+    [rows addObject:[self cacEdgeRow:CACL(@"光晕强度", @"Glow") min:0.2 max:1.0 val:_intensity tag:3]];
+    self.sliderRows = rows;
+    for (UIView *r in rows) [self.view addSubview:r];
+
+    self.hintLab = [UILabel new];
+    self.hintLab.text = (self.contactIndex >= 0)
+        ? CACL(@"联系人专属只覆盖动画和颜色；速度 / 粗细 / 光晕为全局设置。调整会即时保存。",
+               @"Contact effect overrides animation and color only; speed / thickness / glow are global. Changes save instantly.")
+        : CACL(@"调整会即时保存，来电时按这套参数显示。",
+               @"Changes save instantly and apply to incoming calls.");
+    self.hintLab.textAlignment = NSTextAlignmentCenter;
+    self.hintLab.numberOfLines = 0;
+    self.hintLab.textColor = [UIColor colorWithWhite:1.0 alpha:0.5];
+    self.hintLab.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    [self.view addSubview:self.hintLab];
+
+    [self cacEdgeRefreshControls];
+    [self cacEdgeApplyToView];
+}
+
+- (UIView *)cacEdgeRow:(NSString *)title min:(CGFloat)mn max:(CGFloat)mx val:(CGFloat)v tag:(NSInteger)tag {
+    UIView *row = [UIView new];
+    row.backgroundColor = [UIColor clearColor];
+
+    UILabel *t = [UILabel new];
+    t.tag = 201;
+    t.text = title;
+    t.textColor = [UIColor colorWithWhite:1.0 alpha:0.9];
+    t.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    [row addSubview:t];
+
+    UILabel *val = [UILabel new];
+    val.tag = 202;
+    val.text = [NSString stringWithFormat:@"%.2f", v];
+    val.textAlignment = NSTextAlignmentRight;
+    val.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
+    val.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightRegular];
+    [row addSubview:val];
+
+    UISlider *sl = [UISlider new];
+    sl.tag = tag;
+    sl.minimumValue = mn;
+    sl.maximumValue = mx;
+    sl.value = v;
+    sl.minimumTrackTintColor = [UIColor colorWithRed:0.20 green:0.78 blue:1.0 alpha:1.0];
+    [sl addTarget:self action:@selector(cacEdgeSliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [row addSubview:sl];
+    return row;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat W = CGRectGetWidth(self.view.bounds);
+    CGFloat H = CGRectGetHeight(self.view.bounds);
+    CGFloat top = 0, bottom = 0;
+    if (@available(iOS 11.0, *)) {
+        top = self.view.safeAreaInsets.top;
+        bottom = self.view.safeAreaInsets.bottom;
+    }
+    if (top < 20) top = 44;
+    if (bottom < 12) bottom = 12;
+
+    self.titleLab.frame = CGRectMake(16, top + 4, W - 100, 28);
+    self.subLab.frame = CGRectMake(16, top + 34, W - 100, 18);
+    self.closeBtn.frame = CGRectMake(W - 76, top + 8, 60, 34);
+
+    CGFloat cardW = MIN(360.0, W - 28.0);
+    CGFloat cardH = 190.0;
+    CGFloat cardY = top + 62.0;
+    self.card.frame = CGRectMake((W - cardW) / 2.0, cardY, cardW, cardH);
+    if (self.edgeView) self.edgeView.frame = self.card.frame;
+
+    UIView *nm = [self.card viewWithTag:301];
+    nm.frame = CGRectMake(16, 16, cardW - 32, 30);
+    UIView *num = [self.card viewWithTag:302];
+    num.frame = CGRectMake(16, 46, cardW - 32, 20);
+    CGFloat btn = 52.0;
+    CGFloat gap = (cardW - 32 - btn * 4) / 3.0;
+    CGFloat by = 96.0;
+    for (NSUInteger i = 0; i < 4; i++) {
+        UIView *b = [self.card viewWithTag:(NSInteger)(311 + i)];
+        b.frame = CGRectMake(16 + (btn + gap) * i, by, btn, btn);
+        UIView *cap = [self.card viewWithTag:(NSInteger)(321 + i)];
+        cap.frame = CGRectMake(b.frame.origin.x - 8, by + btn + 4, btn + 16, 16);
+    }
+
+    CGFloat y = cardY + cardH + 16.0;
+    self.modeSeg.frame = CGRectMake(16, y, W - 32, 34);
+    y += 34.0 + 12.0;
+    self.colorBtn.frame = CGRectMake(16, y, W - 32, 44);
+    UIView *cl = [self.colorBtn viewWithTag:401];
+    cl.frame = CGRectMake(16, 8, 200, 28);
+    self.colorDot.frame = CGRectMake(CGRectGetWidth(self.colorBtn.bounds) - 42, 9, 26, 26);
+    y += 44.0 + 10.0;
+
+    for (UIView *row in self.sliderRows) {
+        row.frame = CGRectMake(16, y, W - 32, 40);
+        UIView *t = [row viewWithTag:201];
+        t.frame = CGRectMake(0, 0, 180, 18);
+        UIView *val = [row viewWithTag:202];
+        val.frame = CGRectMake(CGRectGetWidth(row.bounds) - 80, 0, 80, 18);
+        UIView *sl = [row viewWithTag:1];
+        if (!sl) sl = [row viewWithTag:2];
+        if (!sl) sl = [row viewWithTag:3];
+        sl.frame = CGRectMake(0, 16, CGRectGetWidth(row.bounds), 24);
+        y += 40.0;
+    }
+    self.hintLab.frame = CGRectMake(16, MAX(y + 6.0, H - bottom - 44.0), W - 32, 36);
+}
+
+- (void)cacEdgeRefreshControls {
+    self.colorDot.backgroundColor = CACEdgeColorFromHex(_colorHex, CACEdgeColorFromHex(CACEdgeDefaultColorHex, nil));
+    for (UIView *row in self.sliderRows) {
+        UIView *val = [row viewWithTag:202];
+        UISlider *sl = [row viewWithTag:1];
+        if (!sl) sl = [row viewWithTag:2];
+        if (!sl) sl = [row viewWithTag:3];
+        if (![val isKindOfClass:[UILabel class]] || ![sl isKindOfClass:[UISlider class]]) continue;
+        sl.value = sl.value;
+        ((UILabel *)val).text = [NSString stringWithFormat:@"%.2f", sl.value];
+    }
+}
+
+- (void)cacEdgeApplyToView {
+    CACUIConfigureEdge(self.edgeView, _mode, _colorHex, _speed, _width, _intensity);
+    self.colorDot.backgroundColor = CACEdgeColorFromHex(_colorHex, CACEdgeColorFromHex(CACEdgeDefaultColorHex, nil));
+}
+
+- (void)cacEdgeUpdateContactMode:(NSInteger)mode color:(NSString *)hex {
+    NSArray *arr = CACUIEdgeContacts();
+    if (self.contactIndex < 0 || self.contactIndex >= (NSInteger)arr.count) return;
+    if (![arr[(NSUInteger)self.contactIndex] isKindOfClass:[NSDictionary class]]) return;
+    NSMutableDictionary *d = [arr[(NSUInteger)self.contactIndex] mutableCopy];
+    if (mode >= 1 && mode <= 5) d[@"mode"] = @(mode);
+    if ([hex isKindOfClass:[NSString class]] && hex.length) d[@"color"] = hex;
+    NSMutableArray *out = [arr mutableCopy];
+    out[(NSUInteger)self.contactIndex] = d;
+    CACUISaveEdgeContacts(out);
+}
+
+- (void)cacEdgeModeChanged:(UISegmentedControl *)seg {
+    NSInteger m = seg.selectedSegmentIndex + 1;
+    if (m < 1 || m > 5) m = 1;
+    _mode = m;
+    if (self.contactIndex >= 0) [self cacEdgeUpdateContactMode:_mode color:nil];
+    else CACUIWritePref(@"islandEdgeMode", @(_mode));
+    [self cacEdgeApplyToView];
+}
+
+- (void)cacEdgeSliderChanged:(UISlider *)sl {
+    if (sl.tag == 1) {
+        _speed = sl.value;
+        CACUIWritePref(@"islandEdgeSpeed", @(_speed));
+    } else if (sl.tag == 2) {
+        _width = sl.value;
+        CACUIWritePref(@"islandEdgeWidth", @(_width));
+    } else {
+        _intensity = sl.value;
+        CACUIWritePref(@"islandEdgeIntensity", @(_intensity));
+    }
+    for (UIView *row in self.sliderRows) {
+        UISlider *s = [row viewWithTag:sl.tag];
+        if (s != sl) continue;
+        UIView *val = [row viewWithTag:202];
+        if ([val isKindOfClass:[UILabel class]]) ((UILabel *)val).text = [NSString stringWithFormat:@"%.2f", sl.value];
+        break;
+    }
+    [self cacEdgeApplyToView];
+}
+
+- (void)cacEdgePickColor {
+    UIColorPickerViewController *p = [UIColorPickerViewController new];
+    p.supportsAlpha = NO;
+    p.selectedColor = CACEdgeColorFromHex(_colorHex, CACEdgeColorFromHex(CACEdgeDefaultColorHex, nil));
+    p.delegate = self;
+    p.modalPresentationStyle = UIModalPresentationPopover;
+    p.popoverPresentationController.sourceView = self.colorBtn;
+    p.popoverPresentationController.sourceRect = self.colorBtn.bounds;
+    @try { [self presentViewController:p animated:YES completion:nil]; }
+    @catch (NSException *e) {}
+}
+
+- (void)cacEdgeSetPickedColor:(UIColor *)color {
+    if (!color) return;
+    NSString *hex = CACEdgeHexFromColor(color);
+    _colorHex = [hex copy];
+    if (self.contactIndex >= 0) [self cacEdgeUpdateContactMode:0 color:_colorHex];
+    else CACUIWritePref(@"islandEdgeColor", _colorHex);
+    [self cacEdgeApplyToView];
+}
+
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
+    [self cacEdgeSetPickedColor:viewController.selectedColor];
+}
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
+    [self cacEdgeSetPickedColor:viewController.selectedColor];
+}
+
+- (void)cacEdgeClosePreview {
+    [self.edgeView stopLight];
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
+#pragma mark - 0.9.373 来电流光配置页
+
+@interface CACIslandEdge : CACBaseListController {
+    NSArray *_edgeAllSpecs;
+    NSInteger _edgeColorTarget;
+}
+@end
+
+@implementation CACIslandEdge
+
+- (NSString *)cacPlistName { return @"CACIslandEdge"; }
+
+- (void)viewDidLoad {
+    @try { [super viewDidLoad]; } @catch (NSException *e) {}
+    self.title = CACL(@"来电流光", @"Edge Light");
+    _edgeColorTarget = -1;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    @try { [super viewWillAppear:animated]; } @catch (NSException *e) {}
+    self.title = CACL(@"来电流光", @"Edge Light");
+    _edgeColorTarget = -1;
+    // 从预览页返回：刷新颜色 / 联系人行
+    [self reloadSpecifiers];
+}
+
+- (void)reloadSpecifiers {
+    _edgeAllSpecs = nil;
+    @try { [super reloadSpecifiers]; } @catch (NSException *e) {}
+    [self cacEdgeLocalizeAndRebuild];
+}
+
+- (void)cacEdgeLocalizeSpecifier:(PSSpecifier *)sp {
+    NSString *key = nil, *act = nil;
+    @try { key = [sp propertyForKey:@"key"]; } @catch (NSException *e) {}
+    @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) {}
+    NSString *hex = CACUIEdgeColorHex();
+
+    if (CACICIsGroupSp(sp)) {
+        if (!CACUIEnglish()) return;
+        NSString *lab = [sp propertyForKey:@"label"];
+        if (![lab isKindOfClass:[NSString class]]) return;
+        if ([lab isEqualToString:@"来电流光 · 来电边缘灯效"]) {
+            [sp setProperty:@"Edge Light · Incoming Call Glow" forKey:@"label"];
+            [sp setProperty:@"A flowing light around the incoming call card. Five animations: Comet, Breath, Spread, Double Trail and Rainbow. Color, speed, thickness and glow apply to all calls; add per-contact overrides below. Rainbow uses a seven-color gradient and ignores the color setting."
+                     forKey:@"footerText"];
+        } else if ([lab isEqualToString:@"联系人专属效果"]) {
+            [sp setProperty:@"Contact-Specific Effects" forKey:@"label"];
+            [sp setProperty:@"Give specific contacts their own animation and color. When a call matches the name or number, the contact effect overrides the default animation; speed, thickness and glow stay global. Tap a contact row to preview, edit or delete."
+                     forKey:@"footerText"];
+        }
+        return;
+    }
+    BOOL en = CACUIEnglish();
+    if ([key isEqualToString:@"islandEdgeEnable"]) {
+        if (en) {
+            [sp setProperty:@"Enable Edge Light" forKey:@"label"];
+            [sp setProperty:@"Draw the selected animation around the call card (requires Island Call Card)"
+                     forKey:@"subtitle"];
+        }
+    } else if ([key isEqualToString:@"islandEdgeMode"]) {
+        [sp setProperty:en ? @"Animation" : @"动画类型" forKey:@"label"];
+        if (en) {
+            [sp setProperty:@[ @"Comet", @"Breath", @"Spread", @"Double", @"Rainbow" ] forKey:@"validTitles"];
+            [sp setProperty:@[ @"Comet", @"Breath", @"Spread", @"Double", @"Rainbow" ] forKey:@"Titles"];
+            [sp setProperty:@[ @1, @2, @3, @4, @5 ] forKey:@"validValues"];
+            [sp setProperty:@[ @1, @2, @3, @4, @5 ] forKey:@"Values"];
+        }
+    } else if ([act isEqualToString:@"islandEdgeColorPick"]) {
+        if (en) [sp setProperty:@"Glow Color" forKey:@"label"];
+        NSString *sub = en
+            ? [NSString stringWithFormat:@"Current: %@ · Tap to pick any color (Rainbow uses the seven-color gradient and ignores this)", hex]
+            : [NSString stringWithFormat:@"当前：%@ · 点选任意颜色（彩虹模式使用七色渐变，不使用该颜色）", hex];
+        [sp setProperty:sub forKey:@"subtitle"];
+    } else if ([key isEqualToString:@"islandEdgeSpeed"]) {
+        if (en) {
+            [sp setProperty:@"Animation Speed" forKey:@"label"];
+            [sp setProperty:@"1.0 = standard; drag right for faster, left for slower" forKey:@"subtitle"];
+        }
+    } else if ([key isEqualToString:@"islandEdgeWidth"]) {
+        if (en) {
+            [sp setProperty:@"Glow Thickness" forKey:@"label"];
+            [sp setProperty:@"Thickness of the stroke and light trail (1.5–8.0)" forKey:@"subtitle"];
+        }
+    } else if ([key isEqualToString:@"islandEdgeIntensity"]) {
+        if (en) {
+            [sp setProperty:@"Glow Intensity" forKey:@"label"];
+            [sp setProperty:@"Brightness of the outer glow (0.2–1.0)" forKey:@"subtitle"];
+        }
+    } else if ([act isEqualToString:@"islandEdgePreview"]) {
+        if (en) {
+            [sp setProperty:@"Live Preview" forKey:@"label"];
+            [sp setProperty:@"Open the live preview: switch animations and drag sliders to see changes instantly"
+                     forKey:@"subtitle"];
+        }
+    } else if ([act isEqualToString:@"islandEdgeAddContact"]) {
+        if (en) {
+            [sp setProperty:@"Add Contact" forKey:@"label"];
+            [sp setProperty:@"Enter a contact name or phone number as shown on incoming calls" forKey:@"subtitle"];
+        }
+    } else if ([act isEqualToString:@"islandEdgeClearContacts"]) {
+        if (en) {
+            [sp setProperty:@"Clear All Contact Effects" forKey:@"label"];
+            [sp setProperty:@"Remove every contact-specific effect (the default animation is kept)" forKey:@"subtitle"];
+        }
+    }
+}
+
+- (void)cacEdgeLocalizeAndRebuild {
+    if (![_edgeAllSpecs isKindOfClass:[NSArray class]] || _edgeAllSpecs.count == 0) {
+        NSArray *all = nil;
+        @try { all = [super specifiers]; } @catch (NSException *e) { all = nil; }
+        if (![all isKindOfClass:[NSArray class]] || all.count == 0) return;
+        _edgeAllSpecs = all;
+    }
+    NSArray *contacts = CACUIEdgeContacts();
+    BOOL en = CACUIEnglish();
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:_edgeAllSpecs.count + contacts.count];
+    for (PSSpecifier *sp in _edgeAllSpecs) {
+        if (![sp isKindOfClass:[PSSpecifier class]]) { [out addObject:sp]; continue; }
+        [self cacEdgeLocalizeSpecifier:sp];
+        NSString *act = nil;
+        @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) {}
+        if ([act isKindOfClass:[NSString class]] && [act isEqualToString:@"islandEdgeAddContact"]) {
+            for (NSUInteger i = 0; i < contacts.count; i++) {
+                if (![contacts[i] isKindOfClass:[NSDictionary class]]) continue;
+                NSDictionary *d = contacts[i];
+                NSString *who = [d[@"who"] isKindOfClass:[NSString class]] ? d[@"who"] : @"?";
+                NSInteger mode = 1;
+                id mv = d[@"mode"];
+                if ([mv respondsToSelector:@selector(integerValue)]) mode = [mv integerValue];
+                if (mode < 1 || mode > 5) mode = 1;
+                NSString *hx = [d[@"color"] isKindOfClass:[NSString class]] ? d[@"color"] : CACEdgeDefaultColorHex;
+                NSString *title = [NSString stringWithFormat:@"%@%@  ·  %@  ·  %@",
+                                   CACL(@"联系人：", @"Contact: "), who,
+                                   CACEdgeModeTitle(mode, en), hx];
+                PSSpecifier *cs = [PSSpecifier preferenceSpecifierNamed:title
+                                                                 target:self
+                                                                    set:nil
+                                                                    get:nil
+                                                                 detail:nil
+                                                                   cell:13   // PSButtonCell
+                                                                   edit:nil];
+                [cs setProperty:@(i) forKey:@"cacEdgeContactIndex"];
+                [cs setProperty:CACPrefsDomain forKey:@"defaults"];
+                [out addObject:cs];
+            }
+        }
+        [out addObject:sp];
+    }
+    @try { [self setValue:out forKey:@"specifiers"]; } @catch (NSException *e) { return; }
+    @try { [[self tableView] reloadData]; } @catch (NSException *e) {}
+}
+
+- (void)cacEdgeContactSheet:(NSInteger)idx {
+    NSArray *arr = CACUIEdgeContacts();
+    if (idx < 0 || idx >= (NSInteger)arr.count) return;
+    if (![arr[(NSUInteger)idx] isKindOfClass:[NSDictionary class]]) return;
+    NSDictionary *d = arr[(NSUInteger)idx];
+    NSString *who = [d[@"who"] isKindOfClass:[NSString class]] ? d[@"who"] : @"?";
+    NSInteger mode = 1;
+    id mv = d[@"mode"];
+    if ([mv respondsToSelector:@selector(integerValue)]) mode = [mv integerValue];
+    if (mode < 1 || mode > 5) mode = 1;
+    NSString *hx = [d[@"color"] isKindOfClass:[NSString class]] ? d[@"color"] : CACEdgeDefaultColorHex;
+
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:CACL(@"联系人专属：%@", @"Contact effect: %@"), who]
+                         message:[NSString stringWithFormat:CACL(@"当前：%@ · %@", @"Current: %@ · %@"),
+                                  CACEdgeModeTitle(mode, CACUIEnglish()), hx]
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"实时预览并编辑", @"Live Preview & Edit")
+                                          style:UIAlertActionStyleDefault
+                                        handler:^(UIAlertAction *act) {
+        (void)act;
+        [ws cacEdgeOpenPreviewWithContact:idx];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"删除该联系人专属", @"Delete Contact Effect")
+                                          style:UIAlertActionStyleDestructive
+                                        handler:^(UIAlertAction *act) {
+        (void)act;
+        [ws cacEdgeDeleteContact:idx];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView = self.view;
+    a.popoverPresentationController.sourceRect =
+        CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)cacEdgeOpenPreviewWithContact:(NSInteger)idx {
+    CACIslandEdgePreviewController *vc = [CACIslandEdgePreviewController new];
+    vc.contactIndex = idx;
+    vc.modalPresentationStyle = UIModalPresentationFullScreen;
+    @try { [self presentViewController:vc animated:YES completion:nil]; }
+    @catch (NSException *e) {}
+}
+
+- (void)cacEdgeDeleteContact:(NSInteger)idx {
+    NSMutableArray *arr = [CACUIEdgeContacts() mutableCopy];
+    if (idx < 0 || idx >= (NSInteger)arr.count) return;
+    [arr removeObjectAtIndex:(NSUInteger)idx];
+    CACUISaveEdgeContacts(arr);
+    [self reloadSpecifiers];
+    [self cacToast:CACL(@"已删除该联系人专属效果", @"Contact effect deleted")];
+}
+
+- (void)cacEdgeDispatchAction:(NSString *)act specifier:(PSSpecifier *)sp {
+    SEL sel = NSSelectorFromString([act stringByAppendingString:@":"]);
+    if ([self respondsToSelector:sel]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(self, sel, sp);
+    }
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    PSSpecifier *sp = nil;
+    @try { sp = [self specifierAtIndexPath:ip]; } @catch (NSException *e) { sp = nil; }
+    id idxObj = nil;
+    NSString *act = nil;
+    @try { idxObj = [sp propertyForKey:@"cacEdgeContactIndex"]; } @catch (NSException *e) {}
+    @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) {}
+    if ([idxObj respondsToSelector:@selector(integerValue)]) {
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        NSInteger idx = [idxObj integerValue];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self cacEdgeContactSheet:idx];
+        });
+        return;
+    }
+    if ([act isKindOfClass:[NSString class]] && [act hasPrefix:@"islandEdge"]) {
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        [self cacEdgeDispatchAction:act specifier:sp];
+        return;
+    }
+    @try { [super tableView:tv didSelectRowAtIndexPath:ip]; } @catch (NSException *e) {}
+}
+
+#pragma mark 来电流光按钮动作（带参 / 无参两种签名都实现）
+
+- (void)islandEdgePreview { [self islandEdgePreview:nil]; }
+- (void)islandEdgePreview:(PSSpecifier *)specifier {
+    (void)specifier;
+    [self cacEdgeOpenPreviewWithContact:-1];
+}
+
+- (void)islandEdgeColorPick { [self islandEdgeColorPick:nil]; }
+- (void)islandEdgeColorPick:(PSSpecifier *)specifier {
+    (void)specifier;
+    _edgeColorTarget = -1;
+    UIColorPickerViewController *p = [UIColorPickerViewController new];
+    p.supportsAlpha = NO;
+    p.selectedColor = CACEdgeColorFromHex(CACUIEdgeColorHex(), CACEdgeColorFromHex(CACEdgeDefaultColorHex, nil));
+    p.delegate = self;
+    p.modalPresentationStyle = UIModalPresentationPopover;
+    p.popoverPresentationController.sourceView = self.view;
+    p.popoverPresentationController.sourceRect =
+        CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    @try { [self presentViewController:p animated:YES completion:nil]; }
+    @catch (NSException *e) {}
+}
+
+- (void)cacApplyPickedUIColor:(UIColor *)color {
+    if (!color) return;
+    NSString *hex = CACEdgeHexFromColor(color);
+    NSInteger target = _edgeColorTarget;
+    _edgeColorTarget = -1;
+    if (target >= 0) {
+        NSMutableArray *arr = [CACUIEdgeContacts() mutableCopy];
+        if (target < (NSInteger)arr.count && [arr[(NSUInteger)target] isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *d = [arr[(NSUInteger)target] mutableCopy];
+            d[@"color"] = hex;
+            arr[(NSUInteger)target] = d;
+            CACUISaveEdgeContacts(arr);
+        }
+    } else {
+        CACUIWritePref(@"islandEdgeColor", hex);
+    }
+    [self reloadSpecifiers];
+}
+
+- (void)islandEdgeAddContact { [self islandEdgeAddContact:nil]; }
+- (void)islandEdgeAddContact:(PSSpecifier *)specifier {
+    (void)specifier;
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:CACL(@"添加联系人专属", @"Add Contact Effect")
+                         message:CACL(@"输入联系人姓名或电话号码（与通讯录 / 来电显示一致）",
+                                      @"Enter the contact name or phone number as shown on incoming calls")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = CACL(@"姓名或号码", @"Name or number");
+        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    __weak typeof(self) ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"添加", @"Add") style:UIAlertActionStyleDefault
+                                       handler:^(UIAlertAction *act) {
+        (void)act;
+        NSString *who = [a.textFields.firstObject.text
+                         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{ [ws cacEdgeAddContactWho:who]; });
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)cacEdgeAddContactWho:(NSString *)who {
+    if (![who isKindOfClass:[NSString class]] || who.length == 0) {
+        [self cacToast:CACL(@"请填写联系人姓名或号码", @"Enter a name or phone number")];
+        return;
+    }
+    NSMutableArray *arr = [CACUIEdgeContacts() mutableCopy];
+    for (id it in arr) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        id w = it[@"who"];
+        if ([w isKindOfClass:[NSString class]] && [(NSString *)w caseInsensitiveCompare:who] == NSOrderedSame) {
+            [self cacToast:CACL(@"该联系人已存在，点它那一行可编辑", @"This contact already exists; tap its row to edit")];
+            return;
+        }
+    }
+    NSInteger mode = CACUIPrefInt(@"islandEdgeMode", 1);
+    if (mode < 1 || mode > 5) mode = 1;
+    NSString *hex = CACUIEdgeColorHex();
+    [arr addObject:@{ @"who": who, @"mode": @(mode), @"color": hex }];
+    CACUISaveEdgeContacts(arr);
+    [self reloadSpecifiers];
+    [self cacToast:[NSString stringWithFormat:CACL(@"已添加 %@ 的专属效果，点它那一行可改动画 / 颜色", @"Added effect for %@; tap its row to change animation / color"), who]];
+}
+
+- (void)islandEdgeClearContacts { [self islandEdgeClearContacts:nil]; }
+- (void)islandEdgeClearContacts:(PSSpecifier *)specifier {
+    (void)specifier;
+    if (CACUIEdgeContacts().count == 0) {
+        [self cacToast:CACL(@"还没有配置联系人专属效果", @"No contact-specific effects yet")];
+        return;
+    }
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:CACL(@"清除全部联系人专属？", @"Clear all contact effects?")
+                         message:CACL(@"只会删除联系人专属配置，不影响默认动画 / 颜色。",
+                                      @"This only removes contact-specific overrides; the default animation and color are kept.")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:CACL(@"清除", @"Clear") style:UIAlertActionStyleDestructive
+                                       handler:^(UIAlertAction *act) {
+        (void)act;
+        CACUISaveEdgeContacts(@[]);
+        [ws reloadSpecifiers];
+        [ws cacToast:CACL(@"已清除全部联系人专属效果", @"All contact effects cleared")];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+@end
+
+// ★ 0.9.346：胶囊页工具函数定义在文件后部，这里前置声明供根页自动跳转使用
+static void CACDILog(NSString *fmt, ...);
+static Class CACDateInfoHostClass(void);
+
+@interface CACRootListController : CACBaseListController {
+    NSArray *_cacAllRootSpecs;      // 全量 specifier（含上岛背景的隐藏行）
+    BOOL _cacIslandOnLast;          // 上次看到的 islandBgEnable（变了才重排）
+}
+- (void)cacIslandVisibilityMaybeChanged;
+@end
+
+static void CACRootPrefsCallback(CFNotificationCenterRef center, void *observer,
+                                 CFStringRef name, const void *object, CFDictionaryRef info) {
+    (void)center; (void)name; (void)object; (void)info;
+    CACRootListController *self = (__bridge CACRootListController *)observer;
+    if (!self) return;
+    [self cacIslandVisibilityMaybeChanged];
+}
+
+/// ★ 0.9.347：长按气泡卡片 → Darwin 通知直接让 Preferences push 胶囊页。
+///   PreferenceLoader 加载本 bundle 时会走 +load，此时 Preferences 进程已就绪；
+///   收到通知后延迟到主线程，从当前顶层 navigationController push，不依赖根页生命周期。
+static CFStringRef const kCACOpenDateInfoNote = CFSTR("com.dev.callassiststatusbar.OpenDateInfo");
+static void CACOpenDateInfoCallback(CFNotificationCenterRef center, void *observer,
+                                    CFStringRef name, const void *object, CFDictionaryRef info) {
+    (void)center; (void)observer; (void)name; (void)object; (void)info;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            UIApplication *app = [UIApplication sharedApplication];
+            UIWindow *key = nil;
+            for (UIScene *scene in app.connectedScenes) {
+                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                    if (w.isKeyWindow) { key = w; break; }
+                }
+                if (key) break;
+            }
+            if (!key) return;
+            UIViewController *top = key.rootViewController;
+            NSInteger guard = 0;
+            while (top.presentedViewController && guard++ < 8) top = top.presentedViewController;
+            UINavigationController *nav = nil;
+            if ([top isKindOfClass:[UINavigationController class]]) nav = (UINavigationController *)top;
+            else if ([top respondsToSelector:@selector(navigationController)]) nav = top.navigationController;
+            if (!nav) { CACDILog(@"自动打开胶囊页：找不到 navigationController"); return; }
+            Class cls = CACDateInfoHostClass();
+            if (!cls) { CACDILog(@"自动打开胶囊页：控制器解析失败"); return; }
+            id vc = [[cls alloc] init];
+            if (!vc) return;
+            @try { [vc setTitle:@"快捷时间胶囊"]; } @catch (NSException *e) {}
+            @try { [vc loadViewIfNeeded]; } @catch (NSException *e) {}
+            CACDILog(@"Darwin 通知 → push 胶囊页 %@", NSStringFromClass(cls));
+            [nav pushViewController:vc animated:YES];
+        } @catch (NSException *e) {
+            CACDILog(@"Darwin 通知打开胶囊页异常 %@", e);
+        }
+    });
+}
+
 @implementation CACRootListController
++ (void)load {
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, CACOpenDateInfoCallback, kCACOpenDateInfoNote,
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
+}
 - (NSString *)cacPlistName { return @"Root"; }
 
 // ★ v0.9.116：整页重做成原版「电话助手」首页的样子 ——
@@ -1866,7 +3329,129 @@ static double CACPickDouble(NSDictionary *d, NSArray<NSString *> *keys) {
 
     [self cacRespringButton];
     [self cacCenterIcon];
+    [self cacLocalizeIslandLink];
     [self cacApplyVersionFooter];
+    // ★ 0.9.371：上岛背景开关联动 —— 开关打开才显示「选择背景 / 视频 / 预览 / 清理 / 素材目录」
+    _cacIslandOnLast = [self cacIslandBGOn];
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    (__bridge const void *)(self),
+                                    CACRootPrefsCallback,
+                                    (__bridge CFStringRef)CACPrefsNotify,
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorCoalesce);
+    [self cacApplyIslandVisibility];
+    // ★ 0.9.346：长按气泡卡片开的 Preferences 会带一个标记文件，
+    //   根页出现后自动 push 到「快捷时间胶囊」配置页（直接从根页 push，不用先进状态栏和图标页）。
+    [self cacCheckAutoOpenDateInfo];
+}
+
+- (void)dealloc {
+    CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                       (__bridge const void *)(self),
+                                       (__bridge CFStringRef)CACPrefsNotify,
+                                       NULL);
+}
+
+#pragma mark 上岛背景：按开关显隐素材行（0.9.371）
+
+- (BOOL)cacIslandBGOn {
+    @try {
+        CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)@"islandBgEnable",
+                                                        (__bridge CFStringRef)CACPrefsDomain);
+        if (v) {
+            id o = (__bridge_transfer id)v;
+            return [o respondsToSelector:@selector(boolValue)] ? [o boolValue] : NO;
+        }
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+- (void)cacIslandVisibilityMaybeChanged {
+    BOOL on = [self cacIslandBGOn];
+    if (on == _cacIslandOnLast) return;
+    _cacIslandOnLast = on;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [self reloadSpecifiers]; } @catch (NSException *e) {}
+    });
+}
+
+- (void)reloadSpecifiers {
+    _cacAllRootSpecs = nil;
+    @try { [super reloadSpecifiers]; } @catch (NSException *e) {}
+    [self cacApplyIslandVisibility];
+}
+
+- (void)cacApplyIslandVisibility {
+    if (![_cacAllRootSpecs isKindOfClass:[NSArray class]] || _cacAllRootSpecs.count == 0) {
+        NSArray *all = nil;
+        @try { all = [super specifiers]; } @catch (NSException *e) { all = nil; }
+        if (![all isKindOfClass:[NSArray class]] || all.count == 0) return;
+        _cacAllRootSpecs = all;
+    }
+    BOOL on = [self cacIslandBGOn];
+    _cacIslandOnLast = on;
+    NSMutableArray *vis = [NSMutableArray arrayWithCapacity:_cacAllRootSpecs.count];
+    for (PSSpecifier *sp in _cacAllRootSpecs) {
+        if (![sp isKindOfClass:[PSSpecifier class]]) { [vis addObject:sp]; continue; }
+        NSString *act = nil;
+        @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) { act = nil; }
+        BOOL isIslandRow = ([act isKindOfClass:[NSString class]] && [act hasPrefix:@"islandBG"]);
+        if (isIslandRow) {
+            if (!on) continue;
+            if ([act isEqualToString:@"islandBGChoose"]) {
+                NSString *cur = CACIBGCurrent();
+                NSString *sub = cur.length
+                    ? [NSString stringWithFormat:@"当前素材：%@（点此可更换）", cur.lastPathComponent]
+                    : @"从相册选一张图片或一段视频作为上岛来电卡背景";
+                @try { [sp setProperty:sub forKey:@"subtitle"]; } @catch (NSException *e) {}
+            }
+        }
+        [vis addObject:sp];
+    }
+    @try { [self setValue:vis forKey:@"specifiers"]; } @catch (NSException *e) { return; }
+    @try { [[self tableView] reloadData]; } @catch (NSException *e) {}
+}
+
+/// 上岛背景的 4 个按钮行用自定义卡片 cell，选中动作由这里分发
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    PSSpecifier *sp = nil;
+    @try { sp = [self specifierAtIndexPath:ip]; } @catch (NSException *e) { sp = nil; }
+    NSString *act = nil;
+    @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) { act = nil; }
+    if ([act isKindOfClass:[NSString class]] && [act hasPrefix:@"islandBG"]) {
+        @try { [tv deselectRowAtIndexPath:ip animated:YES]; } @catch (NSException *e) {}
+        SEL sel = NSSelectorFromString([act stringByAppendingString:@":"]);
+        if ([self respondsToSelector:sel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(self, sel, sp);
+        }
+        return;
+    }
+    @try { [super tableView:tv didSelectRowAtIndexPath:ip]; } @catch (NSException *e) {}
+}
+
+- (void)cacCheckAutoOpenDateInfo {
+    NSString *flag = @"/var/mobile/Library/Preferences/cac_auto_open_dateinfo.flag";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:flag]) return;
+    NSDate *mtime = [[fm attributesOfItemAtPath:flag error:nil] objectForKey:NSFileModificationDate];
+    NSTimeInterval age = mtime ? -[mtime timeIntervalSinceNow] : 9999;
+    [fm removeItemAtPath:flag error:nil];           // 一次性消费，避免重复 push
+    // ★ 0.9.347：从长按到 Preferences 冷启动完成常需 10~20s，15s 会把标记误判过期丢掉
+    CACDILog(@"检测到自动打开胶囊页标记 age=%.1f", age);
+    if (age > 90.0) return;                          // 太久的标记不响应
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        Class cls = CACDateInfoHostClass();
+        if (!cls) { CACDILog(@"自动打开胶囊页：控制器解析失败"); return; }
+        CACDILog(@"自动打开胶囊页：开始 push 控制器 %@", NSStringFromClass(cls));
+        id vc = nil;
+        @try { vc = [[cls alloc] init]; } @catch (NSException *e) { CACDILog(@"自动打开胶囊页 alloc 异常 %@", e); }
+        if (!vc) return;
+        @try { [vc setTitle:@"快捷时间胶囊"]; } @catch (NSException *e) {}
+        @try { [vc loadViewIfNeeded]; } @catch (NSException *e) {}
+        @try { [self.navigationController pushViewController:vc animated:YES]; }
+        @catch (NSException *e) { CACDILog(@"自动打开胶囊页 push 异常 %@", e); }
+    });
 }
 
 // ★ v0.9.117：参考图导航栏正中间是一个蓝色圆角方块 + 白色话筒（App 图标），
@@ -1892,10 +3477,31 @@ static double CACPickDouble(NSDictionary *d, NSArray<NSString *> *keys) {
     } @catch (NSException *e) {}
 }
 
+/// ★ 0.9.373：英文系统下根页「上岛来电」入口显示英文
+- (void)cacLocalizeIslandLink {
+    if (!CACUIEnglish()) return;
+    @try {
+        for (PSSpecifier *sp in [self specifiers]) {
+            NSString *d = nil;
+            @try { d = [sp propertyForKey:@"detail"]; } @catch (NSException *e) {}
+            if (![d isKindOfClass:[NSString class]] || d.length == 0) {
+                @try { d = [sp propertyForKey:@"File"]; } @catch (NSException *e) {}
+            }
+            if (![d isKindOfClass:[NSString class]] || ![d isEqualToString:@"CACIslandCall"]) continue;
+            [sp setProperty:@"Island Call" forKey:@"label"];
+            [sp setProperty:@"Island Call" forKey:@"Title"];
+            [sp setProperty:@"Island card · Background opacity · Drag position · Edge light" forKey:@"subtitle"];
+        }
+    } @catch (NSException *e) {}
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     @try { [super viewWillAppear:animated]; } @catch (NSException *e) {}
     [self cacCenterIcon];
     [self cacStripSeparators];
+    [self cacLocalizeIslandLink];
+    // ★ 0.9.346：设置页已经开着时，长按卡片只激活本页不会走 viewDidLoad
+    [self cacCheckAutoOpenDateInfo];
 }
 
 // ★ v0.9.118：viewDidLoad 那次 tableView 可能还没建出来（PSListController 是懒加载），
@@ -2356,6 +3962,94 @@ static void CACThemePrefsCallback(CFNotificationCenterRef center, void *observer
 - (NSString *)cacPlistName { return @"CACStatusBarWeather"; }
 @end
 
+#pragma mark - 快捷时间胶囊（DateInfoPrefs）入口
+
+// ★ v0.9.323：嵌套 bundle 不能再交给 Preferences 自己解析。
+//   Preferences 处理 spec 的 bundle= 时找的是 /Library/PreferenceBundles/<name>.bundle，
+//   而 rootless（Dopamine）的真实路径是 /var/jb/Library/PreferenceBundles/ ——
+//   /Library 在只读系统卷上、也没有 PreferenceBundles 目录，于是只能拿到 nil bundle，
+//   页面就只剩一句「There was an error loading the preference bundle for 快捷时间胶囊: (null)」。
+//   （0.9.321 只预加载了类，所以能 push 出标题，但内容仍然加载失败。）
+//   正解：入口不再带 bundle/detail 让系统去猜，改成本页自己 load bundle、自己 push 控制器。
+
+static NSString *const kCACDateInfoBundlePath = @"/var/jb/Library/PreferenceBundles/DateInfoPrefs.bundle";
+
+static void CACDILog(NSString *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSString *line = [s stringByAppendingString:@"\n"];
+    NSString *p = @"/var/mobile/Library/Preferences/cac_dateinfo.log";
+    NSData *d = [line dataUsingEncoding:NSUTF8StringEncoding];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+    if (fh) {
+        @try { [fh seekToEndOfFile]; [fh writeData:d]; [fh closeFile]; }
+        @catch (NSException *e) {}
+    } else {
+        [d writeToFile:p atomically:YES];
+    }
+}
+
+static NSBundle *CACDateInfoBundle(void) {
+    static NSBundle *cached = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray<NSString *> *cands = @[ kCACDateInfoBundlePath,
+                                        @"/Library/PreferenceBundles/DateInfoPrefs.bundle" ];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        for (NSString *path in cands) {
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:path isDirectory:&isDir] || !isDir) continue;
+            NSBundle *b = [NSBundle bundleWithPath:path];
+            if (!b) { CACDILog(@"bundleWithPath 返回 nil：%@", path); continue; }
+            BOOL ok = [b isLoaded] ? YES : [b load];
+            CACDILog(@"bundle %@ loaded=%d id=%@", path, (int)ok, [b bundleIdentifier]);
+            if (ok) { cached = b; break; }
+        }
+    });
+    return cached;
+}
+
+static Class CACDateInfoRootClass(void) {
+    Class cls = NSClassFromString(@"DIRootListController");
+    if (cls) return cls;
+    CACDateInfoBundle();                       // 类在 bundle 里，先 load 再解析
+    return NSClassFromString(@"DIRootListController");
+}
+
+/// 运行期子类：把 -bundle 钉死到我们自己加载的那份 bundle。
+/// PSListController 读 Root.plist、按 bundle 解析 cellClass 都走 -bundle，
+/// 只有这样才能绕开 Preferences 那套写死 /Library 的路径解析。
+static Class CACDateInfoHostClass(void) {
+    static Class host = Nil;
+    static dispatch_once_t once;
+    Class base = CACDateInfoRootClass();
+    if (!base) return Nil;
+    dispatch_once(&once, ^{
+        NSBundle *b = CACDateInfoBundle();
+        Class c = objc_allocateClassPair(base, "CACDateInfoHostController", 0);
+        if (!c) { CACDILog(@"objc_allocateClassPair 失败（可能已注册）"); host = base; return; }
+        class_addMethod(c, @selector(bundle),
+                        imp_implementationWithBlock(^NSBundle *(id _self) { return b; }), "@@:");
+        class_addMethod(c, @selector(plistName),
+                        imp_implementationWithBlock(^NSString *(id _self) { return @"Root"; }), "@@:");
+        objc_registerClassPair(c);
+        host = c;
+    });
+    return host ?: base;
+}
+
+static void CACDIAlert(UIViewController *host, NSString *title, NSString *msg) {
+    @try {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+                                                                  message:msg
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [host presentViewController:ac animated:YES completion:nil];
+    } @catch (NSException *e) {}
+}
+
 #pragma mark - 状态栏和图标（v0.9.119 聚合页）
 
 @interface CACStatusBarHome : CACBaseListController
@@ -2363,6 +4057,58 @@ static void CACThemePrefsCallback(CFNotificationCenterRef center, void *observer
 
 @implementation CACStatusBarHome
 - (NSString *)cacPlistName { return @"CACStatusBarHome"; }
+
+- (void)viewDidLoad {
+    @try { [super viewDidLoad]; } @catch (NSException *e) {}
+    // 提前把 bundle 预热，点进去就能立刻出内容（也方便日志里看加载结果）
+    CACDateInfoBundle();
+}
+
+/// 入口：自己 load、自己 push
+- (void)cacOpenDateInfoPage {
+    Class cls = CACDateInfoHostClass();
+    if (!cls) {
+        CACDILog(@"DIRootListController 解析失败，bundle=%@", CACDateInfoBundle());
+        CACDIAlert(self, @"胶囊设置打不开", @"没找到 DateInfoPrefs.bundle 或其控制器类，请重装插件后再试。");
+        return;
+    }
+
+    id vc = nil;
+    @try { vc = [[cls alloc] init]; }
+    @catch (NSException *e) { CACDILog(@"alloc/init 异常：%@", e); }
+    if (!vc) {
+        CACDIAlert(self, @"胶囊设置打不开", @"控制器创建失败，详情见 cac_dateinfo.log。");
+        return;
+    }
+
+    @try { [vc setTitle:@"快捷时间胶囊"]; } @catch (NSException *e) {}
+    @try { [vc loadViewIfNeeded]; } @catch (NSException *e) { CACDILog(@"loadView 异常：%@", e); }
+
+    @try {
+        NSArray *sps = nil;
+        if ([vc respondsToSelector:@selector(specifiers)]) sps = [vc performSelector:@selector(specifiers)];
+        CACDILog(@"push %@ specifiers=%lu", NSStringFromClass([vc class]), (unsigned long)sps.count);
+    } @catch (NSException *e) { CACDILog(@"取 specifiers 异常：%@", e); }
+
+    @try { [self.navigationController pushViewController:vc animated:YES]; }
+    @catch (NSException *e) {
+        CACDILog(@"push 异常：%@", e);
+        CACDIAlert(self, @"胶囊设置打不开", @"页面跳转失败，详情见 cac_dateinfo.log。");
+    }
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *sp = nil;
+    @try { sp = [self specifierAtIndexPath:indexPath]; } @catch (NSException *e) { sp = nil; }
+    NSString *label = nil;
+    @try { label = [sp propertyForKey:@"label"]; } @catch (NSException *e) { label = nil; }
+    if ([label isKindOfClass:[NSString class]] && [label isEqualToString:@"快捷时间胶囊"]) {
+        @try { [tableView deselectRowAtIndexPath:indexPath animated:YES]; } @catch (NSException *e) {}
+        [self cacOpenDateInfoPage];
+        return;
+    }
+    @try { [super tableView:tableView didSelectRowAtIndexPath:indexPath]; } @catch (NSException *e) {}
+}
 @end
 
 #pragma mark - 其他增强设置（v0.9.119）
@@ -2414,18 +4160,22 @@ static NSString *CACRecSizeText(unsigned long long b) {
 
 /// `呼出-杨磊_20261121-223454.m4a` → {title, date, size, outgoing, hasDir}
 static NSDictionary *CACRecItem(NSString *name) {
-    NSString *path  = CACRecAbsPath(name);
-    NSString *base  = [name stringByDeletingPathExtension];
-    NSString *title = base;
-    NSString *stamp = @"";
-    NSRange r = [base rangeOfString:@"_" options:NSBackwardsSearch];
-    if (r.location != NSNotFound) {
-        title = [base substringToIndex:r.location];
-        stamp = [base substringFromIndex:r.location + 1];
-    }
-    BOOL outgoing = NO, hasDir = NO;
-    if ([title hasPrefix:@"呼出-"]) { outgoing = YES; hasDir = YES; title = [title substringFromIndex:3]; }
-    else if ([title hasPrefix:@"呼入-"]) { outgoing = NO; hasDir = YES; title = [title substringFromIndex:3]; }
+    NSString *path = CACRecAbsPath(name);
+    NSDictionary *p = CACRNParse(name);
+    NSString *stamp = p[@"stamp"] ?: @"";
+    BOOL full = [p[@"isFull"] boolValue];
+    NSString *card = p[@"card"] ?: @"电话";
+    NSString *dir = p[@"dir"] ?: @"";
+    NSString *contact = p[@"contact"] ?: @"未知号码";
+    NSString *phone = p[@"phone"] ?: @"";
+    if ([phone isEqualToString:@"无号码"] || [phone isEqualToString:@"未知"]) phone = @"";
+    if (!contact.length) contact = @"未知号码";
+    contact = CACRNResolveContact(contact, phone);      // ★ v0.9.298 通讯录补名
+
+    // ★ v0.9.296：标题与文件名同构 —— 联系人，号码不同时补在后面
+    NSString *title = contact;
+    if (full && phone.length && ![phone isEqualToString:contact])
+        title = [NSString stringWithFormat:@"%@-%@", contact, phone];
 
     NSDate *date = nil;
     if (stamp.length >= 15) {
@@ -2443,8 +4193,9 @@ static NSDictionary *CACRecItem(NSString *name) {
     if (!title.length) title = @"未知号码";
 
     return @{ @"name": name, @"path": path, @"title": title,
+              @"card": card, @"contact": contact, @"phone": phone, @"isFull": @(full),
               @"date": date ?: [NSDate date], @"size": @(size),
-              @"outgoing": @(outgoing), @"hasDir": @(hasDir) };
+              @"outgoing": @([dir isEqualToString:@"去电"]), @"hasDir": @(dir.length > 0) };
 }
 
 #pragma mark 行
@@ -2876,9 +4627,17 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
     NSDictionary *d = self.items[(NSUInteger)ip.row];
     BOOL outgoing = [d[@"outgoing"] boolValue];
 
-    cell.titleLab.text = [d[@"hasDir"] boolValue]
-        ? [NSString stringWithFormat:@"%@-%@", outgoing ? @"呼出" : @"呼入", d[@"title"]]
-        : d[@"title"];
+    NSString *card = d[@"card"];
+    if ([d[@"isFull"] boolValue] && card.length) {
+        // ★ v0.9.296：与文件名一致 —— 主号-去电-张三-13800138000
+        cell.titleLab.text = [NSString stringWithFormat:@"%@-%@-%@",
+                              card, outgoing ? @"去电" : @"来电", d[@"title"]];
+    } else if ([d[@"hasDir"] boolValue]) {
+        cell.titleLab.text = [NSString stringWithFormat:@"%@-%@",
+                              outgoing ? @"呼出" : @"呼入", d[@"title"]];
+    } else {
+        cell.titleLab.text = d[@"title"];
+    }
     cell.subLab.text = [NSString stringWithFormat:@"日期:%@ 大小:%@",
                         CACRecDateText(d[@"date"]),
                         CACRecSizeText([d[@"size"] unsignedLongLongValue])];
@@ -2993,9 +4752,15 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
     NSMutableArray *urls = [NSMutableArray array];
     NSFileManager *fm = [NSFileManager defaultManager];
     for (NSDictionary *d in items) {
-        NSString *nice = [NSString stringWithFormat:@"%@ %@.m4a", d[@"title"],
-                          [CACRecDateText(d[@"date"]) stringByReplacingOccurrencesOfString:@":" withString:@"-"]];
-        nice = [nice stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+        // ★ v0.9.296：分享名 = 落盘规则【卡】-【方向】-【联系人】-【电话】_时间戳
+        // ★ v0.9.297：分享名一律按解析出来的四个字段重建（历史文件卡段可能是「电话」）
+        NSString *ph0 = d[@"phone"] ?: @"";
+        NSString *stem = CACRNBaseNameFull(d[@"card"] ?: @"电话",
+                                           [d[@"outgoing"] boolValue] ? @"去电" : @"来电",
+                                           CACRNResolveContact(d[@"contact"] ?: (d[@"title"] ?: @"未知号码"), ph0),
+                                           ph0,
+                                           [d[@"date"] isKindOfClass:[NSDate class]] ? d[@"date"] : [NSDate date]);
+        NSString *nice = [stem stringByAppendingPathExtension:@"m4a"];
         NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:nice];
         [fm removeItemAtPath:tmp error:NULL];
         if ([fm copyItemAtPath:d[@"path"] toPath:tmp error:NULL])
@@ -3020,6 +4785,23 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
 
 @implementation CACSuspendBar
 - (NSString *)cacPlistName { return @"CACSuspendBar"; }
+- (void)suspendSortOrder { [self suspendSortOrder:nil]; }
+
+/// ★ v0.9.295：悬浮底栏菜单拖动排序（只写 suspendTabOrder）
+- (void)suspendSortOrder:(PSSpecifier *)specifier {
+    (void)specifier;
+    @try {
+        CACOrderEditorController *vc = [CACOrderEditorController new];
+        vc.prefKey = @"suspendTabOrder";
+        vc.headText = @"这里调整的是「悬浮底栏」胶囊里的菜单顺序，只在启用悬浮底栏时生效；关闭悬浮底栏后，底部标签用「通话录音设置 → 底部菜单排序」里另一套顺序，两者互不干扰。";
+        UINavigationController *nav = self.navigationController;
+        if (nav) [nav pushViewController:vc animated:YES];
+        else {
+            UINavigationController *wrap = [[UINavigationController alloc] initWithRootViewController:vc];
+            [self presentViewController:wrap animated:YES completion:nil];
+        }
+    } @catch (NSException *e) {}
+}
 @end
 
 @interface CACDialerBG : CACBaseListController
@@ -3028,6 +4810,24 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
 
 @implementation CACDialerBG
 - (NSString *)cacPlistName { return @"CACDialerBG"; }
+
+#pragma mark 字号 / 透明度恢复默认
+
+/// ★ v0.9.301：三个滑块共用一套偏好。写完后必须先导出镜像 —— MobilePhone
+///   沙盒里读的是 /var/jb/usr/share/callassist/prefs.plist，只写 CFPreferences
+///   在拨号页是读不到的。再补一次通知，确保 dylib 拿到的是新镜像。
+- (void)dialerBGTuningReset { [self dialerBGTuningReset:nil]; }
+
+- (void)dialerBGTuningReset:(PSSpecifier *)specifier {
+    (void)specifier;
+    [self cacWriteDict:@{ @"dialerBGKeyTextScale": @1.0,
+                          @"t9GlassAlpha":         @0.35,
+                          @"dialerBGNumScale":     @1.0 }];
+    CACDumpPrefsMirror();
+    [self cacWriteValue:@1.0 forKey:@"dialerBGNumScale"];
+    [self reloadSpecifiers];
+    [self cacToast:@"已恢复默认字号与透明度"];
+}
 
 #pragma mark 键帽文字颜色
 
@@ -3146,6 +4946,7 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
 
 @implementation CACCallRecord
 - (NSString *)cacPlistName { return @"CACCallRecord"; }
+- (void)recTabSortOrder { [self recTabSortOrder:nil]; }
 
 /// ★ v0.9.146：从纯文字弹窗升级为可播放 / 删除的录音列表
 - (void)recOpenFolder:(PSSpecifier *)specifier {
@@ -3155,6 +4956,22 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
         nav.modalPresentationStyle = UIModalPresentationPageSheet;
         [self presentViewController:nav animated:YES completion:nil];
+    } @catch (NSException *e) {}
+}
+
+/// ★ v0.9.295：原生底栏菜单拖动排序（只写 recTabOrder，关闭悬浮底栏后生效）
+- (void)recTabSortOrder:(PSSpecifier *)specifier {
+    (void)specifier;
+    @try {
+        CACOrderEditorController *vc = [CACOrderEditorController new];
+        vc.prefKey = @"recTabOrder";
+        vc.headText = @"这里调整的是关闭悬浮底栏后，电话 App 原生底部标签的顺序；启用悬浮底栏时由「悬浮底栏 → 菜单排序」里另一套顺序接管，两者互不干扰。";
+        UINavigationController *nav = self.navigationController;
+        if (nav) [nav pushViewController:vc animated:YES];
+        else {
+            UINavigationController *wrap = [[UINavigationController alloc] initWithRootViewController:vc];
+            [self presentViewController:wrap animated:YES completion:nil];
+        }
     } @catch (NSException *e) {}
 }
 @end

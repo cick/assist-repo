@@ -22,7 +22,7 @@ CAC_VERSION := $(shell awk '/^Version:/{print $$2; exit}' $(CURDIR)/control)
 #   这里两手：① 编译期 -DCAC_VERSION（设置页文案用它）
 #            ② before-all 把 Info.plist 里的版本同步成 control 的版本（Settings 插件列表用它）
 before-all::
-	@python3 -c "import re,io,sys; p='$(CURDIR)/prefs/Resources/Info.plist'; v='$(CAC_VERSION)'; s=open(p).read(); n=re.sub(r'(<key>CFBundleShortVersionString</key>\s*<string>)[^<]*(</string>)', lambda m: m.group(1)+v+m.group(2), s, count=1); open(p,'w').write(n); print('[version] prefs Info.plist ->', v)"
+	@python3 -S -c "import re,io,sys; p='$(CURDIR)/prefs/Resources/Info.plist'; v='$(CAC_VERSION)'; s=open(p).read(); n=re.sub(r'(<key>CFBundleShortVersionString</key>\s*<string>)[^<]*(</string>)', lambda m: m.group(1)+v+m.group(2), s, count=1); open(p,'w').write(n); print('[version] prefs Info.plist ->', v)"
 
 # ★ v0.9.173：打包前自检。
 #   0.9.170 那次 layout/ 里的三样东西被清掉却没人发现，结果发出去了三个残包：
@@ -73,20 +73,25 @@ CallAssistStatusBar_FILES = src/Tweak.x \
                             src/CACHandsFree.m \
                             src/CACWeChatRec.m \
                             src/CACVideoRing.m \
+                            src/CACIslandCall.m \
+                            src/CACEdgeLight.m \
                             src/CACRecentsMerge.xm \
                             src/CACController.m \
-                            src/CACFloatTime.m
+                            src/CACFloatTime.m \
+                            src/CACCPUFreq.m \
+                            src/CACBubbleExtra.m \
+                            src/CACHolidayAlarm.m
 
 CallAssistStatusBar_FRAMEWORKS = UIKit CoreGraphics Foundation IOKit CoreLocation Contacts CoreTelephony AVFoundation AudioToolbox
 CallAssistStatusBar_LIBRARIES = sqlite3
 CallAssistStatusBar_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-nullability-completeness -Wno-undeclared-selector -DCAC_VERSION='"$(CAC_VERSION)"'
 
 BUNDLE_NAME = CACPrefs
-CACPrefs_FILES = prefs/CACControllers.m prefs/CACCells.m prefs/CACFormatEditor.m prefs/CACAppSchemes.m
+CACPrefs_FILES = prefs/CACControllers.m prefs/CACCells.m prefs/CACFormatEditor.m prefs/CACAppSchemes.m prefs/CACOrderEditor.m prefs/CACHoliday.m src/CACEdgeLight.m
 CACPrefs_INSTALL_PATH = /Library/PreferenceBundles
 CACPrefs_RESOURCE_DIRS = prefs/Resources
 CACPrefs_FRAMEWORKS = UIKit AVFoundation PhotosUI
-CACPrefs_CFLAGS = -fobjc-arc -Wno-undeclared-selector -Wno-nullability-completeness -DCAC_VERSION='"$(CAC_VERSION)"'
+CACPrefs_CFLAGS = -fobjc-arc -Wno-undeclared-selector -Wno-nullability-completeness -I$(CURDIR)/src -DCAC_VERSION='"$(CAC_VERSION)"'
 CACPrefs_LDFLAGS = -Wl,-undefined,dynamic_lookup
 
 include $(THEOS_MAKE_PATH)/tweak.mk

@@ -5,7 +5,7 @@ THEOS_PACKAGE_SCHEME = rootless
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = CACPrefs
-CACPrefs_FILES = CACControllers.m CACCells.m CACFormatEditor.m
+CACPrefs_FILES = CACControllers.m CACCells.m CACFormatEditor.m CACOrderEditor.m
 CACPrefs_INSTALL_PATH = /Library/PreferenceBundles
 CACPrefs_RESOURCE_DIR = Resources
 CACPrefs_FRAMEWORKS = UIKit

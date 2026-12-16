@@ -33,6 +33,7 @@
 #import "CACCallRecord.h"
 #import "CACRecentsMerge.h"
 #import "CACPrefs.h"
+#import "CACRecordName.h"
 
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
@@ -853,32 +854,6 @@ static const void *kRBMiniKey = &kRBMiniKey;
 - (void)stopPlayback;
 @end
 
-/// 从文件名 `未知号码_20261121-223454.m4a` 取录音开始时间，输出 `2026-11-21 22:34:54`
-static NSString *RBStampTextOfPath(NSString *path) {
-    NSString *base = [[path lastPathComponent] stringByDeletingPathExtension];
-    NSString *tail = [[base componentsSeparatedByString:@"_"] lastObject];
-    if (tail.length >= 15) {
-        NSString *d = [tail substringToIndex:8];
-        NSString *t = [tail substringFromIndex:9];
-        if (d.length == 8 && t.length >= 6 &&
-            [d rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound) {
-            return [NSString stringWithFormat:@"%@-%@-%@ %@:%@:%@",
-                    [d substringToIndex:4], [d substringWithRange:NSMakeRange(4, 2)], [d substringFromIndex:6],
-                    [t substringToIndex:2], [t substringWithRange:NSMakeRange(2, 2)], [t substringFromIndex:4]];
-        }
-    }
-    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
-    NSDate *dt = attr[NSFileModificationDate];
-    if (!dt) return @"";
-    static NSDateFormatter *df = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        df = [[NSDateFormatter alloc] init];
-        df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-    });
-    return [df stringFromDate:dt];
-}
-
 /// 把 NSDate 格式化成「2026-11-25 22:39:18」，给行内播放条用。
 static NSString *RBStampTextOfDate(NSDate *d) {
     if (![d isKindOfClass:[NSDate class]]) return nil;
@@ -1165,11 +1140,26 @@ static UIImage *RBPlayGlyph(BOOL playing) {
 
 /// 分享：复制成带完整时间戳的文件名再弹分享面板（原文件不动）
 - (void)shareTapped:(UIButton *)sender {
-    NSString *stamp = RBStampTextOfPath(self.path);
-    NSString *nice = stamp.length
-        ? [NSString stringWithFormat:@"通话录音 %@.m4a",
-           [stamp stringByReplacingOccurrencesOfString:@":" withString:@"-"]]
-        : [self.path lastPathComponent];
+    // ★ v0.9.296：分享名 = 落盘规则【卡】-【方向】-【联系人】-【电话】_时间戳。
+    //   4 段新文件直接复用；历史文件（3 段 / `呼出-xxx` / `未知号码_xxx`）现场重组。
+    NSString *base = [[self.path lastPathComponent] stringByDeletingPathExtension];
+    NSDictionary *parsed = CACRNParse(base);
+    NSString *stamp = parsed[@"stamp"];
+    NSDate *when = [NSDate date];
+    if (stamp.length >= 15) {
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyyMMdd-HHmmss";
+        when = [df dateFromString:stamp] ?: when;
+    }
+    NSString *card    = parsed[@"card"] ?: @"电话";
+    NSString *dir     = parsed[@"dir"] ?: @"来电";
+    NSString *contact = parsed[@"contact"] ?: @"通话录音";
+    NSString *phone   = parsed[@"phone"] ?: @"";
+    // ★ v0.9.298：一律重建 + 通讯录补名 —— 只在「不是 4 段」时重建的话，
+    //   像 副号-去电-15850592449-15850592449 这种名字永远是号码。
+    contact = CACRNResolveContact(contact, phone);
+    NSString *nice = CACRNBaseNameFull(card, dir, contact, phone, when);
+    nice = [nice stringByAppendingPathExtension:@"m4a"];
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:nice];
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm removeItemAtPath:tmp error:NULL];
@@ -1527,7 +1517,7 @@ static RBDirection RBDirectionOfCall(id call) {
 /// 在详情卡这一行里找「今天 20:24 / 昨天 18:52」这类日期标签。
 static UILabel *RBFindDateLabel(UIView *root, UIView *itemView) {
     if (!root) return nil;
-    if ([root isKindOfClass:[UILabel class]]) {
+    if ([root isKindOfClass:[UILabel class]] && root.tag != 0xCA7B) {
         UILabel *l = (UILabel *)root;
         NSString *t = l.text;
         if (t.length &&
@@ -1568,7 +1558,7 @@ static UILabel *RBTypeTagLabel(UIView *itemView) {
 static RBDirection RBDirectionFromNativeLabels(UIView *view) {
     if (!view) return RBDirectionUnknown;
     for (UIView *sub in view.subviews) {
-        if (sub.tag == 0xCA7A) continue;   // 跳过我们自己的 tag label
+        if (sub.tag == 0xCA7A || sub.tag == 0xCA7B) continue;   // 跳过我们自己画的 tag / 时长
         if ([sub isKindOfClass:[UILabel class]]) {
             NSString *t = ((UILabel *)sub).text;
             if (!t.length) continue;
@@ -1598,7 +1588,7 @@ static UILabel *RBTypeTagPrimaryLabel(UIView *root) {
     UILabel *best = nil;
     CGFloat bestScore = -1e18;
     for (UIView *v in root.subviews) {
-        if ([v isKindOfClass:[UILabel class]] && v.tag != 0xCA7A) {
+        if ([v isKindOfClass:[UILabel class]] && v.tag != 0xCA7A && v.tag != 0xCA7B) {
             UILabel *l = (UILabel *)v;
             NSString *t = l.text ?: l.attributedText.string;
             if (t.length) {
@@ -1724,6 +1714,9 @@ static void RBUpdateTypeTag(UIView *itemView, id call, NSDictionary *dbRec) {
 
 static const void *kRBDurKey  = &kRBDurKey;
 static const void *kRBPathKey = &kRBPathKey;
+static const void *kRBDurInfoKey = &kRBDurInfoKey;   // 通话记录库里的时长（没录音时兜底）
+static const void *kRBDbTriedKey = &kRBDbTriedKey;   // 这一行查过库了（失败也不再重复查）
+static const void *kRBDurTriedKey = &kRBDurTriedKey; // 这一行读过音频文件了（失败也不再读）
 
 /// 微信 VoIP 通话系统不下发 duration，原生那一行「时长」是空的。
 /// 这些行都有录音文件，用文件实际时长兜底（AVAudioPlayer 读头，结果缓存在 item 上）。
@@ -1756,20 +1749,55 @@ static BOOL RBTextLooksLikeDuration(NSString *t) {
     return NO;
 }
 
-static void RBEnsureItemDuration(UIView *item, NSString *path) {
-    UILabel *d = nil;
-    @try { d = [item valueForKey:@"durationAndDataLabel"]; } @catch (NSException *e) {}
+/// ★ v0.9.298：微信 VoIP 那几行的 `durationAndDataText` 是空串，原生
+///   `addDurationAndDataSubview` 直接不建 `_durationAndDataLabel`，
+///   于是左列「时间 / 方向 / 时长」的第三行整块缺失 —— 用户看到的就是
+///   「来电下面空着，没有时长」。原生 label 不存在时自己补一个，位置字号照原生来。
+static UILabel *RBDurationLabel(UIView *item, BOOL create) {
+    UILabel *native = nil;
+    @try { native = [item valueForKey:@"durationAndDataLabel"]; } @catch (NSException *e) {}
+    UILabel *mine = nil;
+    for (UIView *v in item.subviews) {
+        if (v.tag == 0xCA7B && [v isKindOfClass:[UILabel class]]) { mine = (UILabel *)v; break; }
+    }
+    if (native) {
+        if (mine) mine.hidden = YES;      // 原生有，就别再显示我们自己那份
+        return native;
+    }
+    if (mine || !create) return mine;
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 38.0, 60.0, 13.0)];
+    l.tag = 0xCA7B;
+    l.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
+    l.textColor = [UIColor secondaryLabelColor];
+    l.textAlignment = NSTextAlignmentLeft;
+    l.numberOfLines = 1;
+    l.userInteractionEnabled = NO;
+    l.backgroundColor = [UIColor clearColor];
+    [item addSubview:l];
+    return l;
+}
+
+static void RBEnsureItemDuration(UIView *item, NSString *path, double fallbackSec) {
+    UILabel *d = RBDurationLabel(item, YES);
     if (!d) return;
     NSString *cur = d.text.length ? d.text : d.attributedText.string;
     if (RBTextLooksLikeDuration(cur)) return;     // 原生的真实时长优先
-    if (!path.length) return;
 
     NSNumber *cached = objc_getAssociatedObject(item, kRBDurKey);
     double sec = cached ? cached.doubleValue : 0;
-    if (sec <= 0) {
+    BOOL tried = objc_getAssociatedObject(item, kRBDurTriedKey) != nil;
+    if (sec <= 0 && !tried && path.length) {
         sec = RBAudioDurationAtPath(path);
-        if (sec > 0) objc_setAssociatedObject(item, kRBDurKey, @(sec), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // 读不到也记一笔，避免每次 layout 都重新开一次音频文件
+        objc_setAssociatedObject(item, kRBDurKey, @(sec > 0 ? sec : -1),
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(item, kRBDurTriedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (sec < 0) sec = 0;
+    // ★ v0.9.297：没有录音文件（被删 / 名字对不上 / 本来就没录）时，
+    //   用通话记录库里的真实时长兜底。微信来电原生 ZDURATION 常是 0，
+    //   详情里那一行以前就永远是空的。
+    if (sec <= 0 && fallbackSec > 0.5) sec = fallbackSec;
     NSString *txt = RBDurationText(sec);
     static int dbg = 0;
     if (dbg < 6) {
@@ -1788,7 +1816,7 @@ static void RBEnsureItemDuration(UIView *item, NSString *path) {
 __attribute__((unused))
 static void RBAvoidNativeDurationOverlap(UIView *root, UIView *itemView) {
     for (UIView *v in root.subviews) {
-        if ([v isKindOfClass:[UILabel class]] && v.tag != 0xCA7A) {
+        if ([v isKindOfClass:[UILabel class]] && v.tag != 0xCA7A && v.tag != 0xCA7B) {
             UILabel *l = (UILabel *)v;
             NSString *t = l.text ?: l.attributedText.string;
             if ([t containsString:@"秒"] || [t containsString:@"分钟"]) {
@@ -1829,6 +1857,16 @@ static void RBConfigureItemView(UIView *itemView) {
         }
     }
 
+    // ★ v0.9.297：详情里只有一通电话时不会走合并，拿不到 occurrence uuid →
+    //   dbRec 为 nil。微信 VoIP 的原生 CHRecentCall 不带时长，那一行就是空的。
+    //   这里按「时间 + 号码」补查一次库（每行只查一次，失败也标记）。
+    if (!dbRec && !objc_getAssociatedObject(itemView, kRBDbTriedKey)) {
+        objc_setAssociatedObject(itemView, kRBDbTriedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (call) {
+            @try { dbRec = CACMRRecordForCall(call); } @catch (NSException *e) {}
+        }
+    }
+
     // ★ v0.9.235：无论有没有录音，都按通话方向给这一行加彩色 tag：
     //   去电=绿色，来电=蓝色，未接/已取消=灰色。没有录音时只保留原生记录。
     @try { RBUpdateTypeTag(itemView, call, dbRec); } @catch (NSException *e) {}
@@ -1837,6 +1875,7 @@ static void RBConfigureItemView(UIView *itemView) {
 
     NSString *path = nil;
     NSDictionary *info = nil;
+    double durInfo = 0;
     if (call || dbRec) {
         // v0.9.244：DB 记录就是这一行自己的数据（uuid 一一对应），
         // 时间/时长优先用它；拿不到才退回 CHRecentCall。
@@ -1863,7 +1902,12 @@ static void RBConfigureItemView(UIView *itemView) {
             if ([sums isKindOfClass:[NSArray class]]) detailRows = [(NSArray *)sums count];
         }
         double durSec = [info[@"duration"] doubleValue];
-        if (detailRows > 1 && durSec <= 0.5) {
+        durInfo = durSec;
+        // ★ v0.9.297：微信来电的原生记录 ZDURATION 常为 0，但 ZANSWERED=1（接通了）。
+        //   以前一律当「未接来电」跳过 → 那一行既没有播放条也没有时长。
+        NSInteger st = [info[@"status"] integerValue];
+        BOOL answered = (st == 2 || st == 4);
+        if (detailRows > 1 && durSec <= 0.5 && !answered) {
             static int missRows = 0;
             if (missRows < 8) {
                 missRows++;
@@ -1901,7 +1945,9 @@ static void RBConfigureItemView(UIView *itemView) {
     NSString *stamp = RBStampTextOfDate(rowDate);
 
     objc_setAssociatedObject(itemView, kRBPathKey, path, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    @try { RBEnsureItemDuration(itemView, path); } @catch (NSException *e) {}
+    objc_setAssociatedObject(itemView, kRBDurInfoKey, @(durInfo),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    @try { RBEnsureItemDuration(itemView, path, durInfo); } @catch (NSException *e) {}
 
     CACRecMiniBar *bar = objc_getAssociatedObject(itemView, kRBMiniKey);
     if (!path) {
@@ -2055,7 +2101,23 @@ static void RBDGApply(UIView *details) {
     busy = YES;
     @try {
         // 整块底色换成系统分组灰，白卡片才浮得出来（设计稿：卡片之间露灰）
-        details.backgroundColor = [UIColor systemGroupedBackgroundColor];
+        UIColor *dgGray = [UIColor systemGroupedBackgroundColor];
+        details.backgroundColor = dgGray;
+
+        // ★ v0.9.301：截图里中间白卡左右那两条「小白条」不是卡片，是原生承载详情的
+        //   UITableViewCell / contentView 的白底 —— details 只有 372pt，cell 有 412pt，
+        //   左右各 20pt 的白底从 details 两侧漏出来。把这一格连 contentView 一起刷成
+        //   和系统分组灰同色，白条就消失；只处理 details 的祖先 cell，不碰别的 cell。
+        @try {
+            UITableViewCell *host = nil;
+            for (UIView *q = details.superview; q; q = q.superview) {
+                if ([q isKindOfClass:[UITableViewCell class]]) { host = (UITableViewCell *)q; break; }
+            }
+            if (host) {
+                host.backgroundColor = dgGray;
+                host.contentView.backgroundColor = dgGray;
+            }
+        } @catch (NSException *e) {}
 
         // 原生结构：UILabel(日期) 和 PHRecentCallDetailsItemView **交替**出现。
         // 日期标签每行一个，但原生全堆在 (0,22) —— 这就是用户看到的“重叠”。
@@ -2321,7 +2383,8 @@ static void RBLayoutItemLeftColumn(UIView *item) {
     UILabel *t = nil, *s = nil, *d = nil;
     @try { t = [item valueForKey:@"timeLabel"]; } @catch (NSException *e) {}
     @try { s = [item valueForKey:@"statusLabel"]; } @catch (NSException *e) {}
-    @try { d = [item valueForKey:@"durationAndDataLabel"]; } @catch (NSException *e) {}
+    // ★ v0.9.298：微信 VoIP 行原生没有 _durationAndDataLabel，这里补一个
+    d = RBDurationLabel(item, YES);
     if (!t && !s && !d) return;
 
     static const void *kFreed = &kFreed;
@@ -2355,7 +2418,9 @@ static void RBLayoutItemLeftColumn(UIView *item) {
     }
     if (d) {
         NSString *p0 = objc_getAssociatedObject(item, kRBPathKey);
-        @try { RBEnsureItemDuration(item, p0); } @catch (NSException *e) {}
+        double fb = [objc_getAssociatedObject(item, kRBDurInfoKey) doubleValue];
+        @try { RBEnsureItemDuration(item, p0, fb); } @catch (NSException *e) {}
+        d.hidden = (d.text.length == 0);
         d.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
         d.textColor = [UIColor secondaryLabelColor];
         d.textAlignment = NSTextAlignmentLeft;

@@ -672,11 +672,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>100.0</real>
+			<real>100</real>
 			<key>Key</key>
 			<string>weatherBgOpacity</string>
 			<key>MaximumValue</key>
-			<real>100.0</real>
+			<real>100</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>
@@ -1398,13 +1398,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>40.0</real>
+			<real>40</real>
 			<key>Key</key>
 			<string>weatherScrollSpeed</string>
 			<key>MaximumValue</key>
-			<real>200.0</real>
+			<real>200</real>
 			<key>MinimumValue</key>
-			<real>4.0</real>
+			<real>4</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -1484,13 +1484,13 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>100.0</real>
+			<real>100</real>
 			<key>Key</key>
 			<string>weatherScale</string>
 			<key>MaximumValue</key>
-			<real>200.0</real>
+			<real>200</real>
 			<key>MinimumValue</key>
-			<real>40.0</real>
+			<real>40</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Title</key>
@@ -1602,11 +1602,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>50.0</real>
+			<real>50</real>
 			<key>Key</key>
 			<string>weatherDockHide</string>
 			<key>MaximumValue</key>
-			<real>75.0</real>
+			<real>75</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>

@@ -6,6 +6,10 @@ PLIST=/var/jb/Library/LaunchDaemons/com.dev.callassiststatusbar.recdaemon.plist
 "$LCTL" bootout system "$PLIST" >/dev/null 2>&1
 "$LCTL" bootstrap system "$PLIST" >/dev/null 2>&1
 
+# ★ v0.9.371：上岛来电卡背景素材目录（设置面板以 mobile 身份写入素材）
+mkdir -p /var/jb/usr/share/callassist/IslandBG >/dev/null 2>&1
+chmod 777 /var/jb/usr/share/callassist/IslandBG >/dev/null 2>&1
+
 # ★ v0.9.202：装完立刻让「电话」重新加载 dylib。
 #   以前重装后 MobilePhone 还在跑旧 dylib，录音文件 Tab 要手动去设置里
 #   把开关关一次再开才生效（Darwin 通知才把新逻辑跑起来）。这里直接结束

@@ -36,6 +36,7 @@ static NSString *const kHFLockKey   = @"handsFreeLock";    // 锁屏免提接听
 static NSString *const kHFUnlockKey = @"handsFreeUnlock";  // 解锁免提接听
 static NSString *const kHFMuteLockKey   = @"handsFreeMuteLock";    // 锁屏免提静音
 static NSString *const kHFMuteUnlockKey = @"handsFreeMuteUnlock";  // 解锁免提静音
+static NSString *const kICCmdFile = @"/var/mobile/Library/CallAssist/island_call_cmd.plist"; // 0.9.369 上岛卡指令
 
 static NSTimer *gHFTimer       = nil;
 static BOOL     gHFInstalled   = NO;
@@ -435,7 +436,8 @@ static void CACHFScheduleAnswerVerify(UIWindow *win, NSString *from) {
 }
 
 /// 真正执行接听：找窗口 → 按可靠性顺序尝试（免提标记由调用方先打）
-static void CACHFAnswerNow(NSString *from) {
+/// 返回是否成功提交（找不到来电窗口返回 NO，供上岛指令重试）
+static BOOL CACHFAnswerNow(NSString *from) {
 
     // ② 找窗口
     UIWindow *win = nil;
@@ -449,8 +451,13 @@ static void CACHFAnswerNow(NSString *from) {
         }
     }
     if (!win) {
-        CACHFLog(@"[ans] 找不到来电窗口，接听失败（免提标记已打，下通会复位）");
-        return;
+        // 没有原生窗口（微信等第三方 VoIP 可能没有 PHBottomBar/PHActionSlider）：
+        // 仍尝试 TUCall 私有方法 + CallKit（InCallService 里权限正常）
+        CACHFLog(@"[ans] 找不到来电窗口，改走 TUCall / CallKit 兜底");
+        BOOL ok = CACHFAnswerByTUCall();
+        if (!ok) ok = CACHFAnswerViaCallKit();
+        CACHFLog(@"[ans] 无窗口兜底 ok=%d from=%@", (int)ok, from);
+        return ok;
     }
 
     // ③ 依次尝试，成功即停
@@ -461,6 +468,7 @@ static void CACHFAnswerNow(NSString *from) {
     if (!ok) ok = CACHFAnswerViaCallKit();
     CACHFLog(@"[ans] 接听路径 ok=%d from=%@", (int)ok, from);
     if (ok) CACHFScheduleAnswerVerify(win, from);
+    return ok;
 }
 
 /// 总入口：先打强制免提标记，再按可靠性顺序尝试原生接听
@@ -471,7 +479,7 @@ static void CACHFTriggerAnswer(NSString *from) {
     // ① 打标记（必须在接听前）—— audio route 会在接通后强制切免提
     CACAudioRouteForceSpeakerForCurrentCall();
 
-    CACHFAnswerNow(from);
+    (void)CACHFAnswerNow(from);
 }
 
 #pragma mark - 免提静音：接听 + 强制外放 + 麦克风静音（v0.9.262）
@@ -805,7 +813,7 @@ static void CACHFTriggerMuteAnswer(NSString *from) {
     // ① 先打「本通强制免提」标记（必须在接听前）
     CACAudioRouteForceSpeakerForCurrentCall();
     // ② 走和免提接听完全相同的原生接听路径
-    CACHFAnswerNow(from);
+    (void)CACHFAnswerNow(from);
     // ③ 接通后再把麦克风静音
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ CACHFAttemptMute(1); });
@@ -1440,6 +1448,133 @@ static void CACHFTick(void) {
     }
 }
 
+#pragma mark - 上岛适配接听指令（0.9.369 / 0.9.371 改由 InCallService 真正执行）
+
+/// 上岛卡在 SpringBoard 里，CXAnswerCallAction / CXEndCallAction 从 SpringBoard 提交会
+/// 直接返回 requesttransaction 错误 1（不支持）。所以岛上按钮只写指令文件，真正接听/拒接
+/// 由本进程（InCallService，通话 UI 和 TUCallCenter 都在这里）执行原生接听/拒接逻辑。
+
+static BOOL CACHFEndViaCallKit(void) {
+    id call = CACHFCurrentCall();
+    id uuid = CACHFCallUUID(call);
+    if (!uuid) return NO;
+    Class ac = NSClassFromString(@"CXEndCallAction");
+    Class tc = NSClassFromString(@"CXTransaction");
+    Class cc = NSClassFromString(@"CXCallController");
+    if (!ac || !tc || !cc) return NO;
+    @try {
+        id action = [[ac alloc] initWithCallUUID:uuid];
+        if (!action) return NO;
+        id tx = [[tc alloc] initWithActions:@[action]];
+        id ctrl = [[cc alloc] init];
+        SEL sel = NSSelectorFromString(@"requestTransaction:completion:");
+        if (![ctrl respondsToSelector:sel]) return NO;
+        NSMethodSignature *sig = [ctrl methodSignatureForSelector:sel];
+        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+        [inv setTarget:ctrl]; [inv setSelector:sel];
+        [inv setArgument:&tx atIndex:2];
+        void (^done)(NSError *) = ^(NSError *e) {
+            CACHFLog(@"[reject] CXEndCallAction 回调 err=%@", e.localizedDescription ?: @"nil");
+        };
+        [inv setArgument:&done atIndex:3];
+        [inv invoke];
+        CACHFLog(@"[reject] 已提交 CXEndCallAction");
+        return YES;
+    } @catch (NSException *e) {
+        CACHFLog(@"[reject] CallKit 拒接异常 %@", e.reason ?: @"?");
+        return NO;
+    }
+}
+
+/// 真正执行拒接：原生拒绝键 → TUCall disconnect → CallKit（都在 InCallService 进程里）
+static BOOL CACHFRejectNow(NSString *from) {
+    // ① 模拟点原生「拒绝/挂断」键
+    for (UIWindow *w in CACHFWindows()) {
+        if (w.hidden || w.alpha < 0.05) continue;
+        if (CACHFFindByClass(w, @"PHActionSlider", 0) ||
+            CACHFFindByClass(w, @"PHBottomBar", 0) ||
+            CACHFFindByClass(w, @"PHAudioControlsButton", 0) ||
+            CACHFFindByClass(w, @"PHBottomBarSupplementalButton", 0)) {
+            UIView *ans = nil, *dec = nil;
+            CACHFFindAnswerPair(w, &ans, &dec);
+            if ([dec isKindOfClass:[UIControl class]]) {
+                [(UIControl *)dec sendActionsForControlEvents:UIControlEventTouchUpInside];
+                CACHFLog(@"[reject] 模拟点击原生拒绝键 %@ from=%@",
+                         NSStringFromClass([dec class]), from ?: @"?");
+                return YES;
+            }
+        }
+    }
+    // ② TUCall disconnect / disconnectWithReason:
+    id call = CACHFCurrentCall();
+    if (call) {
+        for (NSString *sn in @[@"disconnect", @"disconnectWithReason:"]) {
+            SEL sel = NSSelectorFromString(sn);
+            if (![call respondsToSelector:sel]) continue;
+            @try {
+                NSMethodSignature *sig = [call methodSignatureForSelector:sel];
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                [inv setTarget:call]; [inv setSelector:sel];
+                if (sig.numberOfArguments > 2) {
+                    NSInteger reason = 0;
+                    [inv setArgument:&reason atIndex:2];
+                }
+                [inv invoke];
+                CACHFLog(@"[reject] 调 TUCall %@ from=%@", sn, from ?: @"?");
+                return YES;
+            } @catch (NSException *e) {}
+        }
+    }
+    // ③ CallKit CXEndCallAction
+    if (CACHFEndViaCallKit()) return YES;
+    return NO;
+}
+
+static void CACHFIslandAnswerTry(NSString *from, int attempt) {
+    BOOL ok = CACHFAnswerNow(from);
+    if (!ok && attempt < 8) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ CACHFIslandAnswerTry(from, attempt + 1); });
+    }
+}
+
+static void CACHFIslandRejectTry(NSString *from, int attempt) {
+    if (CACHFRejectNow(from)) return;
+    if (attempt < 6) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ CACHFIslandRejectTry(from, attempt + 1); });
+    }
+}
+
+static void CACHFIslandCmdCallback(CFNotificationCenterRef center, void *observer,
+                                   CFStringRef name, const void *object,
+                                   CFDictionaryRef userInfo) {
+    (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kICCmdFile];
+    if (![d isKindOfClass:[NSDictionary class]]) return;
+    NSString *action = d[@"action"];
+    double ts = d[@"ts"] ? [d[@"ts"] doubleValue] : 0;
+    if (fabs([[NSDate date] timeIntervalSince1970] - ts) > 10.0) return;   // 过期指令
+    CACHFLog(@"[island] 收到指令 action=%@ ts=%.0f", action, ts);
+
+    if ([action isEqualToString:@"answer_normal"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ CACHFIslandAnswerTry(@"上岛-正常接听", 1); });
+    } else if ([action isEqualToString:@"answer_speaker"]) {
+        CACAudioRouteForceSpeakerForCurrentCall();
+        CACHFLog(@"[island] 已打免提标记");
+        dispatch_async(dispatch_get_main_queue(), ^{ CACHFIslandAnswerTry(@"上岛-免提接听", 1); });
+    } else if ([action isEqualToString:@"answer_mute"]) {
+        CACAudioRouteForceSpeakerForCurrentCall();
+        // 接通那一刻会重置静音，1s 后开始补发（CACHFAttemptMute 内部重试）
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ CACHFAttemptMute(1); });
+        CACHFLog(@"[island] 已打免提标记 + 排静音补发");
+        dispatch_async(dispatch_get_main_queue(), ^{ CACHFIslandAnswerTry(@"上岛-静音接听", 1); });
+    } else if ([action isEqualToString:@"decline"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ CACHFIslandRejectTry(@"上岛-拒接", 1); });
+    }
+}
+
 #pragma mark - 安装
 
 void CACHandsFreeInstall(void) {
@@ -1449,6 +1584,11 @@ void CACHandsFreeInstall(void) {
     if (!([pname isEqualToString:@"InCallService"] ||
           [bid isEqualToString:@"com.apple.incallservice"])) return;
     gHFInstalled = YES;
+
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, &CACHFIslandCmdCallback,
+                                    CFSTR("com.dev.callassiststatusbar.island.answer"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 
     CACHFDumpAPIs();
     CACHFLog(@"[install] 免提接听 锁屏=%d 解锁=%d ｜ 免提静音 锁屏=%d 解锁=%d",

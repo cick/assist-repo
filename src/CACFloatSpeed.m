@@ -288,13 +288,21 @@ static BOOL CACFloatSpeedLockScreenVisible(void) {
         CACFloatFitWindow(_win);
 
         // ── 尺寸 / 圆角 ──
-        CGFloat w = [CACPrefs floatForKey:@"WinSpeedSizeWidth"    def:63];
-        CGFloat h = [CACPrefs floatForKey:@"WinSpeedSizeHeight"   def:13];
+        // ★ 0.9.332：默认改成「贴合文字」。
+        //   旧默认 63×13 是手写死的固定框，而 10pt 的 `↓2.8K/s` 实测只有约 42pt，
+        //   两侧各空 10pt —— 用户看到的就是「框比字大一圈、左右间距很散」。
+        //   现在 0 = 自动：宽 = 文字实测 + 8（左右各 4pt），高 = 文字实测 + 3。
+        //   老配置里存着的 63 / 13（正好等于旧默认）也按自动处理，不用手动清。
+        CGFloat w = [CACPrefs floatForKey:@"WinSpeedSizeWidth"    def:0];
+        CGFloat h = [CACPrefs floatForKey:@"WinSpeedSizeHeight"   def:0];
         CGFloat r = [CACPrefs floatForKey:@"WinSpeedRadius"       def:6];
-        if (w < 10) w = 10;  if (w > 414) w = 414;
-        if (h < 8)  h = 8;   if (h > 200) h = 200;
+        if (fabs(w - 63.0) < 0.5) w = 0;          // 旧默认 → 自动
+        if (fabs(h - 13.0) < 0.5) h = 0;          // 旧默认 → 自动
+        if (w > 414) w = 414;
+        if (h > 200) h = 200;
         if (r < 0) r = 0;
-        _box.layer.cornerRadius = r;
+        // ★ 圆角不能超过高度的一半，否则 10pt 的小胶囊会被削成枣核形
+        CGFloat maxR = 0;
 
         // ── 文本 ──
         // ★ v0.9.83：状态栏网速模块已删除，采样改由悬浮窗自己驱动
@@ -321,6 +329,33 @@ static BOOL CACFloatSpeedLockScreenVisible(void) {
         UIColor *tc = customColor ? ([CACPrefs colorForKey:@"FloatingSpeedTextColor" def:[UIColor whiteColor]])
                                   : [UIColor whiteColor];
         UIColor *bc = [CACPrefs colorForKey:@"FloatingSpeedTextBorderColor" def:[UIColor blackColor]];
+        // ── 自动尺寸（贴合文字）──
+        //   必须在设置 font / text 之后算，否则量到的是空 label 的 0×0。
+        if (w < 10 || h < 6) {
+            // ★ 0.9.333：用文字排版结果量，不再问 label 的 sizeThatFits ——
+            //   label 带 adjustsFontSizeToFitWidth / numberOfLines=0，量出来的宽度
+            //   偶尔会比文字本身宽一截，于是框看起来还是「比字大一圈」。
+            //   这里直接按 font 做一次排版测量（同时支持「上行/下行」两行模式）。
+            UIFont *mf = _label.font;
+            CGRect br = [text boundingRectWithSize:CGSizeMake(400.0, CGFLOAT_MAX)
+                                           options:NSStringDrawingUsesLineFragmentOrigin
+                                        attributes:@{ NSFontAttributeName: mf }
+                                           context:nil];
+            CGSize nat = CGSizeMake(ceil(br.size.width), ceil(br.size.height));
+            if (nat.width  < 1) nat.width  = fs * 3.2;
+            if (nat.height < 1) nat.height = fs + 2.0;
+            if (w < 10) {
+                CGFloat nw = nat.width + 6.0;            // 左右各 3pt（贴住文字，和原版一致）
+                // 迟滞 2pt：数值在 `↓2.8K/s` / `↓125K/s` 之间跳时不要每秒抽一下边框
+                CGFloat cw = _box.bounds.size.width;
+                w = (cw < 10 || fabs(nw - cw) >= 2.0) ? nw : cw;
+            }
+            if (h < 6) h = nat.height + 2.0;             // 上下各 1pt
+        }
+        maxR = (h / 2.0) - 0.5;
+        if (r > maxR) r = MAX(0.0, maxR);
+        _box.layer.cornerRadius = r;
+
         _label.textColor = tc;
         _label.layer.shadowColor   = bc.CGColor;
         _label.layer.shadowRadius  = 1.0;

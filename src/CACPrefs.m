@@ -51,6 +51,12 @@ static NSDictionary *CACMirrorDict(void) {
     return [self rawValueForKey:key] != nil;
 }
 
++ (BOOL)masterEnabled {
+    // 与 Root.plist 的 default=false、以及现有 CACController/CACTimeHook 的 def:NO 完全对齐：
+    // 设置页显示「关闭」时，所有模块一律不生效。只有显式打开首页开关才全套启用。
+    return [self boolForKey:@"Enabled" def:NO];
+}
+
 + (BOOL)boolForKey:(NSString *)key def:(BOOL)def {
     id v = [self rawValueForKey:key];
     if (v == nil) return def;
@@ -76,6 +82,12 @@ static NSDictionary *CACMirrorDict(void) {
     id v = [self rawValueForKey:key];
     if ([v isKindOfClass:[NSString class]]) return v;
     if ([v isKindOfClass:[NSNumber class]]) return [v stringValue];
+    return def;
+}
+
++ (NSArray *)arrayForKey:(NSString *)key def:(NSArray *)def {
+    id v = [self rawValueForKey:key];
+    if ([v isKindOfClass:[NSArray class]]) return v;
     return def;
 }
 

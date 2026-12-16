@@ -496,6 +496,14 @@ static void DBGBackupOnce(NSMutableDictionary *store, UIView *v, NSString *type)
         UITextField *t = (UITextField *)v;
         d[@"c"]  = t.textColor ?: [UIColor blackColor];
         d[@"at"] = t.attributedText ?: (id)[NSNull null];
+        // ★ v0.9.301：号码字号拖动的基准。原生 attributedText 里可能带自己的 LCD 字体，
+        //   必须记两份（tf.font / attributed 里的 font），恢复时才能一字不差。
+        d[@"font"] = t.font ?: (id)[NSNull null];
+        if (t.attributedText.length) {
+            UIFont *af = [t.attributedText attribute:NSFontAttributeName
+                                            atIndex:0 effectiveRange:NULL];
+            if ([af isKindOfClass:[UIFont class]]) d[@"atFont"] = af;
+        }
         d[@"so"] = @(t.layer.shadowOpacity);
         d[@"sr"] = @(t.layer.shadowRadius);
         d[@"sc"] = (__bridge id)(t.layer.shadowColor ?: [UIColor clearColor].CGColor);
@@ -550,6 +558,8 @@ static void DBGRestoreReadability(UIViewController *vc) {
                 if ([at isKindOfClass:[NSAttributedString class]]) tf.attributedText = at;
             } @catch (NSException *e) {}
             if ([c isKindOfClass:[UIColor class]]) tf.textColor = c;
+            id of = d[@"font"];
+            if ([of isKindOfClass:[UIFont class]]) tf.font = of;
             tf.layer.shadowOpacity = [d[@"so"] floatValue];
             tf.layer.shadowRadius  = [d[@"sr"] floatValue];
             id sc = d[@"sc"];
@@ -613,6 +623,27 @@ static NSMutableDictionary *DBGGlyphStore(UIView *key) {
         objc_setAssociatedObject(key, &kDBGGlyphKey, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return m;
+}
+
+/// ★ v0.9.301：键帽数字/字母画在 225×225 的图层 contents 上（不是 UILabel），
+///   要改「文字大小」只能缩放那个字形图层。缩放基准存在键上，关背景时还原。
+static void DBGScaleGlyphLayer(UIView *key, CALayer *layer) {
+    if (!key || !layer) return;
+    NSMutableDictionary *store = DBGGlyphStore(key);
+    NSString *k = [NSString stringWithFormat:@"%p", layer];
+    NSMutableDictionary *d = store[k];
+    if (!d) return;                       // DBGTintGlyphLayer 会先建好 store
+    if (!d[@"tr"]) d[@"tr"] = [NSValue valueWithCGAffineTransform:layer.affineTransform];
+
+    CGFloat sc = [CACPrefs floatForKey:@"dialerBGKeyTextScale" def:1.0];
+    if (!(sc > 0)) sc = 1.0;
+    sc = MAX(0.55, MIN(1.90, sc));
+    NSNumber *last = d[@"sc2"];
+    if (last && fabs([last doubleValue] - sc) < 0.001) return;
+
+    CGAffineTransform base = ((NSValue *)d[@"tr"]).CGAffineTransformValue;
+    layer.affineTransform = CGAffineTransformScale(base, sc, sc);
+    d[@"sc2"] = @(sc);
 }
 
 /// 把一层字形染成 color；原图与目标色缓存在键上，重复调用不会重复渲染。
@@ -687,6 +718,8 @@ static void DBGRestoreGlyphs(UIView *root) {
                 l.opacity = [d[@"opacity"] floatValue];
                 l.shadowOpacity = [d[@"so"] floatValue];
                 l.shadowRadius  = [d[@"sr"] floatValue];
+                NSValue *nv = d[@"tr"];
+                if ([nv isKindOfClass:[NSValue class]]) l.affineTransform = nv.CGAffineTransformValue;
             } @catch (NSException *e) {}
         }
         if (store) objc_setAssociatedObject(root, &kDBGGlyphKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -841,8 +874,14 @@ static void DBGColorizeKey(UIView *key, UIColor *color, NSMutableDictionary *sto
         normal      = [key valueForKey:@"_glyphLayer"];
         highlighted = [key valueForKey:@"_highlightedGlyphLayer"];
     } @catch (NSException *e) { return; }
-    if ([normal isKindOfClass:[CALayer class]]) DBGTintGlyphLayer(key, normal, color);
-    if ([highlighted isKindOfClass:[CALayer class]]) DBGTintGlyphLayer(key, highlighted, color);
+    if ([normal isKindOfClass:[CALayer class]]) {
+        DBGTintGlyphLayer(key, normal, color);
+        DBGScaleGlyphLayer(key, normal);
+    }
+    if ([highlighted isKindOfClass:[CALayer class]]) {
+        DBGTintGlyphLayer(key, highlighted, color);
+        DBGScaleGlyphLayer(key, highlighted);
+    }
 }
 
 /// 遍历所有数字键
@@ -892,10 +931,52 @@ static UITextField *DBGNumberField(UIViewController *vc) {
     return [tf isKindOfClass:[UITextField class]] ? (UITextField *)tf : nil;
 }
 
+/// ★ v0.9.301：顶部号码字号。原生每次输入都会重刷 attributedText，所以这里
+///   按「原始字体 × 缩放」重新算绝对字号（不是累乘），重复调用不会越拖越大。
+static void DBGForceNumberFont(UITextField *tf, NSMutableDictionary *store) {
+    if (!tf) return;
+    DBGBackupOnce(store, tf, @"F");
+    NSString *sk = [NSString stringWithFormat:@"%p", tf];
+    NSMutableDictionary *d = store[sk];
+    UIFont *baseFont = d[@"atFont"];
+    UIFont *plainFont = d[@"font"];
+    if (![baseFont isKindOfClass:[UIFont class]]) baseFont = plainFont;
+    if (![baseFont isKindOfClass:[UIFont class]]) return;
+
+    CGFloat sc = [CACPrefs floatForKey:@"dialerBGNumScale" def:1.0];
+    if (!(sc > 0)) sc = 1.0;
+    sc = MAX(0.60, MIN(2.20, sc));
+    UIFont *want = (fabs(sc - 1.0) < 0.001) ? baseFont
+                 : [baseFont fontWithSize:baseFont.pointSize * sc];
+    if (!want) return;
+
+    if (![tf.font isEqual:want]) tf.font = want;
+    // ★ 每帧都会进来（原生输入后重刷颜色），字号已经对上就别再动 attributedText，
+    //   否则光标会跳、还会把主线程拖慢。
+    if (tf.attributedText.length) {
+        UIFont *cur = [tf.attributedText attribute:NSFontAttributeName
+                                          atIndex:0 effectiveRange:NULL];
+        if (![cur isEqual:want]) {
+            NSMutableAttributedString *m = [tf.attributedText mutableCopy];
+            __block BOOL found = NO;
+            [m enumerateAttribute:NSFontAttributeName inRange:NSMakeRange(0, m.length)
+                          options:0 usingBlock:^(id value, NSRange range, BOOL *stop) {
+                if ([value isKindOfClass:[UIFont class]]) {
+                    found = YES;
+                    [m addAttribute:NSFontAttributeName value:want range:range];
+                }
+            }];
+            if (!found) [m addAttribute:NSFontAttributeName value:want range:NSMakeRange(0, m.length)];
+            tf.attributedText = m;
+        }
+    }
+}
+
 static void DBGForceNumberField(UIViewController *vc, UIColor *fg) {
     UITextField *tf = DBGNumberField(vc);
     if (!tf) return;
     DBGForceTextFieldColor(tf, fg);
+    @try { DBGForceNumberFont(tf, DBGReadStore(vc, YES)); } @catch (NSException *e) {}
     if (tf.layer.shadowOpacity < 0.5) {
         tf.layer.shadowColor = [UIColor colorWithWhite:0.0 alpha:0.6].CGColor;
         tf.layer.shadowOpacity = 0.6;
@@ -962,6 +1043,7 @@ static void DBGApplyReadability(UIViewController *vc, CGFloat lum) {
     if (tf) {
         DBGBackupOnce(store, tf, @"F");
         DBGForceTextFieldColor(tf, fg);
+        DBGForceNumberFont(tf, store);
     }
 
     // ② 键帽彩色 + 删除键放大
@@ -970,9 +1052,11 @@ static void DBGApplyReadability(UIViewController *vc, CGFloat lum) {
     DBGStyleDeleteButtons(root, store, &delCount);
 
     gDBGLastLum = lum;
-    DBGLog(@"可读性：亮度=%.2f 键帽=%d 删除键=%d 号码=%@ 键色=%@",
+    DBGLog(@"可读性：亮度=%.2f 键帽=%d 删除键=%d 号码=%@ 键色=%@ 键字=%.2f 号码字=%.2f",
            lum, keyCount, delCount, tf ? @"有" : @"无",
-           [CACPrefs stringForKey:@"dialerBGKeyColor" def:@"(默认)"]);
+           [CACPrefs stringForKey:@"dialerBGKeyColor" def:@"(默认)"],
+           [CACPrefs floatForKey:@"dialerBGKeyTextScale" def:1.0],
+           [CACPrefs floatForKey:@"dialerBGNumScale" def:1.0]);
 }
 
 static void DBGDetach(UIViewController *vc) {

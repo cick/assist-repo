@@ -1100,9 +1100,9 @@
 			<key>max</key>
 			<integer>3</integer>
 			<key>min</key>
-			<real>0.2</real>
+			<real>0.20000000000000001</real>
 			<key>stepValue</key>
-			<real>0.05</real>
+			<real>0.050000000000000003</real>
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
@@ -1132,7 +1132,7 @@
 			<key>min</key>
 			<real>0.5</real>
 			<key>stepValue</key>
-			<real>0.05</real>
+			<real>0.050000000000000003</real>
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
@@ -1258,11 +1258,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>signalIconSize</string>
 			<key>MaximumValue</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>
@@ -1368,11 +1368,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>secondaryCardIconSize</string>
 			<key>MaximumValue</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>
@@ -1524,11 +1524,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>0.35</real>
+			<real>0.34999999999999998</real>
 			<key>Key</key>
 			<string>DataNetWorkIconSize</string>
 			<key>MaximumValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>
@@ -1540,7 +1540,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>0.35</real>
+			<real>0.34999999999999998</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -1656,11 +1656,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>wifiIconSize</string>
 			<key>MaximumValue</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>
@@ -1988,11 +1988,11 @@
 		</dict>
 		<dict>
 			<key>DefaultValue</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>Key</key>
 			<string>batteryIconSize</string>
 			<key>MaximumValue</key>
-			<real>2.0</real>
+			<real>2</real>
 			<key>MinimumValue</key>
 			<real>0.0</real>
 			<key>PostNotification</key>
@@ -2825,9 +2825,9 @@
 			<key>max</key>
 			<integer>3</integer>
 			<key>min</key>
-			<real>0.2</real>
+			<real>0.20000000000000001</real>
 			<key>stepValue</key>
-			<real>0.05</real>
+			<real>0.050000000000000003</real>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -2849,7 +2849,7 @@
 			<key>min</key>
 			<real>0.5</real>
 			<key>stepValue</key>
-			<real>0.05</real>
+			<real>0.050000000000000003</real>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -3129,7 +3129,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>0.35</real>
+			<real>0.34999999999999998</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>

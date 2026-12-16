@@ -22,6 +22,7 @@
 
 #import <Foundation/Foundation.h>
 #import "CACContacts.h"
+#import "CACRecordName.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #include <math.h>
@@ -55,6 +56,8 @@ static NSString *const kRecordDir = @"/var/jb/usr/share/callassist/Recordings";
 static NSString *const kCmdFile   = @"/var/mobile/Library/CallAssist/rec_cmd.plist";
 static NSString *const kStateFile = @"/var/mobile/Library/CallAssist/rec_state.plist";
 static NSString *const kLogFile   = @"/var/mobile/Library/CallAssist/recdaemon.log";
+// ★ v0.9.293：卡槽 UUID → 主号/副号 映射（root 写，跨通话学习 + 客服号校准）
+static NSString *const kSimMapPath = @"/var/jb/usr/share/callassist/simmap.plist";
 
 static NSString *const kNotifyStart = @"com.dev.callassiststatusbar.reccmd.start";
 static NSString *const kNotifyStop  = @"com.dev.callassiststatusbar.reccmd.stop";
@@ -91,6 +94,20 @@ static void RLog(NSString *fmt, ...) {
     NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:kLogFile];
     if (fh) { [fh seekToEndOfFile]; [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; [fh closeFile]; }
     else { [line writeToFile:kLogFile atomically:YES encoding:NSUTF8StringEncoding error:NULL]; }
+}
+
+#pragma mark - 总开关（0.9.369）
+// ★ 录音 daemon 是独立 root 进程，之前只认 reccmd.start，从不读首页「启用插件」。
+//   结果：关掉总开关后 dylib 不发 start 了，但正在录的 daemon 不会停；
+//   且万一旧指令残留在 rec_cmd.plist，daemon 仍会照录。
+//   这里在每次真正开录前读一次镜像 plist 的 Enabled，关就不录。
+static NSString *const kMasterMirror = @"/var/jb/usr/share/callassist/prefs.plist";
+static BOOL CACMasterEnabled(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kMasterMirror];
+    id v = [d isKindOfClass:[NSDictionary class]] ? d[@"Enabled"] : nil;
+    if (v == nil) return YES;   // 镜像还没生成/老版本：不误伤，照旧
+    if ([v respondsToSelector:@selector(boolValue)]) return [v boolValue];
+    return YES;
 }
 
 #pragma mark - 单路录音器
@@ -585,15 +602,93 @@ static BOOL CACInsertWXCallRecord(NSDictionary *info) {
     return NO;
 }
 
+#pragma mark - 卡槽 → 主号/副号 映射（v0.9.293）
+
+/// UUID → 标签（主号/副号）的持久化映射。
+/// iOS 不暴露「这通电话用哪张卡」，但 CallHistory 的 ZLOCALPARTICIPANTUUID
+/// 稳定区分两张卡。用两条可靠线索标定：
+///   ① 客服号校准：10086→移动→主号、10010→联通→副号、10000→电信→副号；
+///   ② 学习顺序：未校准的 UUID 按首次出现顺序 → 主号、副号。
+/// 结果写 simmap.plist，跨通话/跨重启稳定。
+static NSMutableDictionary *gSimMap = nil;
+
+static NSMutableDictionary *CACSimMapLoad(void) {
+    if (gSimMap) return gSimMap;
+    NSMutableDictionary *m = [NSMutableDictionary dictionaryWithContentsOfFile:kSimMapPath];
+    if (![m isKindOfClass:[NSMutableDictionary class]])
+        m = [m isKindOfClass:[NSDictionary class]] ? [m mutableCopy] : [NSMutableDictionary dictionary];
+    gSimMap = m;
+    return gSimMap;
+}
+
+static void CACSimMapSave(void) {
+    @try {
+        if ([gSimMap writeToFile:kSimMapPath atomically:YES]) chmod(kSimMapPath.fileSystemRepresentation, 0644);
+    } @catch (NSException *e) {}
+}
+
+/// 对方号码是不是运营商客服号 → 可标定本机卡
+static NSString *CACSimCarrierOfNumber(NSString *num) {
+    if (![num isKindOfClass:[NSString class]]) return nil;
+    NSString *d = [[num componentsSeparatedByCharactersInSet:
+        [[NSCharacterSet decimalDigitCharacterSet] invertedSet]] componentsJoinedByString:@""];
+    if ([d isEqualToString:@"10086"] || [d isEqualToString:@"10085"]) return @"主号";   // 中国移动
+    if ([d isEqualToString:@"10010"] || [d isEqualToString:@"10016"]) return @"副号";   // 中国联通
+    if ([d isEqualToString:@"10000"]) return @"副号";                                    // 中国电信
+    return nil;
+}
+
+/// 给 UUID 定标签。addr 是本通对方号码（用于客服号校准）。
+static NSString *CACSimLabelForUUID(NSString *uuid, NSString *addr) {
+    if (![uuid isKindOfClass:[NSString class]] || !uuid.length) return nil;
+    NSMutableDictionary *m = CACSimMapLoad();
+    NSString *known = m[uuid];
+    // 客服号校准优先级最高：即使之前学错了也纠正过来
+    NSString *carrier = CACSimCarrierOfNumber(addr);
+    if (carrier) {
+        if (![known isEqualToString:carrier]) {
+            m[uuid] = carrier;
+            CACSimMapSave();
+            RLog(@"[sim] 客服号校准 %@ -> %@ (%@)", uuid, carrier, addr);
+        }
+        return carrier;
+    }
+    if ([known isKindOfClass:[NSString class]] && known.length) return known;
+    // 学习顺序：已有「主号」就标「副号」，否则标「主号」
+    NSString *label = [m.allValues containsObject:@"主号"] ? @"副号" : @"主号";
+    m[uuid] = label;
+    CACSimMapSave();
+    RLog(@"[sim] 学习 %@ -> %@", uuid, label);
+    return label;
+}
+
+/// 微信/第三方通话标签（无系统卡 UUID）
+static NSString *CACSimLabelForProvider(NSString *provider) {
+    if (![provider isKindOfClass:[NSString class]]) return nil;
+    // ★ v0.9.297：微信 provider 不止 com.tencent.xin 一种写法（真机见过
+    //   com.tencent.xinWeChat）。以前 containsString:@"wechat" 区分大小写，
+    //   WeChat 这种写法判不出来 → 微信录音卡段被写成「电话」。
+    if (CACRNProviderIsWX(provider)) return @"微信音频";
+    return nil;
+}
+
 static NSDictionary *CACLookupCallRecord(NSDate *when) {
     if (![[NSFileManager defaultManager] fileExistsAtPath:kCallHistoryDB]) {
         RLog(@"[fix] 通话记录库不可读（锁屏数据保护）：%@", kCallHistoryDB);
         return nil;
     }
 
-    const char *sql = "SELECT ZADDRESS, ZORIGINATED, ZNAME FROM ZCALLRECORD "
+    // ★ v0.9.293：加查 ZLOCALPARTICIPANTUUID（BLOB → hex 字符串），用于主副号判定。
+    // ★ v0.9.297：加查 ZSERVICE_PROVIDER —— 微信通话只能靠它认出来
+    //   （文件名里的卡段已经被写错的那些历史文件也要靠它纠正）。
+    const char *sql = "SELECT ZADDRESS, ZORIGINATED, ZNAME, "
+                      "HEX(ZLOCALPARTICIPANTUUID), ZSERVICE_PROVIDER FROM ZCALLRECORD "
                       "WHERE ABS(ZDATE - ?1) < 90 AND ZADDRESS IS NOT NULL AND ZADDRESS <> '' "
                       "ORDER BY ABS(ZDATE - ?1) ASC LIMIT 1;";
+    const char *sqlLegacy = "SELECT ZADDRESS, ZORIGINATED, ZNAME, "
+                            "HEX(ZLOCALPARTICIPANTUUID), '' FROM ZCALLRECORD "
+                            "WHERE ABS(ZDATE - ?1) < 90 AND ZADDRESS IS NOT NULL AND ZADDRESS <> '' "
+                            "ORDER BY ABS(ZDATE - ?1) ASC LIMIT 1;";
     double t = [when timeIntervalSinceReferenceDate];
 
     // callhistoryd 正在写 WAL 时会短暂 SQLITE_BUSY，重试几次（总共约 600ms）
@@ -610,6 +705,12 @@ static NSDictionary *CACLookupCallRecord(NSDate *when) {
         NSDictionary *out = nil;
         sqlite3_stmt *st = NULL;
         int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
+        if (rc != SQLITE_OK) {
+            // 老库没有 ZSERVICE_PROVIDER 列：退回基础查询，补名不能因此整体失效
+            sqlite3_finalize(st);
+            st = NULL;
+            rc = sqlite3_prepare_v2(db, sqlLegacy, -1, &st, NULL);
+        }
         if (rc == SQLITE_OK) {
             sqlite3_bind_double(st, 1, t);
             if (sqlite3_step(st) == SQLITE_ROW) {
@@ -618,9 +719,17 @@ static NSDictionary *CACLookupCallRecord(NSDate *when) {
                 int originated = sqlite3_column_int(st, 1);
                 NSString *a = addr ? [NSString stringWithUTF8String:(const char *)addr] : @"";
                 NSString *n = name ? [NSString stringWithUTF8String:(const char *)name] : @"";
+                const unsigned char *lu = sqlite3_column_text(st, 3);
+                NSString *lphex = lu ? [NSString stringWithUTF8String:(const char *)lu] : @"";
+                const unsigned char *pvv = sqlite3_column_text(st, 4);
+                NSString *pv = pvv ? [NSString stringWithUTF8String:(const char *)pvv] : @"";
+                // 数据库里存的 UUID 是去横线的 32 位大写 hex（如 99EEA51E7FF4486390D0694CEE18CF1B），
+                // 转成标准格式以便和探针看到的值一致（仅用于日志/映射键，映射键本身保持一致即可）。
                 out = @{ @"address": a ?: @"",
                          @"name": n ?: @"",
-                         @"direction": originated ? @"呼出" : @"呼入" };
+                         @"direction": originated ? @"呼出" : @"呼入",
+                         @"uuid": lphex ?: @"",
+                         @"provider": pv ?: @"" };
             }
             sqlite3_finalize(st);
         } else {
@@ -631,6 +740,51 @@ static NSDictionary *CACLookupCallRecord(NSDate *when) {
         usleep(150000);
     }
     return nil;
+}
+
+/// ★ v0.9.296：微信通话没有号码，但 CallHistory 里微信 VoIP 的 ZADDRESS 通常是
+///   业务 ID（含字母，如 zhaojuan772886768）。按时间窗捞一条含字母的地址当微信号，
+///   只用于文件名里的「电话」段，失败不影响录音。纯数字的一律不用（那是真实号码）。
+static NSString *CACLookupWXHandle(NSDate *when) {
+    if (![[NSFileManager defaultManager] fileExistsAtPath:kCallHistoryDB]) return nil;
+    const char *sql = "SELECT ZADDRESS FROM ZCALLRECORD "
+                      "WHERE ABS(ZDATE - ?1) < 60 AND ZADDRESS IS NOT NULL "
+                      "AND ZADDRESS GLOB '*[A-Za-z]*' "
+                      "ORDER BY ABS(ZDATE - ?1) ASC LIMIT 1;";
+    double t = [when timeIntervalSinceReferenceDate];
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(kCallHistoryDB.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return nil;
+    }
+    sqlite3_busy_timeout(db, 300);
+    NSString *out = nil;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(st, 1, t);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            const unsigned char *a = sqlite3_column_text(st, 0);
+            if (a) out = [NSString stringWithUTF8String:(const char *)a];
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return out.length ? out : nil;
+}
+
+/// ★ v0.9.297：读 daemon 自己镜像的微信状态（Library/CallAssist/wxstate.plist），
+///   取这通微信通话抓到的昵称。落盘那一刻昵称经常还没抓到（微信进程刚起），
+///   改名时能补回来 —— 微信录音的「联系人」段就靠它。
+static NSString *CACWXMirrorNameNear(NSTimeInterval when) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:
+                       @"/var/mobile/Library/CallAssist/wxstate.plist"];
+    if (![d isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *nm = d[@"name"];
+    if (![nm isKindOfClass:[NSString class]] || !nm.length || nm.length > 40) return nil;
+    if (CACRNIsGenericWXName(nm)) return nil;
+    double ts = [d[@"ts"] doubleValue];
+    if (when > 0 && ts > 0 && fabs(ts - when) > 300.0) return nil;
+    return nm;
 }
 
 #pragma mark - 通讯录导出（号码 → 名字）
@@ -807,45 +961,123 @@ static void CACPendingAdd(NSString *path) {
          (unsigned long)gPendingNames.count);
 }
 
-/// 尝试给单个「未知号码_…」文件补名。幂等，可反复调用。
+/// 把「3 段 / 旧格式」的文件名补成 4 段【卡】-【方向】-【联系人】-【电话】_时间戳。
+/// 幂等，可反复调用：已经是 4 段的直接返回 Done。
 static int CACRenameOneAtPath(NSString *path) {
     NSString *n = [path lastPathComponent];
     if (!n.length) return CACRenameBad;
-    if ([n rangeOfString:@"未知号码"].location == NSNotFound) return CACRenameDone;
     if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return CACRenameDone;
 
     NSString *base = [n stringByDeletingPathExtension];
-    NSRange us = [base rangeOfString:@"_" options:NSBackwardsSearch];
-    if (us.location == NSNotFound) return CACRenameBad;
-    NSString *stamp = [base substringFromIndex:us.location + 1];
+    NSDictionary *p = CACRNParse(base);
+
+    NSString *stamp = p[@"stamp"];
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
     df.dateFormat = @"yyyyMMdd-HHmmss";
-    NSDate *when = [df dateFromString:stamp];
+    NSDate *when = stamp.length ? [df dateFromString:stamp] : nil;
     if (!when) return CACRenameBad;
 
-    if (!CACDBReadable()) return CACRenameWaitDB;
+    NSString *card    = p[@"card"] ?: @"电话";
+    NSString *dir     = p[@"dir"] ?: @"";
+    NSString *contact = p[@"contact"] ?: @"";
+    NSString *phone   = p[@"phone"] ?: @"";
+    BOOL contactUnknown = (!contact.length || [contact isEqualToString:@"未知号码"] ||
+                           [contact isEqualToString:@"未知"]);
+    // ★ v0.9.298：联系人段退化成号码（落盘那一刻还没拿到号码 → safePhone=未知号码），
+    //   这种文件虽然是 4 段也不能「收工」，得回通讯录补名字。
+    BOOL contactIsPhone = CACRNLooksLikePhone(contact);
+
+    // 已是 4 段且名字有效 → 收工；但「电话」「微信音频」开头的还要查一次库：
+    // 历史微信录音被写成「电话-…」的，只有靠库里的 provider 才能纠回来。
+    if ([p[@"isFull"] boolValue] && !contactUnknown && !contactIsPhone &&
+        ![card isEqualToString:@"电话"] && ![card isEqualToString:@"微信音频"]) return CACRenameDone;
+
+    if (!CACDBReadable() && contactUnknown) return CACRenameWaitDB;   // 锁屏：等解锁
 
     NSDictionary *rec = CACLookupCallRecord(when);
     NSString *addr = rec[@"address"];
-    if (![addr isKindOfClass:[NSString class]] || !addr.length) {
-        RLog(@"[fix] %@ 时间=%@ 库中没有对应记录", n, stamp);
-        return CACRenameNoRecord;
+    if (![addr isKindOfClass:[NSString class]]) addr = @"";
+    NSString *nm = rec[@"name"];
+    if (![nm isKindOfClass:[NSString class]]) nm = @"";
+
+    // ★ v0.9.297：微信有三个来源可以认出来 —— 文件名卡段、库里的 provider、
+    //   地址里带字母的业务 ID（如 zhaojuan772886768）。以前只看文件名，
+    //   于是「电话-…」开头的微信录音永远改不回「微信音频」。
+    BOOL addrHasLetters = NO;
+    for (NSUInteger i = 0; i < addr.length; i++) {
+        unichar c = [addr characterAtIndex:i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { addrHasLetters = YES; break; }
+    }
+    BOOL isWXFile = [card isEqualToString:@"微信音频"] || CACRNProviderIsWX(rec[@"provider"]) ||
+                    (addrHasLetters && phone.length && [phone isEqualToString:addr]);
+
+    if (isWXFile) {
+        card = @"微信音频";
+        if (rec[@"direction"]) dir = CACRNDirection(rec[@"direction"]);
+        // 联系人：文件名里的昵称优先（落盘时写的就是微信昵称）；
+        // 泛称/占位名依次退到库里的 ZNAME、镜像里抓到的昵称。
+        NSString *nick = contact;
+        if (CACRNIsGenericWXName(nick)) {
+            if (nm.length && !CACRNIsGenericWXName(nm)) {
+                nick = nm;
+            } else {
+                NSDateFormatter *wdf = [[NSDateFormatter alloc] init];
+                wdf.dateFormat = @"yyyyMMdd-HHmmss";
+                NSDate *wd = [wdf dateFromString:stamp];
+                NSString *mn = wd ? CACWXMirrorNameNear([wd timeIntervalSince1970]) : nil;
+                if (mn.length) nick = mn;
+            }
+        }
+        // 「电话」段其实是名字（纯中文）时挪到联系人段，电话段重新取微信号
+        if (CACRNIsGenericWXName(nick) && CACRNLooksLikeName(phone)) {
+            nick = phone;
+            phone = @"";
+        }
+        // 还是拿不到真名：保持原样，别把「微信联系人」换成更差的占位
+        if (CACRNIsGenericWXName(nick)) nick = contact.length ? contact : @"微信通话";
+        contact = nick;
+        // 电话段：微信号（带字母的业务 ID）优先；否则保留原值；再不行写「微信」
+        if (addr.length && addrHasLetters) phone = addr;
+        else if (!phone.length || CACRNIsGenericWXName(phone)) {
+            NSString *h = CACLookupWXHandle(when);
+            if (h.length) phone = h;
+            else if (!phone.length || [phone isEqualToString:@"未知号码"]) phone = @"微信";
+        }
+    } else if (rec) {
+        // ★ v0.9.297：第三个字段必须是「联系人」—— 通讯录里有名字写名字，
+        //   不在通讯录就写号码（用户规则），不再直接信库里的 ZNAME。
+        NSString *cn = addr.length ? CACContactNameForNumber(addr) : nil;
+        if (cn.length) contact = cn;
+        else if (addr.length) contact = addr;
+        if (addr.length) phone = addr;
+        card = CACSimLabelForUUID(rec[@"uuid"], addr) ?: card;
+        dir  = CACRNDirection(rec[@"direction"]);
+    } else if (contactUnknown) {
+        // 库暂时没有这条（可能还没落库）：先把名字统一成 4 段，下次启动
+        // 「未知号码」还会再查一次，落库后自动补上。
+        RLog(@"[fix] %@ 时间=%@ 库中没有对应记录，先统一成 4 段", n, stamp);
+        if (![p[@"isFull"] boolValue]) {
+            contact = @"未知号码";
+        } else {
+            return CACRenameNoRecord;                      // 已是 4 段，等库补名
+        }
     }
 
-    // 号码优先：有联系人名就「呼出-杨磊-10010」，否则「呼出-10010」
-    NSString *title = addr;
-    NSString *nm = rec[@"name"];
-    if ([nm length] && ![nm isEqualToString:addr])
-        title = [NSString stringWithFormat:@"%@-%@", nm, addr];
-    NSString *newBase = [NSString stringWithFormat:@"%@-%@_%@",
-                         [rec[@"direction"] length] ? rec[@"direction"] : @"通话",
-                         CACSafeTitle(title), stamp];
+    // ★ v0.9.298：最后一道兜底 —— 不管走的是哪条分支，只要联系人段还是纯号码，
+    //   就按它自己去通讯录查一次；查不到保持号码（用户规则：没有才显示号码）。
+    if (!isWXFile && CACRNLooksLikePhone(contact)) {
+        NSString *cn2 = CACRNContactNameForNumber(contact);
+        if (cn2.length) contact = cn2;
+    }
+
+    NSString *newBase = CACRNBaseNameFull(card, dir, contact, phone, when);
     NSString *dst = [[path stringByDeletingLastPathComponent]
                      stringByAppendingPathComponent:[newBase stringByAppendingPathExtension:@"m4a"]];
+    if ([dst isEqualToString:path]) return CACRenameDone;
     if ([[NSFileManager defaultManager] fileExistsAtPath:dst]) return CACRenameDone;
     if ([[NSFileManager defaultManager] moveItemAtPath:path toPath:dst error:NULL]) {
         RLog(@"[fix] %@ -> %@", n, [dst lastPathComponent]);
-        // 改名成功通知 UI 重扫，否则列表里还挂着「未知号码」的旧名字
+        // 改名成功通知 UI 重扫，否则列表里还挂着旧名字
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              (__bridge CFStringRef)kNotifyDone, NULL, NULL, true);
         return CACRenameDone;
@@ -853,31 +1085,109 @@ static int CACRenameOneAtPath(NSString *path) {
     return CACRenameNoRecord;   // 改名失败（权限/占用），下一轮再试
 }
 
-/// 把历史上叫「未知号码_…」的录音按通话记录补成「呼出-10010_…」。
-/// 只处理名字里含「未知号码」的，天然幂等；匹配不到就原样保留。
+/// 把所有历史录音统一成 4 段命名。已经是 4 段的不动，天然幂等。
 static void CACFixLegacyNames(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSString *> *dirs = @[ kRecordDir, @"/var/mobile/Library/CallAssist/Recordings" ];
 
-    int fixed = 0, scanned = 0, unknown = 0, miss = 0, wait = 0;
+    int fixed = 0, scanned = 0, old = 0, miss = 0, wait = 0;
     for (NSString *dir in dirs) {
         NSArray *names = [fm contentsOfDirectoryAtPath:dir error:NULL];
         RLog(@"[fix] 扫描 %@ 共 %lu 个", dir, (unsigned long)names.count);
         for (NSString *n in names) {
             scanned++;
             if (![[n pathExtension].lowercaseString isEqualToString:@"m4a"]) continue;
-            if ([n rangeOfString:@"未知号码"].location == NSNotFound) continue;
-            unknown++;
-
             NSString *full = [dir stringByAppendingPathComponent:n];
+
+            NSDictionary *p = CACRNParse([n stringByDeletingPathExtension]);
+            BOOL unknownName = [p[@"contact"] isEqualToString:@"未知号码"] ||
+                               [p[@"contact"] isEqualToString:@"未知"] ||
+                               ![p[@"contact"] length];
+            NSString *cd = p[@"card"];
+            BOOL recheck = [cd isEqualToString:@"电话"] || [cd isEqualToString:@"微信音频"];
+            // ★ v0.9.299：联系人段是纯号码也要重查 —— 落盘那一刻拿不到号码时
+            //   contact 会被写成「未知号码」，补名后变成号码；这种 4 段文件
+            //   以前在这里就被当成「已完整」跳过，永远补不上通讯录姓名。
+            BOOL nameIsPhone = CACRNLooksLikePhone(p[@"contact"]);
+            if ([p[@"isFull"] boolValue] && !unknownName && !recheck && !nameIsPhone) continue;
+            old++;
+
             int r = CACRenameOneAtPath(full);
             if (r == CACRenameDone && ![fm fileExistsAtPath:full]) fixed++;
-            else if (r == CACRenameWaitDB) { wait++; CACPendingAdd(full); }  // 锁屏：排队等解锁
+            else if (r == CACRenameWaitDB) { wait++; CACPendingAdd(full); }
             else if (r != CACRenameDone) miss++;
         }
     }
-    RLog(@"[fix] 完成 scanned=%d unknown=%d fixed=%d miss=%d wait=%d",
-         scanned, unknown, fixed, miss, wait);
+    RLog(@"[fix] 完成 scanned=%d old=%d fixed=%d miss=%d wait=%d",
+         scanned, old, fixed, miss, wait);
+}
+
+/// ★ v0.9.296：录音目录里不允许留 .caf。
+/// 正常收尾会混音成 .m4a 并删掉 spk/mic 临时 CAF；但混音失败、进程被杀、旧版本
+/// 异常退出都会留下 .caf，用户在 Filza 里就会看到「不是 m4a」的文件。
+/// 策略（只碰 5 分钟前的文件，肯定不在录制中）：
+///   · 同 base 的 m4a 已存在 → 直接删 caf；
+///   · 否则尝试把 caf 混音成 m4a，成功删 caf；
+///   · 混音也失败 → 仍然删掉（这种 caf 是废数据，留着只会在目录里碍眼）。
+static void CACPurgeOrphanCAF(void) {
+    if (gActive) return;                       // 正在录音，别动
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *dirs = @[ kRecordDir, @"/var/mobile/Library/CallAssist/Recordings" ];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+
+    int handled = 0;
+    for (NSString *dir in dirs) {
+        NSArray *names = [fm contentsOfDirectoryAtPath:dir error:NULL];
+        if (!names.count) continue;
+
+        NSMutableDictionary<NSString *, NSMutableDictionary *> *groups = [NSMutableDictionary dictionary];
+        for (NSString *n in names) {
+            if (![[n pathExtension].lowercaseString isEqualToString:@"caf"]) continue;
+            NSString *full = [dir stringByAppendingPathComponent:n];
+            NSDictionary *attr = [fm attributesOfItemAtPath:full error:NULL];
+            if (!attr) continue;
+            if (now - [attr[NSFileModificationDate] timeIntervalSince1970] < 300) continue;
+
+            NSString *stem = [n stringByDeletingPathExtension];     // X.spk / X.mic / X
+            NSString *base = stem;
+            NSString *role = @"caf";
+            if ([stem hasSuffix:@".spk"])      { base = [stem substringToIndex:stem.length - 4]; role = @"spk"; }
+            else if ([stem hasSuffix:@".mic"]) { base = [stem substringToIndex:stem.length - 4]; role = @"mic"; }
+
+            NSMutableDictionary *g = groups[base];
+            if (!g) { g = [NSMutableDictionary dictionary]; groups[base] = g; }
+            g[role] = full;
+        }
+
+        for (NSString *base in groups) {
+            NSDictionary *g = groups[base];
+            NSString *m4a = [dir stringByAppendingPathComponent:[base stringByAppendingPathExtension:@"m4a"]];
+            BOOL haveM4A = [fm fileExistsAtPath:m4a];
+            if (haveM4A) {
+                NSDictionary *a = [fm attributesOfItemAtPath:m4a error:NULL];
+                if ([a[NSFileSize] unsignedLongLongValue] < 1024) {
+                    [fm removeItemAtPath:m4a error:NULL];          // 空壳 m4a 一并清掉
+                    haveM4A = NO;
+                }
+            }
+            if (!haveM4A) {
+                NSString *spk = g[@"spk"] ?: g[@"caf"];
+                NSString *mic = g[@"mic"];
+                if (spk || mic) {
+                    haveM4A = CACMixToM4A(spk, mic, m4a, 0);
+                    if (haveM4A) {
+                        [fm setAttributes:@{NSFileOwnerAccountName: @"mobile",
+                                            NSFileGroupOwnerAccountName: @"mobile"}
+                               ofItemAtPath:m4a error:NULL];
+                        CACRenameOneAtPath(m4a);      // 转出来的 m4a 也统一成 4 段名
+                    }
+                }
+            }
+            for (NSString *k in g) [fm removeItemAtPath:g[k] error:NULL];
+            RLog(@"[caf] 清理 %@（转成 m4a=%d）", base, (int)haveM4A);
+            if (++handled >= 4) return;              // 单次最多 4 组，别把启动拖住
+        }
+    }
 }
 
 /// 定时重试队列：解锁 / callhistoryd 落库之后自动把名字补上。
@@ -907,6 +1217,10 @@ static void CACDiscardPreroll(void);
 static void CACStopRecording(void);
 
 static void CACStartRecording(NSDictionary *info, BOOL preroll) {
+    if (!CACMasterEnabled()) {
+        RLog(@"[sess] 总开关已关闭，拒绝启动录音（preroll=%d）", (int)preroll);
+        return;
+    }
     if (gActive) {
         double age = (gStartAt > 0) ? ([[NSDate date] timeIntervalSince1970] - gStartAt) : 0;
         // ★ v0.9.216：以前这里无条件 return。但「未接来电」客户端根本不会发 stop，
@@ -945,17 +1259,23 @@ static void CACStartRecording(NSDictionary *info, BOOL preroll) {
     // ★ v0.9.260：微信通话（provider=com.tencent.xin）不走系统通话记录库，
     //   查一遍纯属白等 —— 接通瞬间每一毫秒都要省，直接跳过。
     NSString *provider = [info[@"provider"] description];
-    BOOL isWXCall = [provider isEqualToString:@"com.tencent.xin"];
+    if (![provider isKindOfClass:[NSString class]]) provider = @"";
+    // ★ v0.9.297：微信 provider 不止一种写法；方向里带「微信」的也一定是微信通话
+    BOOL isWXCall = CACRNProviderIsWX(provider) || [dir containsString:@"微信"];
 
     // 指令端在电话 App 进程里经常拿不到 TUCallCenter.currentCall（真机实测 phone 恒空），
     // 这里用通话记录库按时间兜底（ZDATE 与接通时刻通常只差 1s）。
-    if (!isWXCall && (safePhone.length == 0 || dir.length == 0 || cname.length == 0)) {
-        NSDictionary *rec = CACLookupCallRecord([NSDate date]);
-        if (rec) {
-            if (safePhone.length == 0 && [rec[@"address"] length]) safePhone = rec[@"address"];
-            if (dir.length == 0 && [rec[@"direction"] length]) dir = rec[@"direction"];
-            if (cname.length == 0 && [rec[@"name"] length]) cname = rec[@"name"];
-            RLog(@"[sess] 通话记录兜底 addr=%@ dir=%@ name=%@", rec[@"address"], rec[@"direction"], rec[@"name"]);
+    // ★ v0.9.293：电话通话总是查一次库（除兜底字段外还要 ZLOCALPARTICIPANTUUID 判主副号）；
+    //   微信通话不走系统库，跳过。
+    NSDictionary *startRec = nil;
+    if (!isWXCall) {
+        startRec = CACLookupCallRecord([NSDate date]);
+        if (startRec) {
+            if (safePhone.length == 0 && [startRec[@"address"] length]) safePhone = startRec[@"address"];
+            if (dir.length == 0 && [startRec[@"direction"] length]) dir = startRec[@"direction"];
+            if (cname.length == 0 && [startRec[@"name"] length]) cname = startRec[@"name"];
+            RLog(@"[sess] 通话记录兜底 addr=%@ dir=%@ name=%@ uuid=%@",
+                 startRec[@"address"], startRec[@"direction"], startRec[@"name"], startRec[@"uuid"]);
         }
     }
     if (safePhone.length == 0) safePhone = @"未知号码";
@@ -969,19 +1289,33 @@ static void CACStartRecording(NSDictionary *info, BOOL preroll) {
             RLog(@"[sess] 通讯录命中 %@ -> %@", safePhone, n);
         }
     }
-    NSString *title = cname.length ? cname : safePhone;
-    if (dir.length) title = [NSString stringWithFormat:@"%@-%@", dir, title];
-    // 文件名非法字符统一换掉（联系人名里可能有 / 等）
-    title = [[title componentsSeparatedByCharactersInSet:
-              [NSCharacterSet characterSetWithCharactersInString:@"/\\:?%*|\"<>"]]
-             componentsJoinedByString:@"_"];
+    // ★ v0.9.296：新命名规则【卡】-【方向】-【联系人】-【电话】_时间戳
+    NSString *card = nil;
+    if (isWXCall) card = CACSimLabelForProvider(provider);
+    if (!card.length) card = CACSimLabelForUUID(startRec[@"uuid"], startRec[@"address"] ?: safePhone);
+    if (!card.length) card = isWXCall ? @"微信音频" : @"电话";
 
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.dateFormat = @"yyyyMMdd-HHmmss";
-    NSString *stamp = [df stringFromDate:[NSDate date]];
+    // 联系人 = 通讯录名字（微信通话=微信昵称）；没有名字就用号码
+    NSString *contact = cname.length ? cname : safePhone;
+    if (isWXCall && CACRNIsGenericWXName(contact)) {
+        // 微信刚起进程时拿到的常是「微信联系人」这类泛称，退回镜像里的昵称
+        NSString *mn = CACWXMirrorNameNear([[NSDate date] timeIntervalSince1970]);
+        if (mn.length) contact = mn;
+    }
+    if (!contact.length) contact = isWXCall ? @"微信通话" : @"未知号码";
 
-    gBasePath = [kRecordDir stringByAppendingPathComponent:
-                 [NSString stringWithFormat:@"%@_%@", title, stamp]];
+    // 电话 = 真实号码；微信通话没有号码，优先写微信号（CallHistory 的业务 ID），
+    // 拿不到就写「微信」。★ 不能拿 safePhone 当电话 —— 微信时它等于昵称。
+    NSString *tel = safePhone;
+    if (isWXCall) {
+        NSString *wxh = CACLookupWXHandle([NSDate date]);
+        tel = wxh.length ? wxh : @"微信";
+    }
+
+    NSString *baseName = CACRNBaseNameFull(card, dir, contact, tel, [NSDate date]);
+    gBasePath = [kRecordDir stringByAppendingPathComponent:baseName];
+    RLog(@"[sess] 命名 card=%@ dir=%@ contact=%@ tel=%@ -> %@",
+         card, dir, contact, tel, baseName);
 
     RLog(@"[sess] start phone=%@ uuid=%@ base=%@", gPhone, gUUID, [gBasePath lastPathComponent]);
 
@@ -1157,7 +1491,22 @@ static void CACStopRecording(void) {
             }
         }
     } else {
-        RLog(@"[sess] 混音失败，保留临时 CAF");
+        // ★ v0.9.296：混音失败时以前会把 spk.caf / mic.caf 留在目录里 —— 用户在
+        //   Filza 就能看到「不是 m4a」的文件。这里退一步：用有数据的那一路单独转
+        //   m4a；还是不行就把 caf 也删掉（这种 caf 本来就没有可用音频）。
+        RLog(@"[sess] 双路混音失败，尝试单路转 m4a");
+        BOOL ok2 = CACMixToM4A(haveSpk ? spkPath : nil, haveMic ? micPath : nil, outPath, skip);
+        [[NSFileManager defaultManager] removeItemAtPath:spkPath error:NULL];
+        [[NSFileManager defaultManager] removeItemAtPath:micPath error:NULL];
+        if (ok2) {
+            [[NSFileManager defaultManager] setAttributes:@{NSFileOwnerAccountName: @"mobile",
+                                                            NSFileGroupOwnerAccountName: @"mobile"}
+                                             ofItemAtPath:outPath error:NULL];
+            RLog(@"[sess] 单路转 m4a 成功 %@", [outPath lastPathComponent]);
+        } else {
+            [[NSFileManager defaultManager] removeItemAtPath:outPath error:NULL];
+            RLog(@"[sess] 单路也不行，删掉临时 CAF（目录只保留 m4a）");
+        }
     }
 
     gPreroll = NO; gConnected = NO; gMarkSpk = -1; gMarkMic = -1; gConnectAt = 0; gStartAt = 0;
@@ -1463,8 +1812,17 @@ int main(int argc, char **argv) {
         [[NSFileManager defaultManager] createDirectoryAtPath:kRecordDir
                                   withIntermediateDirectories:YES attributes:nil error:NULL];
         CACWriteState();
+        // ★ v0.9.298：通讯录表必须在补名之前导出 —— 以前 CACFixLegacyNames()
+        //   先跑，此时 contacts.plist 还没生成（安装时还会被删掉重建），
+        //   于是所有「按号码查姓名」都失败，4 段文件名永远停在号码上。
+        CACPumpContactsIfNeeded();
         CACFixLegacyNames();
+        // ★ v0.9.296：遗留 caf 的混音可能要几秒，放后台，别拖慢 daemon 起录
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            @autoreleasepool { CACPurgeOrphanCAF(); }
+        });
         // ★ v0.9.206：导出通讯录「号码 → 名字」表（root 读库，绕开各进程的 TCC 差异）
+        //   v0.9.298：已提前到 CACFixLegacyNames() 之前，这里保留一次（幂等）。
         CACPumpContactsIfNeeded();
 
         // 补名重试：锁屏时通话记录库受数据保护读不到，解锁后自动把
@@ -1480,7 +1838,12 @@ int main(int argc, char **argv) {
         CACPumpVibrate();
         // 通讯录改动后最迟 60 秒生效（stat 一次 mtime，几乎零开销）
         [NSTimer scheduledTimerWithTimeInterval:60.0 repeats:YES block:^(NSTimer *t) {
-            @autoreleasepool { CACPumpContactsIfNeeded(); }
+            @autoreleasepool {
+                CACPumpContactsIfNeeded();
+                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+                    @autoreleasepool { CACPurgeOrphanCAF(); }
+                });
+            }
         }];
 
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),

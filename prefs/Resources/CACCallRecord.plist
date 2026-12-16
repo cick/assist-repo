@@ -54,15 +54,33 @@
 			<key>cellClass</key>
 			<string>CACSwitchCell</string>
 			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recHideFavorites</string>
+			<key>label</key>
+			<string>隐藏个人收藏</string>
+			<key>subtitle</key>
+			<string>关闭悬浮底栏后生效：开启后电话 App「最近通话」页顶部的「个人收藏」一行会被隐藏；关掉立即恢复。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
 			<true/>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
 			<string>recentsMerge</string>
 			<key>label</key>
-			<string>最近通话归纳（同号码合并）</string>
+			<string>合并最近通话记录</string>
 			<key>subtitle</key>
-			<string>同一号码跨时间的多次通话在「最近通话」里只显示最新一行（显示层归纳，不删系统记录）；点进详情按时间倒序查看全部通话，有录音的每条都能播放。关掉立即恢复原生列表。</string>
+			<string>关闭悬浮底栏后生效：开启后同一号码/同一联系人的多次通话在「最近通话」里只显示最新一行（显示层归纳，不删系统记录）；关掉立即恢复系统原生列表。悬浮底栏开启时由「悬浮底栏」页里的同名开关控制。</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -76,11 +94,37 @@
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
-			<string>recHideFavorites</string>
+			<string>recHideContacts</string>
 			<key>label</key>
-			<string>隐藏个人收藏</string>
+			<string>隐藏通讯录</string>
 			<key>subtitle</key>
-			<string>开启后电话 App 底部的「个人收藏」标签页会被隐藏；关掉立即恢复。</string>
+			<string>关闭悬浮底栏后生效：开启后电话 App 底部的「通讯录」标签页会被隐藏；关掉立即恢复原生通讯录。悬浮底栏开启时不影响胶囊里的通讯录入口。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recHideRecordings</string>
+			<key>label</key>
+			<string>隐藏录音文件</string>
+			<key>subtitle</key>
+			<string>关闭悬浮底栏后生效：开启后电话 App 底部的「录音文件」标签页会被隐藏（录音功能本身照常工作）；关掉立即恢复。悬浮底栏开启时不影响胶囊里的录音入口。</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSButtonSpecifier</string>
+			<key>action</key>
+			<string>recTabSortOrder</string>
+			<key>label</key>
+			<string>底部菜单排序（拖动调整）</string>
 		</dict>
 		<dict>
 			<key>Type</key>
@@ -563,7 +607,71 @@
 			<key>label</key>
 			<string>隐藏个人收藏</string>
 			<key>subtitle</key>
-			<string>开启后电话 App 底部的「个人收藏」标签页会被隐藏；关掉立即恢复。</string>
+			<string>关闭悬浮底栏后生效：开启后电话 App「最近通话」页顶部的「个人收藏」一行会被隐藏；关掉立即恢复。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recentsMerge</string>
+			<key>label</key>
+			<string>合并最近通话记录</string>
+			<key>subtitle</key>
+			<string>关闭悬浮底栏后生效：开启后同一号码/同一联系人的多次通话在「最近通话」里只显示最新一行（显示层归纳，不删系统记录）；关掉立即恢复系统原生列表。悬浮底栏开启时由「悬浮底栏」页里的同名开关控制。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recHideContacts</string>
+			<key>label</key>
+			<string>隐藏通讯录</string>
+			<key>subtitle</key>
+			<string>关闭悬浮底栏后生效：开启后电话 App 底部的「通讯录」标签页会被隐藏；关掉立即恢复原生通讯录。悬浮底栏开启时不影响胶囊里的通讯录入口。</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.dev.callassiststatusbar/prefs</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.dev.callassiststatusbar</string>
+			<key>key</key>
+			<string>recHideRecordings</string>
+			<key>label</key>
+			<string>隐藏录音文件</string>
+			<key>subtitle</key>
+			<string>关闭悬浮底栏后生效：开启后电话 App 底部的「录音文件」标签页会被隐藏（录音功能本身照常工作）；关掉立即恢复。悬浮底栏开启时不影响胶囊里的录音入口。</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>recTabSortOrder</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>底部菜单排序（拖动调整）</string>
+			<key>subtitle</key>
+			<string>长按右侧把手拖动，调整关闭悬浮底栏后原生底部标签的顺序。仅在关闭悬浮底栏时生效，与悬浮栏排序互不干扰。</string>
 		</dict>
 		<dict>
 			<key>Type</key>

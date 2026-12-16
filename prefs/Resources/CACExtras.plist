@@ -5,12 +5,12 @@
 	<key>PreferenceSpecifiers</key>
 	<array>
 		<dict>
+			<key>File</key>
+			<string>CACStatusBarCommon</string>
 			<key>Title</key>
 			<string>状态栏通用（外观 / 位置）</string>
 			<key>Type</key>
 			<string>PSChildPaneSpecifier</string>
-			<key>File</key>
-			<string>CACStatusBarCommon</string>
 			<key>cacIcon</key>
 			<string>slider.horizontal.3</string>
 			<key>cacTint</key>

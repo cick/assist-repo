@@ -25,6 +25,9 @@
 #import "CACRecentsMerge.h"
 
 static NSString *const kMREnabledKey = @"recentsMerge";
+/// ★ v0.9.294：悬浮底栏开启时，「最近通话」面板是悬浮底栏自己的展示面，
+///   只认悬浮底栏设置页里的开关；关掉悬浮底栏后才回到通话录音设置里的 recentsMerge。
+static NSString *const kMRSuspendEnabledKey = @"suspendMergeRecents";
 
 static const void *kMRFullKey     = &kMRFullKey;      // 系统给的完整 recentCalls
 static const void *kMRFilteredKey = &kMRFilteredKey;  // 详情用的合并结果
@@ -57,6 +60,8 @@ static void CACMRLog(NSString *fmt, ...) {
 }
 
 static BOOL CACMREnabled(void) {
+    if ([CACPrefs boolForKey:@"suspendBar" def:YES])
+        return [CACPrefs boolForKey:kMRSuspendEnabledKey def:YES];
     return [CACPrefs boolForKey:kMREnabledKey def:YES];
 }
 
@@ -648,6 +653,31 @@ NSDictionary *CACMRRecordForUUID(NSString *uuid) {
     @synchronized (CACMRMapLock()) {
         return gMRRecordByUUID[uuid];
     }
+}
+
+/// ★ v0.9.297：按时间 + 号码查这条通话在库里的记录。
+///   详情页只有一通电话时不会走合并，也就拿不到 occurrence uuid，原生行时长是空的。
+NSDictionary *CACMRRecordForCall(id call) {
+    if (!call) return nil;
+    NSString *u = CACMRUUIDOf(call);
+    NSDictionary *cached = CACMRRecordForUUID(u);
+    if (cached) return cached;
+
+    NSDate *d = CACMRNewestDateOf(call);
+    NSString *num = CACMRHandleValue(call);
+    if (![d isKindOfClass:[NSDate class]] || !num.length) return nil;
+
+    NSArray *rows = CACMRDBRecords(@[ num ]);
+    NSDictionary *best = nil;
+    double bestDt = 90.0;                 // 与补名一致：±90s
+    for (NSDictionary *r in rows) {
+        NSDate *rd = r[@"date"];
+        if (![rd isKindOfClass:[NSDate class]]) continue;
+        double dt = fabs([rd timeIntervalSinceDate:d]);
+        if (dt < bestDt) { bestDt = dt; best = r; }
+    }
+    if (best) CACMRRememberRecords(@[ best ]);
+    return best;
 }
 
 /// occurrence 字典的键与真机 `_recentCall.callOccurrences[0]` 完全一致（frida 抓的 9 个键）。

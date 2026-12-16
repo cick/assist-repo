@@ -20,6 +20,7 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import "CACPrefs.h"
+#import "CACRecordName.h"
 
 static NSString *const kCRTDir      = @"/var/jb/usr/share/callassist/Recordings";
 static NSString *const kCRTTrashDir = @"/var/jb/usr/share/callassist/Recordings/.Trash";
@@ -75,20 +76,27 @@ static void CRTLog(NSString *fmt, ...) {
 
 #pragma mark - 文件名解析
 
-/// `呼出-杨磊_20261121-223454.m4a` → 标题 / 时间 / 方向
+/// `主号-来电-张三-13800138000_20261201-113500.m4a` → 标题 / 卡 / 方向 / 时间
+/// ★ v0.9.296：统一走 CACRNParse（4 段），旧文件名（3 段 / `呼出-xxx`）也能解析。
 static NSDictionary *CRTParseName(NSString *name) {
-    NSString *base = [name stringByDeletingPathExtension];
-    NSString *title = base;
-    NSString *stamp = @"";
-    NSRange r = [base rangeOfString:@"_" options:NSBackwardsSearch];
-    if (r.location != NSNotFound) {
-        title = [base substringToIndex:r.location];
-        stamp = [base substringFromIndex:r.location + 1];
-    }
+    NSDictionary *p = CACRNParse(name);
+    NSString *stamp   = p[@"stamp"] ?: @"";
+    BOOL      full    = [p[@"isFull"] boolValue];
+    NSString *card    = p[@"card"] ?: @"电话";
+    NSString *dir     = p[@"dir"] ?: @"";
+    NSString *contact = p[@"contact"] ?: @"未知号码";
+    NSString *phone   = p[@"phone"] ?: @"";
+    if ([phone isEqualToString:@"无号码"] || [phone isEqualToString:@"未知"]) phone = @"";
+    if (!contact.length) contact = @"未知号码";
+    // ★ v0.9.298：文件名里的联系人段退化成号码时（落盘那一刻还没拿到号码），
+    //   显示前回通讯录补名字 —— 通讯录没有才继续显示号码。
+    contact = CACRNResolveContact(contact, phone);
 
-    BOOL outgoing = NO, hasDir = NO;
-    if ([title hasPrefix:@"呼出-"]) { outgoing = YES; hasDir = YES; title = [title substringFromIndex:3]; }
-    else if ([title hasPrefix:@"呼入-"]) { outgoing = NO; hasDir = YES; title = [title substringFromIndex:3]; }
+    // 标题：联系人，号码与联系人不同时补上号码（不在通讯录的名字=号码，就不重复显示）
+    NSString *title = contact;
+    if (full && phone.length && ![phone isEqualToString:contact])
+        title = [NSString stringWithFormat:@"%@-%@", contact, phone];
+    if (!title.length) title = @"未知号码";
 
     NSDate *date = nil;
     if (stamp.length >= 15) {
@@ -96,9 +104,10 @@ static NSDictionary *CRTParseName(NSString *name) {
         df.dateFormat = @"yyyyMMdd-HHmmss";
         date = [df dateFromString:stamp];
     }
-    if (!title.length) title = @"未知号码";
-    return @{ @"title": title, @"stamp": stamp, @"date": date ?: (id)[NSNull null],
-              @"outgoing": @(outgoing), @"hasDir": @(hasDir), @"name": name };
+    return @{ @"title": title, @"card": card, @"contact": contact, @"phone": phone,
+              @"isFull": @(full), @"stamp": stamp, @"date": date ?: (id)[NSNull null],
+              @"outgoing": @([dir isEqualToString:@"去电"]), @"hasDir": @(dir.length > 0),
+              @"name": name };
 }
 
 static NSString *CRTDateText(NSDate *d) {
@@ -354,7 +363,13 @@ static const CGFloat kCACRecRowExpanded  = 104.0;
     BOOL hasDir = [d[@"hasDir"] boolValue];
     BOOL outgoing = [d[@"outgoing"] boolValue];
     NSString *title = d[@"title"] ?: @"未知号码";
-    if (hasDir) title = [NSString stringWithFormat:@"%@-%@", outgoing ? @"呼出" : @"呼入", title];
+    NSString *card = d[@"card"] ?: @"";
+    if ([d[@"isFull"] boolValue] && card.length) {
+        // ★ v0.9.296：与文件名同构 —— 主号-去电-张三-13800138000
+        title = [NSString stringWithFormat:@"%@-%@-%@", card, outgoing ? @"去电" : @"来电", title];
+    } else if (hasDir) {
+        title = [NSString stringWithFormat:@"%@-%@", outgoing ? @"呼出" : @"呼入", title];
+    }
     self.titleLab.text = title;
 
     self.dirIcon.hidden = !hasDir;
@@ -722,10 +737,17 @@ static const CGFloat kCACRecRowExpanded  = 104.0;
 }
 
 - (void)shareItem:(NSDictionary *)d source:(UIView *)src {
-    NSString *nice = [NSString stringWithFormat:@"%@-%@.m4a", d[@"title"],
-                      [CRTDateText(d[@"date"]) stringByReplacingOccurrencesOfString:@":"
-                                                                        withString:@"-"]];
-    nice = [nice stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    // ★ v0.9.297：分享名必须与落盘规则一致【卡】-【方向】-【联系人】-【电话】_时间戳，
+    //   而且一律按解析出来的四个字段重建，不再直接复用原文件名 ——
+    //   历史文件的卡段可能被写成「电话」（微信录音），重建才会变成「微信音频」。
+    NSString *card    = d[@"card"] ?: @"电话";
+    NSString *contact = d[@"contact"] ?: (d[@"title"] ?: @"未知号码");
+    NSString *phone   = d[@"phone"] ?: @"";
+    NSDate   *when    = [d[@"date"] isKindOfClass:[NSDate class]] ? d[@"date"] : [NSDate date];
+    contact = CACRNResolveContact(contact, phone);      // ★ v0.9.298 通讯录补名
+    NSString *nice = CACRNBaseNameFull(card, d[@"outgoing"] && [d[@"outgoing"] boolValue] ? @"去电" : @"来电",
+                                       contact, phone, when);
+    nice = [nice stringByAppendingPathExtension:@"m4a"];
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:nice];
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm removeItemAtPath:tmp error:NULL];
@@ -1000,6 +1022,167 @@ static void CRTApplyFavorites(UITabBarController *tbc, BOOL hide) {
     }
 }
 
+#pragma mark - 隐藏通讯录 / 隐藏录音文件 tab（v0.9.293，各自独立）
+static const void *kCRTHiddenTabs = &kCRTHiddenTabs;   // 关联到 tbc：@{@"C":{vc,idx}, @"R":{vc,idx}}
+
+static BOOL CRTVCIsContacts(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *cn = NSStringFromClass([vc class]) ?: @"";
+    if ([cn containsString:@"PHContactsViewController"]) return YES;
+    if ([cn containsString:@"Contacts"] && [cn containsString:@"ViewController"]) return YES;
+    NSMutableArray *hay = [NSMutableArray arrayWithObjects:cn, vc.title ?: @"", vc.tabBarItem.title ?: @"", nil];
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)vc).viewControllers.firstObject;
+        if (top) { [hay addObject:NSStringFromClass([top class])]; [hay addObject:top.title ?: @""]; }
+    }
+    for (NSString *t in hay) {
+        NSString *l = t.lowercaseString;
+        if ([l containsString:@"通讯录"] || [l containsString:@"通訊錄"] ||
+            [l containsString:@"contacts"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL CRTVCIsRecordingsTab(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *cn = NSStringFromClass([vc class]) ?: @"";
+    NSMutableArray *hay = [NSMutableArray arrayWithObjects:cn, vc.title ?: @"", vc.tabBarItem.title ?: @"", nil];
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)vc).viewControllers.firstObject;
+        if (top) { [hay addObject:NSStringFromClass([top class])]; [hay addObject:top.title ?: @""]; }
+    }
+    for (NSString *t in hay) {
+        NSString *l = t.lowercaseString;
+        if ([l containsString:@"voicemail"] || [l containsString:@"录音文件"] ||
+            [l containsString:@"語音留言"] || [l containsString:@"语音留言"]) return YES;
+    }
+    return NO;
+}
+
+
+#pragma mark - 原生底栏拖动排序（v0.9.295）
+
+/// 把 tab VC 归到四类之一（与设置页 recTabOrder 的 id 一致）
+static NSString *CRTOrderKeyOfVC(UIViewController *vc) {
+    if (!vc) return nil;
+    if (CRTVCIsContacts(vc))       return @"contacts";
+    if (CRTVCIsRecordingsTab(vc))  return @"recordings";
+    NSString *cn = NSStringFromClass([vc class]) ?: @"";
+    NSMutableArray *hay = [NSMutableArray arrayWithObjects:cn, vc.title ?: @"", vc.tabBarItem.title ?: @"", nil];
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)vc).viewControllers.firstObject;
+        if (top) { [hay addObject:NSStringFromClass([top class])]; [hay addObject:top.title ?: @""]; }
+    }
+    for (NSString *t in hay) {
+        NSString *l = t.lowercaseString;
+        if ([l containsString:@"recents"] || [l containsString:@"最近通话"]) return @"recents";
+        if ([l containsString:@"keypad"]  || [l containsString:@"拨号键盘"]) return @"keypad";
+    }
+    return nil;
+}
+
+/// ★ 只在悬浮底栏关闭时按 recTabOrder 重排原生 tab。悬浮栏开启时原生 tab 是透明的，
+///   顺序无所谓，交给胶囊自己的 suspendTabOrder，避免两套排序互相打架。
+///   幂等：已经是目标顺序就不动，避免每 1.5s 定时器反复 setViewControllers 引起闪烁。
+static void CRTApplyTabOrder(UITabBarController *tbc) {
+    if ([CACPrefs boolForKey:@"suspendBar" def:YES]) return;
+    NSArray *raw = [CACPrefs arrayForKey:@"recTabOrder" def:nil];
+    if (![raw isKindOfClass:[NSArray class]] || raw.count < 2) return;
+    NSArray<UIViewController *> *cur = tbc.viewControllers;
+    if (cur.count < 2) return;
+
+    NSUInteger selBefore = (NSInteger)tbc.selectedIndex;
+    UIViewController *selVC = (selBefore < cur.count) ? cur[selBefore] : nil;
+
+    NSMutableArray<UIViewController *> *sorted = [NSMutableArray array];
+    // 先按用户顺序放
+    for (NSString *key in raw) {
+        if (![key isKindOfClass:[NSString class]]) continue;
+        for (UIViewController *vc in cur) {
+            if ([sorted containsObject:vc]) continue;
+            NSString *k = CRTOrderKeyOfVC(vc);
+            if (k && [k isEqualToString:key]) { [sorted addObject:vc]; break; }
+        }
+    }
+    // 没识别出来的 tab 按原相对顺序追加到末尾，绝不丢 tab
+    for (UIViewController *vc in cur) {
+        if (![sorted containsObject:vc]) [sorted addObject:vc];
+    }
+    if (sorted.count != cur.count) return;             // 异常保护
+    BOOL same = YES;
+    for (NSUInteger i = 0; i < cur.count; i++) {
+        if (cur[i] != sorted[i]) { same = NO; break; }
+    }
+    if (same) return;                                   // 已经排好，不重复 set
+
+    @try {
+        tbc.viewControllers = sorted;
+        // 保持选中同一个 VC（而不是同一个下标）
+        NSUInteger newSel = selVC ? [sorted indexOfObject:selVC] : NSNotFound;
+        if (newSel == NSNotFound || newSel >= sorted.count) newSel = 0;
+        tbc.selectedIndex = newSel;
+        CRTLog(@"按 recTabOrder 重排原生 tab：选中 %lu→%lu（%lu 项）",
+               (unsigned long)selBefore, (unsigned long)newSel, (unsigned long)sorted.count);
+    } @catch (NSException *e) {
+        CRTLog(@"recTabOrder 重排异常 %@", e.reason ?: @"?");
+    }
+}
+
+/// hide=YES 摘掉对应 tab；hide=NO 插回原位。selectedIndex 全程钳制，避免空白页。
+static void CRTApplyHideTab(UITabBarController *tbc, BOOL contacts, BOOL hide) {
+    if (!tbc) return;
+    @try {
+        NSArray *cur = tbc.viewControllers;
+        if (!cur.count) return;
+        NSMutableArray *vcs = [cur mutableCopy];
+        NSUInteger idx = NSNotFound;
+        for (NSUInteger i = 0; i < vcs.count; i++) {
+            BOOL hit = contacts ? CRTVCIsContacts(vcs[i]) : CRTVCIsRecordingsTab(vcs[i]);
+            if (hit) { idx = i; break; }
+        }
+        NSString *key = contacts ? @"C" : @"R";
+        NSString *label = contacts ? @"通讯录" : @"录音文件";
+        NSMutableDictionary *hidden = objc_getAssociatedObject(tbc, kCRTHiddenTabs);
+        if (!hidden) {
+            hidden = [NSMutableDictionary dictionary];
+            objc_setAssociatedObject(tbc, kCRTHiddenTabs, hidden, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        NSInteger selBefore = (NSInteger)tbc.selectedIndex;
+
+        if (hide) {
+            if (idx == NSNotFound) return;              // 已经藏好
+            UIViewController *victim = vcs[idx];
+            hidden[key] = @{ @"vc": victim, @"idx": @(idx) };
+            [vcs removeObjectAtIndex:idx];
+            tbc.viewControllers = vcs;
+            NSInteger sel = selBefore;
+            if (sel == (NSInteger)idx) sel = (idx > 0 ? (NSInteger)idx - 1 : 0);
+            else if (sel > (NSInteger)idx) sel -= 1;
+            if (sel < 0 || sel >= (NSInteger)vcs.count) sel = 0;
+            tbc.selectedIndex = (NSUInteger)sel;
+            CRTLog(@"隐藏「%@」tab（原第 %lu 个，剩 %lu，选中 %ld→%ld）",
+                   label, (unsigned long)idx, (unsigned long)vcs.count, (long)selBefore, (long)sel);
+        } else {
+            NSDictionary *saved = hidden[key];
+            if (!saved) return;                          // 没藏过 / tbc 重建过（系统已还原）
+            UIViewController *vc = saved[@"vc"];
+            if ([vcs containsObject:vc]) { [hidden removeObjectForKey:key]; return; }
+            NSUInteger at = MIN([saved[@"idx"] unsignedIntegerValue], vcs.count);
+            [vcs insertObject:vc atIndex:at];
+            tbc.viewControllers = vcs;
+            NSInteger sel = selBefore;
+            if (sel >= (NSInteger)at) sel += 1;
+            if (sel < 0 || sel >= (NSInteger)vcs.count) sel = 0;
+            tbc.selectedIndex = (NSUInteger)sel;
+            [hidden removeObjectForKey:key];
+            CRTLog(@"恢复「%@」tab 到第 %lu 个（选中 %ld→%ld）",
+                   label, (unsigned long)at, (long)selBefore, (long)sel);
+        }
+    } @catch (NSException *e) {
+        CRTLog(@"隐藏 tab 异常 %@", e.reason ?: @"?");
+    }
+}
+
 /// ★ v0.9.211：真机上这台 iOS 16 的电话 App **没有「个人收藏」tab**
 ///   （底部只有 最近通话 / 通讯录 / 拨号键盘 / 语音留言 四项），
 ///   「个人收藏」是「最近通话」页顶部那一行头像条（PHFavoritesViewController /
@@ -1120,18 +1303,32 @@ static void CRTDumpRecents(UITabBarController *tbc) {
 }
 
 static void CRTPatchTabBar(UITabBarController *tbc) {
+    // ★ v0.9.294 职责拆分：悬浮底栏开启时，底栏由胶囊接管，
+    //   「通话录音设置」里的隐藏开关只管关闭胶囊后的原生底栏，此刻一律不摘原生 tab，
+    //   否则索引会错位、胶囊面板与录音入口都会对不上。
+    BOOL suspended = [CACPrefs boolForKey:@"suspendBar" def:YES];
+    BOOL hideFav = suspended ? NO : [CACPrefs boolForKey:@"recHideFavorites" def:NO];
+    BOOL hideContacts = suspended ? NO : [CACPrefs boolForKey:@"recHideContacts" def:NO];
+    BOOL hideRecordings = suspended ? NO : [CACPrefs boolForKey:@"recHideRecordings" def:NO];
+
     if (!CRTTabEnabled()) {
         CRTRestoreTab(tbc);
         CRTApplyFavorites(tbc, NO);
+        CRTApplyFavoritesRow(tbc, NO);
+        CRTApplyHideTab(tbc, YES, hideContacts);
+        CRTApplyHideTab(tbc, NO, hideRecordings);
+        if (!suspended) CRTApplyTabOrder(tbc);   // v0.9.295 排序放在隐藏之后
         return;
     }
     CRTDumpTabs(tbc, @"patch");
-    BOOL hideFav = [CACPrefs boolForKey:@"recHideFavorites" def:NO];
     // ★ v0.9.211：iOS 16 的「个人收藏」不在 tab 上，在「最近通话」页顶部
     CRTApplyFavoritesRow(tbc, hideFav);
     CRTDumpRecents(tbc);
     // ★ v0.9.207：先把「个人收藏」按开关藏 / 显，再取一次 vcs
     CRTApplyFavorites(tbc, hideFav);
+    CRTApplyHideTab(tbc, YES, hideContacts);
+    CRTApplyHideTab(tbc, NO, hideRecordings);
+    if (!suspended) CRTApplyTabOrder(tbc);       // v0.9.295 排序放在隐藏之后
     NSArray<UIViewController *> *vcs = tbc.viewControllers;
     if (vcs.count == 0) return;
 

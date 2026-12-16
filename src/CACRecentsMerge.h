@@ -22,6 +22,11 @@ void CACRecentsMergeHandlePrefsChanged(void);
 /// 只有详情页「全部记录」里 DB 独有的行才会用到；取不到返回 nil。
 NSDictionary * _Nullable CACMRRecordForUUID(NSString *uuid);
 
+/// ★ v0.9.297：按「这一通的时间 + 号码」去库里取记录（±90s 取最近一条）。
+///   单条通话的详情页没有合并、拿不到 occurrence uuid，原生那一行的时长就是空的
+///   （微信 VoIP 尤其明显）。详情行用它把 date/duration/status 补回来。
+NSDictionary * _Nullable CACMRRecordForCall(id _Nullable call);
+
 #ifdef __cplusplus
 }
 #endif

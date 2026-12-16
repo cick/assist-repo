@@ -1,0 +1,9 @@
+Package: com.zhuifeng.dateinfo
+Name: 快捷时间胶囊
+Version: 1.5.3
+Architecture: iphoneos-arm64
+Description: 快捷时间胶囊（由二进制反编译重建的源码工程）
+Maintainer: zhuifeng
+Author: zhuifeng
+Section: Tweaks
+Depends: mobilesubstrate

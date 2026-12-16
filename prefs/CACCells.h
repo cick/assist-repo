@@ -25,6 +25,8 @@ extern NSString *const CACPrefsNotify;
 id      CACCellReadValue(PSSpecifier *sp);
 /// 写 specifier 绑定的偏好值，并广播变更通知
 void    CACCellWriteValue(PSSpecifier *sp, id value);
+/// ★ v0.9.295：把整个偏好域导出到共享镜像（排序页等自定义写值场景用）
+void    CACDumpPrefsMirror(void);
 /// 按 cellClass / subtitle 计算行高（控制器加载后写回 specifier 的 height 属性）
 CGFloat CACCellHeightForSpecifier(PSSpecifier *sp);
 /// specifier 的副标题（没有则返回 nil）

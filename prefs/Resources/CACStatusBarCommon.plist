@@ -379,7 +379,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -387,11 +387,11 @@
 			<key>label</key>
 			<string>实时活动 缩放</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>stepValue</key>
-			<real>0.05</real>
+			<real>0.050000000000000003</real>
 			<key>subtitle</key>
 			<string>1.0 = 原大小</string>
 		</dict>
@@ -675,7 +675,7 @@
 			<key>cellClass</key>
 			<string>CACStepperCell</string>
 			<key>default</key>
-			<real>1.0</real>
+			<real>1</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -683,11 +683,11 @@
 			<key>label</key>
 			<string>实时活动 缩放</string>
 			<key>max</key>
-			<real>3.0</real>
+			<real>3</real>
 			<key>min</key>
-			<real>0.3</real>
+			<real>0.29999999999999999</real>
 			<key>stepValue</key>
-			<real>0.05</real>
+			<real>0.050000000000000003</real>
 			<key>subtitle</key>
 			<string>1.0 = 原大小</string>
 		</dict>

@@ -17,14 +17,14 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.292</string>
+	<string>0.9.375</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>203</string>
-	<key>NSPrincipalClass</key>
-	<string>CACRootListController</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择图片或视频作为拨号键盘页的背景素材。</string>
+	<key>NSPrincipalClass</key>
+	<string>CACRootListController</string>
 </dict>
 </plist>

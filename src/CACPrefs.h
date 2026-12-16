@@ -19,8 +19,15 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)hasKey:(NSString *)key;
 + (CGFloat)floatForKey:(NSString *)key def:(CGFloat)def;
 + (NSString *)stringForKey:(NSString *)key def:(nullable NSString *)def;
+/// 数组偏好（菜单拖动排序用）。非数组返回 def。
++ (nullable NSArray *)arrayForKey:(NSString *)key def:(nullable NSArray *)def;
 // HEX 颜色：#RRGGBB / AARRGGBB，解析失败返回 def
 + (nullable UIColor *)colorForKey:(NSString *)key def:(nullable UIColor *)def;
+
+/// ★ 0.9.367：设置首页「启用插件」总开关（key=Enabled，域 com.dev.callassiststatusbar）。
+/// 关闭时整个插件等价于「没装」——%ctor 不安装任何模块。走镜像优先 + CFPreferences 兜底，
+/// 跨进程（MobilePhone / InCallService / 微信）都能读到。默认值与 Root.plist 一致（关闭）。
++ (BOOL)masterEnabled;
 
 @end
 

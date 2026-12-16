@@ -16,6 +16,7 @@
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import "CACPrefs.h"           // ★ 0.9.367：总开关 masterEnabled
 #import "CACController.h"
 #import "CACTimeHook.h"
 #import "CACIconFilter.h"
@@ -28,17 +29,28 @@
 #import "CACCallRecord.h"          // ★ v0.9.170：通话录音（指令端；采集在 root 守护进程）
 #import "CACRecPlayback.h"        // ★ v0.9.174：通话记录详情页内嵌录音播放条
 #import "CACRecordingsTab.h"       // ★ v0.9.184：录音文件列表替换语音留言 Tab
+#import "CACCPUFreq.h"            // ★ v0.9.322：胶囊 CPU MHz 实时估算
+#import "CACBubbleExtra.h"
+
+extern void CACHolidayAlarmInstall(void);        // ★ v0.9.324：胶囊扩展行（长按设置 / 日出日落 / 机型 / 节日…）
 #import "CACSuspendBar.h"         // ★ v0.9.282：悬浮底栏（图标胶囊）+ Tab 显隐
 #import "CACDialerBG.h"          // ★ v0.9.282：拨号键盘页背景（图片/视频）
 #import "CACCallerName.h"        // ★ v0.9.206：来电/去电/最近通话的名字（通讯录优先）
 #import "CACHandsFree.h"         // ★ v0.9.219：免提接听（锁屏滑块 / 解锁黄色键）
 #import "CACWeChatRec.h"       // ★ v0.9.223：微信视频自动录音检测端
 #import "CACRecentsMerge.h"   // ★ v0.9.226：最近通话同号码归纳
-#import "CACVideoRing.h"       // ★ v0.9.232：视频来电锁屏自绘提示
+#import "CACVideoRing.h"
+#import "CACIslandCall.h"    // ★ 0.9.369 上岛适配
+// ★ v0.9.232：视频来电锁屏自绘提示
 #include <sys/time.h>          // ★ v0.9.197：分段打点用 gettimeofday
+#include <sys/sysctl.h>        // ★ 0.9.368：按进程名枚举 PID
+#include <signal.h>
+#include <unistd.h>
+#include <string.h>
 
 
 static NSString *const kCACPrefsNotify = @"com.dev.callassiststatusbar/prefs";
+static BOOL gCACMasterLast = YES;   // ★ 0.9.367：总开关上次值，变化即 respring
 
 /// ★ v0.9.107：设置面板点「测试振动」→ 在这里按当前偏好振一次。
 /// 设置面板是独立进程，直接振没有上下文（也没权限），所以走一条 Darwin 通知。
@@ -48,6 +60,7 @@ static void CACVibTestCallback(CFNotificationCenterRef center,
                                const void *object,
                                CFDictionaryRef userInfo) {
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    if (![CACPrefs masterEnabled]) return;   // ★ 0.9.367：总开关关 = 没装，测试也不响应
     CACVibrationPlayNow();
 }
 
@@ -58,7 +71,40 @@ static void CACT9ReloadCallback(CFNotificationCenterRef center,
                                 const void *object,
                                 CFDictionaryRef userInfo) {
     (void)center; (void)observer; (void)name; (void)object; (void)userInfo;
+    if (![CACPrefs masterEnabled]) return;   // ★ 0.9.367：总开关关 = 没装
     CACT9ReloadIndex();
+}
+
+/// ★ 0.9.368：杀掉所有被本插件注入的进程（SpringBoard 自己除外）。
+///   根因：Filter 白名单里 MobilePhone / InCallService / Preferences / MobileSMS 等
+///   都是独立进程，SpringBoard 的 respring 不会重启它们 —— 它们内存里的旧 dylib
+///   还挂着全部 hook，所以关掉总开关后「最近通话还是归纳成一条」。
+///   只有把这些进程也杀掉，它们被系统重新拉起时 %ctor 才会按新总开关重新决策。
+static void CACKillInjectedHosts(void) {
+    static const char *const kHosts[] = {
+        "MobilePhone", "InCallService", "Preferences", "MobileSMS",
+        "MobileAddressBook", "MobileSlideshow", "BusinessChatViewService",
+        "CallHistorySyncHelper", "imagent", "WeChat",
+        NULL
+    };
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
+    size_t size = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0) return;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(size);
+    if (!procs) return;
+    if (sysctl(mib, 4, procs, &size, NULL, 0) != 0) { free(procs); return; }
+    size_t count = size / sizeof(struct kinfo_proc);
+    for (size_t i = 0; i < count; i++) {
+        const char *name = procs[i].kp_proc.p_comm;
+        if (!name) continue;
+        for (int j = 0; kHosts[j] != NULL; j++) {
+            if (strcmp(name, kHosts[j]) != 0) continue;
+            pid_t pid = procs[i].kp_proc.p_pid;
+            if (pid > 0 && pid != getpid()) kill(pid, SIGKILL);
+            break;
+        }
+    }
+    free(procs);
 }
 
 /// ★ v0.9.117：设置面板右上角「注销」。
@@ -82,6 +128,36 @@ static void CACPrefsChangedCallback(CFNotificationCenterRef center,
                                     CFStringRef name,
                                     const void *object,
                                     CFDictionaryRef userInfo) {
+    // ★ 0.9.367：总开关是真正的总闸 —— 任何变化都用 respring 让 %ctor 重新决定装不装。
+    //   关掉 → 新进程 %ctor 读到关闭 → 一个 hook 都不装（完全等同没装插件）；
+    //   打开 → 新进程全装。只在 SpringBoard 做，避免多进程同时 exit。
+    BOOL masterNow = [CACPrefs masterEnabled];
+    if (masterNow != gCACMasterLast) {
+        gCACMasterLast = masterNow;
+        if (CACSharedProcessIsSpringBoard()) {
+            // ★ 0.9.369：关总开关的瞬间先给录音 daemon 发 stop，别等通话自然结束。
+            //   daemon 独立进程，dylib 一停就再没人发 stop，否则它会一直录下去。
+            if (!masterNow) {
+                @try {
+                    NSDictionary *stopCmd = @{ @"action": @"stop",
+                                               @"ts": @([[NSDate date] timeIntervalSince1970]) };
+                    [stopCmd writeToFile:@"/var/mobile/Library/CallAssist/rec_cmd.plist" atomically:YES];
+                    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                        CFSTR("com.dev.callassiststatusbar.reccmd.stop"), NULL, NULL, YES);
+                } @catch (NSException *e) {}
+            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                // ★ 0.9.368：只 respring SpringBoard 不够 —— MobilePhone / InCallService /
+                //   Preferences 等进程仍带着旧 hook 在跑（典型症状：总开关关了，
+                //   最近通话还是被归纳成一条）。必须逐个杀掉让它们重启后重新决策。
+                CACKillInjectedHosts();
+                exit(0);
+            });
+        }
+        return;
+    }
+    if (!masterNow) return;   // 总开关关着：hook 本就没装，不必再转发偏好变更
     // ★ v0.9.134：Darwin 通知的 userInfo 不跨进程（接收方拿到恒为 NULL，
     //   v0.9.131~133 靠「通知带值」的整条链路从未生效过 —— 真机实锤）。
     //   state 通道：设置面板写 → 各进程从 state 同步。
@@ -106,6 +182,27 @@ static void CACPrefsChangedCallback(CFNotificationCenterRef center,
     @try {
         CACRecentsMergeHandlePrefsChanged(); // ★ v0.9.226：归纳开关关掉→立刻还原原生列表
     } @catch (NSException *e) {}
+}
+
+/// ★ 0.9.367： Darwin 通知监听集中注册 —— 必须早于总开关 gate。
+///   总开关关闭时同样注册：这样用户在设置里重新打开开关，dylib 能收到通知并 respring 唤醒。
+static void CACRegisterNotifications(void) {
+    CFNotificationCenterRef nc = CFNotificationCenterGetDarwinNotifyCenter();
+    CFNotificationCenterAddObserver(nc, NULL, &CACPrefsChangedCallback,
+                                    (__bridge CFStringRef)kCACPrefsNotify,
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
+    CFNotificationCenterAddObserver(nc, NULL, &CACRespringCallback,
+                                    CFSTR("com.dev.callassiststatusbar.respring"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(nc, NULL, &CACT9ReloadCallback,
+                                    CFSTR("com.dev.callassiststatusbar.t9reload"),
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
+    CFNotificationCenterAddObserver(nc, NULL, &CACVibTestCallback,
+                                    CFSTR("com.dev.callassiststatusbar.vibtest"),
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
+    CFNotificationCenterAddObserver(nc, NULL, &CACPrefsChangedCallback,
+                                    CFSTR("com.apple.UIKit.preferencesChanged"),
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
 }
 
 // ★ v0.9.197 诊断：%ctor 分段打点（毫秒时间戳）。
@@ -160,6 +257,17 @@ static void CACStep(const char *tag) {
         //   判据见 CACSharedIsAppHostProcess()：只认 `*.app`（SpringBoard.app / 各 App）。
         if (!CACSharedIsAppHostProcess()) return;
 
+        // ★ 0.9.367：通知监听先注册（早于总开关 gate，关掉时也能被「重新打开」唤醒）。
+        CACRegisterNotifications();
+
+        // ★ 0.9.367 总开关 gate —— 关掉时一个 hook / 定时器 / 悬浮窗都不装，
+        //   完全等价于「这个插件根本没装」。打开时所有模块照常安装。
+        gCACMasterLast = [CACPrefs masterEnabled];
+        if (!gCACMasterLast) {
+            CACStep("03b-master-off: nothing installed");
+            return;
+        }
+
         // ★ v0.9.225：微信进程只装「微信通话录音检测」，必须在这里就早退。
         //   v0.9.224 的早退放在 CACCrash/CACCallRecord/CACCallerName 之后，
         //   真机 cac-caller.log 实锤微信进程仍被接管 TUCall.displayName ——
@@ -189,6 +297,8 @@ static void CACStep(const char *tag) {
         //   官方原版不接管视频来电界面，系统/微信自己的锁屏与解锁提示是正常的；
         //   自绘卡只在偏好显式写 videoRingUI=1 时才会安装。
         @try { CACVideoRingInstall(); } @catch (NSException *e) {}
+        // ★ 0.9.369：上岛适配（islandCallUI=1 时普通来电弹灵动岛卡 + 静音/免提接听）
+        @try { CACIslandCallInstall(); } @catch (NSException *e) {}
         // ★ v0.9.198：通话界面录音按钮（替换 FaceTime）—— 只在 InCallService 进程真正启动
         @try { CACRecInCallUIInstall(); } @catch (NSException *e) {}
         // ★ v0.9.219：免提接听（锁屏滑块 / 解锁黄色键）—— 只在 InCallService 进程真正启动
@@ -251,40 +361,14 @@ static void CACStep(const char *tag) {
             @try { CACT9SeedMasterState(); } @catch (NSException *e) {}
         }
 
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL,
-                                        &CACPrefsChangedCallback,
-                                        (__bridge CFStringRef)kCACPrefsNotify,
-                                        NULL,
-                                        CFNotificationSuspensionBehaviorCoalesce);
+        // ★ v0.9.322：让胶囊 CPU 行的 MHz 实时变化（只 SpringBoard 生效，内部自带进程判定）
+        @try { CACCPUFreqInstallWhenReady(); } @catch (NSException *e) {}
 
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL,
-                                        &CACRespringCallback,
-                                        CFSTR("com.dev.callassiststatusbar.respring"),
-                                        NULL,
-                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        // ★ v0.9.324：胶囊扩展行（长按开设置 + 几何采样，只 SpringBoard 生效）
+        @try { CACBubbleExtraInstallWhenReady(); } @catch (NSException *e) {}
 
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL,
-                                        &CACT9ReloadCallback,
-                                        CFSTR("com.dev.callassiststatusbar.t9reload"),
-                                        NULL,
-                                        CFNotificationSuspensionBehaviorCoalesce);
-
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL,
-                                        &CACVibTestCallback,
-                                        CFSTR("com.dev.callassiststatusbar.vibtest"),
-                                        NULL,
-                                        CFNotificationSuspensionBehaviorCoalesce);
-
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL,
-                                        &CACPrefsChangedCallback,
-                                        CFSTR("com.apple.UIKit.preferencesChanged"),
-                                        NULL,
-                                        CFNotificationSuspensionBehaviorCoalesce);
+        // ★ 0.9.362：纪念日 / 考试 到点提醒（含闹钟响铃，只 SpringBoard 生效）
+        @try { CACHolidayAlarmInstall(); } @catch (NSException *e) {}
 
         CACStep("13-ctor-done");
 

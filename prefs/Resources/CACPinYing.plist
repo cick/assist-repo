@@ -277,7 +277,7 @@
 		</dict>
 		<dict>
 			<key>MinimumValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
@@ -285,7 +285,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>0.35</real>
+			<real>0.34999999999999998</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -293,9 +293,9 @@
 			<key>label</key>
 			<string>玻璃通透度</string>
 			<key>max</key>
-			<real>0.85</real>
+			<real>0.84999999999999998</real>
 			<key>min</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
@@ -765,7 +765,7 @@
 		</dict>
 		<dict>
 			<key>MinimumValue</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>PostNotification</key>
 			<string>com.dev.callassiststatusbar/prefs</string>
 			<key>Type</key>
@@ -773,7 +773,7 @@
 			<key>cellClass</key>
 			<string>CACSliderCell</string>
 			<key>default</key>
-			<real>0.35</real>
+			<real>0.34999999999999998</real>
 			<key>defaults</key>
 			<string>com.dev.callassiststatusbar</string>
 			<key>key</key>
@@ -781,9 +781,9 @@
 			<key>label</key>
 			<string>玻璃通透度</string>
 			<key>max</key>
-			<real>0.85</real>
+			<real>0.84999999999999998</real>
 			<key>min</key>
-			<real>0.1</real>
+			<real>0.10000000000000001</real>
 			<key>showValue</key>
 			<true/>
 			<key>stepValue</key>
