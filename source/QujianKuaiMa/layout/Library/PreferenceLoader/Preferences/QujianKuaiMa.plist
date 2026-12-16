@@ -29,6 +29,20 @@
 			<key>defaults</key>
 			<string>com.assitdev.qujiankuaima</string>
 			<key>key</key>
+			<string>masterEnabled</string>
+			<key>default</key>
+			<true/>
+			<key>label</key>
+			<string>总开关</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
 			<string>bubbleEnabled</string>
 			<key>default</key>
 			<true/>
@@ -67,6 +81,90 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>dockEnabled</string>
+			<key>default</key>
+			<false/>
+			<key>label</key>
+			<string>竖条霓虹悬浮</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>floatMenu</string>
+			<key>default</key>
+			<true/>
+			<key>label</key>
+			<string>显示悬浮菜单</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>hiveAuto</string>
+			<key>default</key>
+			<true/>
+			<key>label</key>
+			<string>待取自动取详情</string>
+			<key>footerText</key>
+			<string>收到无码提醒时自动拉起菜鸟 / 丰巢补取取件码；不需要就关掉。</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>bubbleOpacity</string>
+			<key>label</key>
+			<string>悬浮球透明度</string>
+			<key>min</key>
+			<real>0.35</real>
+			<key>max</key>
+			<real>1.0</real>
+			<key>default</key>
+			<real>0.92</real>
+			<key>showValue</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>dockOpacity</string>
+			<key>label</key>
+			<string>竖条透明度</string>
+			<key>min</key>
+			<real>0.35</real>
+			<key>max</key>
+			<real>1.0</real>
+			<key>default</key>
+			<real>0.92</real>
+			<key>showValue</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSEditTextCell</string>
 			<key>defaults</key>
 			<string>com.assitdev.qujiankuaima</string>
@@ -76,6 +174,8 @@
 			<string>保留天数</string>
 			<key>placeholder</key>
 			<string>7</string>
+			<key>keyboard</key>
+			<string>numbers</string>
 			<key>PostNotification</key>
 			<string>com.assitdev.qujiankuaima.prefsChanged</string>
 		</dict>
@@ -140,6 +240,20 @@
 			<string>京东身份码</string>
 			<key>placeholder</key>
 			<string>openapp.jdmobile://</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_id_cainiao</string>
+			<key>label</key>
+			<string>菜鸟身份码</string>
+			<key>placeholder</key>
+			<string>cainiao://desktop/station_code</string>
 			<key>PostNotification</key>
 			<string>com.assitdev.qujiankuaima.prefsChanged</string>
 		</dict>
@@ -237,15 +351,107 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_q_douyin_lite</string>
+			<key>label</key>
+			<string>抖音极速版待取</string>
+			<key>placeholder</key>
+			<string>snssdk2329://</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_q_xhs</string>
+			<key>label</key>
+			<string>小红书待取</string>
+			<key>placeholder</key>
+			<string>xhsdiscover://</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_q_meituan</string>
+			<key>label</key>
+			<string>美团取餐</string>
+			<key>placeholder</key>
+			<string>imeituan://</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_q_eleme</string>
+			<key>label</key>
+			<string>饿了么取餐</string>
+			<key>placeholder</key>
+			<string>eleme://</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>扫码入口链接</string>
+			<key>footerText</key>
+			<string>本机扫码走 App 内摄像头，无需配置。以下两个是拉起第三方 App 扫码页的深链，留空即使用默认值，多候选可用 || 分隔。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_s_cainiao</string>
+			<key>label</key>
+			<string>菜鸟扫码</string>
+			<key>placeholder</key>
+			<string>cainiao://desktop/scan</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.assitdev.qujiankuaima</string>
+			<key>key</key>
+			<string>url_s_fcbox</string>
+			<key>label</key>
+			<string>丰巢扫码</string>
+			<key>placeholder</key>
+			<string>hiveconsumer://system/controlcenter/scan</string>
+			<key>PostNotification</key>
+			<string>com.assitdev.qujiankuaima.prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>关于</string>
 			<key>footerText</key>
-			<string>取件快码 Assit v3.0.0 · Author AssitDev
+			<string>取件快码 Assit v3.5.6 · Author AssitDev
 
-桌面「取件快码」App 是主入口（三个 Tab：查件 / 取件码 / 自检）。
-若桌面图标没出现，v3.0.0 的安装脚本已执行 uicache -a；仍不行请在 Dopamine → 设置 → 操作 →「刷新越狱应用」，或终端以 root 执行 uicache -a &amp;&amp; killall -9 SpringBoard。
-App 的「自检」Tab 会显示安装日志。悬浮球面板不依赖桌面图标。</string>
+App 五个 Tab：查件 / 取件 / 在途 / 设置 / 自检。抓到的短信与配送通知统一收进「取件」清单，运单号自动进「在途」。
+数据只写本机 plist，不联网、不上传。
+悬浮球由注入 SpringBoard 的插件显示，点开就是清单；这里的开关改动会通过 Darwin 通知即时同步，无需注销。</string>
 		</dict>
 	</array>
 </dict>

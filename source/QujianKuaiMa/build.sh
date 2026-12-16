@@ -13,12 +13,15 @@ SCHEME="${1:-rootless}"
 
 # 本机 theos 没有内置 roothide scheme 模块，用项目自带的 mod/roothide 补上；
 # 若你装的是官方 roothide/theos，则不需要 THEOS_MODULE_PATH，命令会自动兼容。
-restore_control=0
+#
+# 3.1.3：control 不再用「备份 → 覆盖 → trap 恢复」的写法。
+# 那种写法一旦构建被 Ctrl-C 打断，control 就残留成 roothide 版本，
+# 下一次无根构建会直接产出包名/架构都错的包（3.1.2 就踩过）。
+# 现在固定两份源文件，每次构建开头无条件写成对应版本。
 if [ "$SCHEME" = "roothide" ]; then
-  cp control /tmp/qkm.control.rootless.$$
   cp control.roothide control
-  restore_control=1
-  trap 'mv /tmp/qkm.control.rootless.$$ "$(pwd)/control"' EXIT
+else
+  cp control.rootless control
 fi
 
 make clean >/dev/null 2>&1 || true
@@ -39,7 +42,6 @@ echo "== 产物 =="
 ls -lh packages/*.deb | tail -5
 echo
 echo "把对应 .deb 放进源的 debs/ 目录后运行 python3 gen_repo.py 即可发布。"
-if [ "$restore_control" = "1" ]; then
-  mv /tmp/qkm.control.rootless.$$ control
-  trap - EXIT
-fi
+# deb 已经打包完成，control 恢复成无根版作为仓库默认值，
+# 避免构建 roothide 后仓库里的 control 一直显示成隐根包名。
+cp control.rootless control

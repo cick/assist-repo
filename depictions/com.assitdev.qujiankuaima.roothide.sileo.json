@@ -10,13 +10,13 @@
       "views": [
         {
           "class": "DepictionSubheaderView",
-          "title": "1.0 抓码 + 2.0 查件 · 合并版",
+          "title": "抓码 + 查件 + 在途 · 3.5.7",
           "useBoldText": true,
           "useBottomMargin": true
         },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "**1.0 抓码清单 + 2.0 查件面板，合并成一个包。**\n\n桌面 App 三个 Tab：**查件**（三个身份码 / 六个查件入口）、**取件码**（通知自动抓码、归类去重、复制 / 已取 / 删除 / 搜索 / 剪贴板识别）、**自检**（注入状态与 uicache 安装日志）。\n\nv3.0.0 同时修复了桌面图标不显示：安装脚本改为 `uicache -a` 全量重建 + `uicache -p` 单包注册，并补全 App 注册元数据。悬浮球点击直接展开内置面板，不再依赖桌面图标。\n\n> **这是 roothide 隐根专用包**（`iphoneos-arm64e`）。无根用户请改装标准包「取件快码 Assit」。",
+          "markdown": "**3.5.7：抓码 + 查件 + 在途。**\n\n桌面 App 四个 Tab（查件 / 取件 / 在途 / 设置）：通知自动抓码并归类，待取件推送自动进菜鸟 / 丰巢读订单详情回填取件码、柜机、格口、运单号、派件员；在途轨迹查询与快递100 假快递清理；设置页多主题、开关即时生效。\n\n**1.0 抓码清单 + 2.0 查件面板，合并成一个包。**\n\n桌面 App 三个 Tab：**查件**（三个身份码 / 六个查件入口）、**取件码**（通知自动抓码、归类去重、复制 / 已取 / 删除 / 搜索 / 剪贴板识别）、**自检**（注入状态与 uicache 安装日志）。\n\nv3.0.0 同时修复了桌面图标不显示：安装脚本改为 `uicache -a` 全量重建 + `uicache -p` 单包注册，并补全 App 注册元数据。悬浮球点击直接展开内置面板，不再依赖桌面图标。\n\n> **这是 roothide 隐根专用包**（`iphoneos-arm64e`）。无根用户请改装标准包「取件快码 Assit」。",
           "useRawFormat": true
         },
         {
@@ -57,7 +57,7 @@
         },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "1. Sileo 刷新源 → 升级到 **3.0.0**，安装脚本自动 `uicache -a` 并 Respring\n2. 桌面出现绿色「码」图标，点开是三个 Tab\n3. 收到含取件码的通知会自动进「取件码」；也可手动添加 / 剪贴板识别\n4. 悬浮球点一下直接展开内置面板（不依赖图标注册）",
+          "markdown": "1. Sileo 刷新源 → 升级到 **3.5.7**，安装脚本自动 `uicache -a` 并 Respring\n2. 桌面出现绿色「码」图标，点开是三个 Tab\n3. 收到含取件码的通知会自动进「取件码」；也可手动添加 / 剪贴板识别\n4. 悬浮球点一下直接展开内置面板（不依赖图标注册）",
           "useRawFormat": true
         },
         {
@@ -66,7 +66,7 @@
         },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "**确认升级成功**：Sileo 已安装里版本应为 `3.0.0`。\n\n**刷新注册**：Dopamine → 设置 → 操作 →「**刷新越狱应用**」，再点「重启 SpringBoard」。这是 rootless 图标消失时官方给的动作，等价于 `uicache -a`。\n\n**终端手动**（root）：`uicache -a && killall -9 SpringBoard`，App 自检页可一键复制。\n\n**看日志**：App 的「自检」Tab 会显示安装脚本每一步返回码；若显示 `uicache NOT FOUND`，说明环境里找不到 uicache，需手动刷新。\n\n> 桌面图标即便始终不出现，悬浮球面板与 iOS 设置页仍可用 —— 这一版不再把功能押在图标上。",
+          "markdown": "**确认升级成功**：Sileo 已安装里版本应为 `3.5.7`。\n\n**刷新注册**：Dopamine → 设置 → 操作 →「**刷新越狱应用**」，再点「重启 SpringBoard」。这是 rootless 图标消失时官方给的动作，等价于 `uicache -a`。\n\n**终端手动**（root）：`uicache -a && killall -9 SpringBoard`，App 自检页可一键复制。\n\n**看日志**：App 的「自检」Tab 会显示安装脚本每一步返回码；若显示 `uicache NOT FOUND`，说明环境里找不到 uicache，需手动刷新。\n\n> 桌面图标即便始终不出现，悬浮球面板与 iOS 设置页仍可用 —— 这一版不再把功能押在图标上。",
           "useRawFormat": true
         },
         {
@@ -84,7 +84,7 @@
         {
           "class": "DepictionTableTextView",
           "title": "版本",
-          "text": "3.0.0"
+          "text": "3.5.7"
         },
         {
           "class": "DepictionTableTextView",
@@ -109,13 +109,13 @@
       "views": [
         {
           "class": "DepictionSubheaderView",
-          "title": "3.0.0（roothide）",
+          "title": "3.5.7（roothide）",
           "useBoldText": true,
           "useBottomMargin": true
         },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "### 3.0.0\n\n- **合并 1.0 + 2.0**：抓码清单与查件面板合进同一个包，桌面 App 三个 Tab（查件 / 取件码 / 自检）\n- **修复桌面图标不显示**：postinst 增加 `uicache -a` 全量重建（Dopamine 官方动作）、多路径查找 uicache、全程写安装日志；Info.plist 补 `CFBundleSupportedPlatforms` 与构建元数据\n- 新增「自检」Tab：注入状态 + 安装日志 + 一键复制手动修复命令\n- 悬浮球改为点击展开**内置面板**（待取码 + 九个入口），不再依赖桌面 App 是否注册成功\n- 通知抓码改用 Objective-C runtime swizzle，dylib **不再链接 CydiaSubstrate**，减少注入失败点\n- App 与 SpringBoard 共用同一份 plist，Darwin 通知即时同步\n- 新增第三张界面示意图；设置页补抓码开关 / 保留天数 / 自定义关键词\n\n---\n\n### 2.0.0 / 1.0.x\n\n2.0.0 按原帖截图做查件面板（桌面 App 主入口）；1.0.x 为通知抓码方向。两者已被 3.0.0 合并取代。",
+          "markdown": "### 3.5.7\n\n- 设置页独立 Tab + 三套配色主题 + 开关即时生效\n- 取件码卡片支持拨号 / 运单号复制，详情展示柜机 / 格口 / 入柜时间 / 派件员\n- 待取件通知自动进菜鸟 / 丰巢读订单详情接口补全取件码\n- 在途轨迹查询与快递100 假快递清理\n- 抖音极速版探针（只读网页正文，在途采集实验性）\n\n### 3.0.0\n\n- **合并 1.0 + 2.0**：抓码清单与查件面板合进同一个包，桌面 App 三个 Tab（查件 / 取件码 / 自检）\n- **修复桌面图标不显示**：postinst 增加 `uicache -a` 全量重建（Dopamine 官方动作）、多路径查找 uicache、全程写安装日志；Info.plist 补 `CFBundleSupportedPlatforms` 与构建元数据\n- 新增「自检」Tab：注入状态 + 安装日志 + 一键复制手动修复命令\n- 悬浮球改为点击展开**内置面板**（待取码 + 九个入口），不再依赖桌面 App 是否注册成功\n- 通知抓码改用 Objective-C runtime swizzle，dylib **不再链接 CydiaSubstrate**，减少注入失败点\n- App 与 SpringBoard 共用同一份 plist，Darwin 通知即时同步\n- 新增第三张界面示意图；设置页补抓码开关 / 保留天数 / 自定义关键词\n\n---\n\n### 2.0.0 / 1.0.x\n\n2.0.0 按原帖截图做查件面板（桌面 App 主入口）；1.0.x 为通知抓码方向。两者已被 3.0.0 合并取代。",
           "useRawFormat": true
         }
       ]

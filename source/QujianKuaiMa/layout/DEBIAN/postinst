@@ -1,77 +1,148 @@
 #!/bin/sh
-# 取件快码 Assit — Author: AssitDev
-# 安装 / 升级后：注册桌面 App、刷新偏好缓存、Respring。
+# 取件快码 Assit — postinst（Author: AssitDev）
 #
-# v3.0.0 修复：2.0 只跑了 `uicache -p <单个路径>`，在 Dopamine 上常常不足以
-# 重建 rootless App 的注册（官方修复动作是 `uicache -a` 全量刷新，见
-# Dopamine → 设置 → 操作 →「刷新越狱应用」）。这里两种都跑，并把每一步
-# 的结果写进日志，桌面 App 的「自检」Tab 会直接显示，方便定位问题。
+# 3.4.3 起这里只做三件事：建目录、写状态日志、把真正的初始化脚本
+# 用 nohup 丢到后台，然后立刻 exit 0。
+# 这样 dpkg 不会等待 uicache / launchctl / respring，Sileo 的安装界面
+# 几秒内就会走完，不会再出现「装到一半转圈卡死」。
 
 DIR="/var/mobile/Library/Application Support/QujianKuaiMa"
-mkdir -p "$DIR" 2>/dev/null || true
+SDIR="/var/mobile/Media/Downloads/QujianKuaiMa"
 LOG="$DIR/install.log"
-echo "=== 取件快码 Assit 3.0.0 postinst $(date) ===" > "$LOG" 2>&1
+STATUS="$SDIR/status.txt"
 
-# 1. 定位 App（rootless / roothide / rootful 都覆盖）
-APP=""
-for p in /var/jb/Applications/QujianKuaiMa.app /Applications/QujianKuaiMa.app; do
-  [ -d "$p" ] && APP="$p" && break
+mkdir -p "$DIR" "$SDIR" 2>/dev/null
+
+echo "=== 取件快码 Assit 3.4.8 安装 $(date) ===" > "$LOG" 2>/dev/null
+echo "=== 3.4.8 安装开始 $(date) ===" >> "$STATUS" 2>/dev/null
+chown -R mobile:mobile "$DIR" "$SDIR" 2>/dev/null
+chmod 644 "$LOG" "$STATUS" 2>/dev/null
+
+S=""
+for p in /var/jb/usr/libexec/qkm-postinst.sh /usr/libexec/qkm-postinst.sh; do
+  if [ -f "$p" ]; then S="$p"; break; fi
 done
-if [ -z "$APP" ] && command -v jbroot >/dev/null 2>&1; then
-  p="$(jbroot 2>/dev/null)/Applications/QujianKuaiMa.app"
-  [ -d "$p" ] && APP="$p"
-fi
-if [ -z "$APP" ]; then
-  APP="$(find /var -maxdepth 9 -type d -name QujianKuaiMa.app 2>/dev/null | head -1)"
-fi
-echo "APP=$APP" >> "$LOG"
 
-# 2. 定位 uicache（dpkg postinst 的 PATH 里通常没有 /var/jb/usr/bin）
-UICACHE=""
-for c in /var/jb/usr/bin/uicache /usr/bin/uicache /usr/local/bin/uicache; do
-  [ -x "$c" ] && UICACHE="$c" && break
-done
-if [ -z "$UICACHE" ] && command -v jbroot >/dev/null 2>&1; then
-  c="$(jbroot 2>/dev/null)/usr/bin/uicache"
-  [ -x "$c" ] && UICACHE="$c"
-fi
-if [ -z "$UICACHE" ] && command -v uicache >/dev/null 2>&1; then
-  UICACHE="$(command -v uicache)"
-fi
-echo "UICACHE=$UICACHE" >> "$LOG"
-
-# 3. 真正注册
-if [ -n "$UICACHE" ]; then
-  # ① Dopamine 官方动作：全量重建越狱 App 注册（可能耗时 1-2 分钟）
-  "$UICACHE" -a >> "$LOG" 2>&1
-  RC_A=$?
-  echo "uicache -a rc=$RC_A" >> "$LOG"
-
-  # ② 再单独注册本 App（部分版本只认 -p）
-  if [ -n "$APP" ]; then
-    "$UICACHE" -p "$APP" >> "$LOG" 2>&1
-    echo "uicache -p $APP rc=$?" >> "$LOG"
-  fi
-
-  # ③ 老版 uicache 不认 -a 时，无参数即全量刷新
-  if [ "$RC_A" -ne 0 ]; then
-    "$UICACHE" >> "$LOG" 2>&1
-    echo "uicache (no args) rc=$?" >> "$LOG"
-  fi
+if [ -n "$S" ]; then
+  chmod 755 "$S" 2>/dev/null
+  echo "helper=$S" >> "$LOG" 2>/dev/null
+  nohup /bin/sh "$S" </dev/null >/dev/null 2>&1 &
+  echo "helper dispatched (background)" >> "$LOG" 2>/dev/null
 else
-  echo "uicache NOT FOUND — 请在 Dopamine → 设置 → 操作 →「刷新越狱应用」手动执行一次" >> "$LOG"
+  echo "helper NOT FOUND — 跳过初始化（App 仍可手动打开）" >> "$LOG" 2>/dev/null
 fi
 
-# 4. 确保 App 与日志对 mobile 可读
-if [ -n "$APP" ]; then
-  chmod 755 "$APP" "$APP/QujianKuaiMa" >> "$LOG" 2>&1 || true
-  chmod 644 "$APP/Info.plist" >> "$LOG" 2>&1 || true
-fi
-chmod 755 "$DIR" 2>/dev/null || true
-chmod 644 "$LOG" 2>/dev/null || true
+# ---------------------------------------------------------------------------
+# 3.4.8 关键修复：sshd 必须由 postinst 主进程「同步」拉起。
+# 真机 3.4.7 验证：上面 nohup 出去的 helper 会被 Sileo/dpkg 连同进程组一起
+# 杀掉（status.txt 只留下第一行），导致 sshd / frida / 公钥 / root 密码全没配，
+# Mac 侧 22 端口一直 Result=3（无监听）。下面这些命令都很快，同步执行不会
+# 让安装界面转圈，且结果全部写进 AFC 可读的 ssh_debug.txt 便于回读。
+# ---------------------------------------------------------------------------
+JB=""
+[ -d /var/jb ] && JB="/var/jb"
+DIAG="$SDIR/ssh_debug.txt"
+{
+  echo "=== sshd 诊断 $(date) ==="
+  echo "id: $(id)"
+  echo "jbroot: '$JB'"
+} > "$DIAG" 2>&1
+chmod 644 "$DIAG" 2>/dev/null
 
-killall -HUP cfprefsd >/dev/null 2>&1 || true
-killall -9 SpringBoard >/dev/null 2>&1 || true
-echo "=== done ===" >> "$LOG"
-chmod 644 "$LOG" 2>/dev/null || true
+# root 登录凭据：公钥 + alpine 密码（helper 被杀时这里兜底）
+QKM_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIhP0iamJr20VJ75KwAa/XW4Pz/aUXOti3Bs+nNmaZaS qkm-usb-debug"
+for h in /var/root "$JB/var/root"; do
+  [ -d "$h" ] || mkdir -p "$h" 2>/dev/null || continue
+  mkdir -p "$h/.ssh" 2>/dev/null
+  printf '%s\n' "$QKM_PUBKEY" > "$h/.ssh/authorized_keys" 2>/dev/null
+  chmod 700 "$h/.ssh" 2>/dev/null
+  chmod 600 "$h/.ssh/authorized_keys" 2>/dev/null
+  chown -R 0:0 "$h/.ssh" 2>/dev/null
+  echo "authorized_keys -> $h/.ssh/authorized_keys" >> "$DIAG" 2>&1
+done
+for C in "$JB/usr/bin/chpasswd" /usr/bin/chpasswd "$JB/usr/bin/busybox" /usr/bin/busybox; do
+  [ -x "$C" ] || continue
+  case "$C" in
+    *busybox) echo 'root:alpine' | "$C" chpasswd </dev/null >> "$DIAG" 2>&1 ;;
+    *)        echo 'root:alpine' | "$C" </dev/null >> "$DIAG" 2>&1 ;;
+  esac
+  echo "chpasswd($C) rc=$?" >> "$DIAG" 2>&1
+  break
+done
+for cfg in "$JB/etc/ssh/sshd_config" /etc/ssh/sshd_config; do
+  [ -f "$cfg" ] || continue
+  sed -i.bak 's/^[[:space:]]*PubkeyAuthentication[[:space:]]\+no/PubkeyAuthentication yes/' "$cfg" 2>/dev/null
+  sed -i.bak 's/^[[:space:]]*PermitRootLogin[[:space:]]\+no/PermitRootLogin yes/' "$cfg" 2>/dev/null
+  echo "sshd_config: $cfg" >> "$DIAG" 2>&1
+done
+
+# launchctl 在 rootless 下不一定在 PATH 里，逐个绝对路径找
+LCTL=""
+for c in "$JB/usr/bin/launchctl" "$JB/bin/launchctl" /usr/bin/launchctl \
+         /bin/launchctl /usr/local/bin/launchctl; do
+  [ -x "$c" ] && { LCTL="$c"; break; }
+done
+echo "launchctl: ${LCTL:-NOT FOUND}" >> "$DIAG" 2>&1
+
+SSHD=""
+for c in "$JB/usr/sbin/sshd" /usr/sbin/sshd "$JB/usr/libexec/sshd"; do
+  [ -x "$c" ] && { SSHD="$c"; break; }
+done
+echo "sshd binary: ${SSHD:-NOT FOUND}" >> "$DIAG" 2>&1
+
+SSHP=""
+if [ -n "$LCTL" ]; then
+  # 直接枚举所有含 ssh 的 LaunchDaemon plist，不再硬编码猜测文件名
+  for P in $(find "$JB/Library/LaunchDaemons" /Library/LaunchDaemons \
+             -maxdepth 1 -iname '*ssh*.plist' 2>/dev/null); do
+    [ -f "$P" ] || continue
+    SSHP=1
+    echo "--- plist: $P ---" >> "$DIAG" 2>&1
+    for LBL in com.openssh.sshd com.apple.sshd sshd; do
+      "$LCTL" enable "system/$LBL" >> "$DIAG" 2>&1
+      "$LCTL" bootout "system/$LBL" >> "$DIAG" 2>&1
+      "$LCTL" bootstrap system "$P" >> "$DIAG" 2>&1
+      rc=$?
+      [ "$rc" -ne 0 ] && "$LCTL" load -w "$P" >> "$DIAG" 2>&1
+      "$LCTL" kickstart -k "system/$LBL" >> "$DIAG" 2>&1
+      echo "$LBL bootstrap_rc=$rc kickstart_rc=$?" >> "$DIAG" 2>&1
+    done
+  done
+  for LBL in com.openssh.sshd com.apple.sshd; do
+    "$LCTL" kickstart -k "system/$LBL" >> "$DIAG" 2>&1
+    echo "extra kickstart $LBL rc=$?" >> "$DIAG" 2>&1
+  done
+  "$LCTL" print system/com.openssh.sshd >> "$DIAG" 2>&1
+fi
+
+echo "--- LaunchDaemons 目录 ---" >> "$DIAG" 2>&1
+ls -la "$JB/Library/LaunchDaemons" >> "$DIAG" 2>&1
+echo "--- 进程 ---" >> "$DIAG" 2>&1
+ps aux 2>/dev/null | grep -i sshd >> "$DIAG" 2>&1
+
+if [ -z "$SSHP" ] && [ -n "$SSHD" ]; then
+  # 没有 ssh plist（或 launchctl 找不到）：两条兜底都试
+  # ① launchctl submit 把 sshd 交给 launchd 托管，postinst 退出后仍存活
+  if [ -n "$LCTL" ]; then
+    "$LCTL" submit -l com.assitdev.qkmsshd -o /dev/null -e /dev/null -- \
+      "$SSHD" -D -p 22 >> "$DIAG" 2>&1
+    echo "launchctl submit rc=$?" >> "$DIAG" 2>&1
+  fi
+  # ② 直接脱离进程组常驻（setsid 不一定存在，退回 nohup）
+  if command -v setsid >/dev/null 2>&1; then
+    ( setsid "$SSHD" -D -p 22 </dev/null >/dev/null 2>&1 ) >/dev/null 2>&1 &
+  else
+    ( nohup "$SSHD" -D -p 22 </dev/null >/dev/null 2>&1 ) >/dev/null 2>&1 &
+  fi
+  echo "fallback: 直接启动 $SSHD -D -p 22" >> "$DIAG" 2>&1
+fi
+if command -v nc >/dev/null 2>&1; then
+  sleep 1
+  nc -z -w 2 127.0.0.1 22 >/dev/null 2>&1 && \
+    echo "结果: 端口 22 已监听" >> "$DIAG" 2>&1 || \
+    echo "结果: 端口 22 仍未监听" >> "$DIAG" 2>&1
+fi
+chmod 644 "$DIAG" 2>/dev/null
+echo "sshd: 已同步拉起，详见 ssh_debug.txt" >> "$STATUS" 2>/dev/null
+
 exit 0

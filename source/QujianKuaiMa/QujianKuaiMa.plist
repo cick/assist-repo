@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "com.apple.springboard" ); }; }
+{ Filter = { Bundles = ( "com.apple.springboard", "com.cainiao.cnwireless", "com.cainiao.guoguo", "com.fcbox.hiveconsumer", "com.ss.iphone.ugc.aweme.lite", "com.ss.iphone.ugc.Aweme" ); }; }

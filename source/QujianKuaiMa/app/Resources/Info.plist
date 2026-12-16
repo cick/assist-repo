@@ -19,9 +19,13 @@
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.0</string>
+	<string>3.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>3.0.0</string>
+	<string>3.3.0</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
@@ -49,14 +53,24 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>taobao</string>
+		<string>tbopen</string>
 		<string>pinduoduo</string>
+		<string>cainiao</string>
+		<string>hiveconsumer</string>
+		<string>fcapp</string>
 		<string>openapp.jdmobile</string>
+		<string>openjd</string>
 		<string>snssdk1128</string>
+		<string>snssdk2329</string>
 		<string>kwai</string>
+		<string>ksnebula</string>
+		<string>dewuapp</string>
 		<string>dewu</string>
 		<string>poizon</string>
 		<string>qujiankuaima</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描快递柜 / 驿站的取件二维码，画面只在本机识别，不会保存或上传。</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
