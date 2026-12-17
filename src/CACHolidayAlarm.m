@@ -100,6 +100,33 @@ static NSDateFormatter *CACAHDayFmt(void) {
     return f;
 }
 
+/// 0.9.377：考试精确到分钟 "yyyy-MM-dd HH:mm"
+static NSDateFormatter *CACAHFullFmt(void) {
+    static NSDateFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [[NSDateFormatter alloc] init];
+        f.dateFormat = @"yyyy-MM-dd HH:mm";
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        f.timeZone = [NSTimeZone localTimeZone];
+    });
+    return f;
+}
+
+/// 考试多场次：exams = @[ @{ @"name":..., @"at": @"yyyy-MM-dd HH:mm" } ]
+static NSArray<NSDictionary *> *CACAHExams(NSDictionary *h) {
+    id arr = h[@"exams"];
+    if (![arr isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (id e in (NSArray *)arr) {
+        if (![e isKindOfClass:[NSDictionary class]]) continue;
+        NSString *at = [e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : nil;
+        if (at.length < 16 || ![CACAHFullFmt() dateFromString:at]) continue;
+        [out addObject:e];
+    }
+    return out;
+}
+
 #pragma mark - 判定
 
 /// 今天是不是这个条目的提醒日（考试区间内每天都算）
@@ -113,6 +140,17 @@ static BOOL CACAHIsReminderDay(NSDictionary *h, NSDate *today) {
 
     NSCalendar *cal = [NSCalendar currentCalendar];
     NSDate *t0 = [cal startOfDayForDate:today];
+
+    // ★ 0.9.377：多场考试，任意一场的日期命中今天就算提醒日
+    if ([type isEqualToString:@"考试"]) {
+        for (NSDictionary *e in CACAHExams(h)) {
+            NSDate *edate = [CACAHFullFmt() dateFromString:e[@"at"]];
+            if (edate && [cal isDate:[cal startOfDayForDate:edate] inSameDayAsDate:t0]) return YES;
+        }
+        NSString *dt = [h[@"dateTime"] isKindOfClass:[NSString class]] ? h[@"dateTime"] : nil;
+        NSDate *mainDT = dt.length ? [CACAHFullFmt() dateFromString:dt] : nil;
+        if (mainDT && [cal isDate:[cal startOfDayForDate:mainDT] inSameDayAsDate:t0]) return YES;
+    }
 
     if ([type isEqualToString:@"考试"] && ed) {
         NSDate *s0 = [cal startOfDayForDate:sd];
@@ -1066,18 +1104,52 @@ static void CACAHCheck(void) {
         NSString *name = [h[@"name"] isKindOfClass:[NSString class]] ? h[@"name"] : @"?";
 
         // ★ 0.9.363：一个条目可以有多个提醒时间点，逐个判到点、逐个记录。
-        //   key 里带时间点，所以 09:00 响过不会挡住 20:00。
+        // ★ 0.9.377：考试类型的每一场按自己的 HH:mm 也各算一个到点事件。
+        NSMutableArray<NSDictionary *> *events = [NSMutableArray array];
         for (NSString *tm in CACAHTimeList(h)) {
-            NSInteger target = CACAHTimeMinutes(tm);
+            [events addObject:@{ @"tm": tm, @"target": @(CACAHTimeMinutes(tm)),
+                                 @"key": [NSString stringWithFormat:@"%@|%@|%ld",
+                                          name, dayKey, (long)CACAHTimeMinutes(tm)],
+                                 @"h": h }];
+        }
+        if ([[h[@"type"] isKindOfClass:[NSString class]] ? h[@"type"] : @""
+             isEqualToString:@"考试"]) {
+            for (NSDictionary *e in CACAHExams(h)) {
+                NSDate *at = [CACAHFullFmt() dateFromString:e[@"at"]];
+                if (!at || ![[CACAHDayFmt() stringFromDate:at] isEqualToString:dayKey]) continue;
+                NSDateComponents *c = [[NSCalendar currentCalendar]
+                    components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:at];
+                NSInteger target = c.hour * 60 + c.minute;
+                NSString *tm = [NSString stringWithFormat:@"%02ld:%02ld",
+                                (long)c.hour, (long)c.minute];
+                NSString *en = [e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : @"";
+                NSString *key = [NSString stringWithFormat:@"%@|%@|%@|%ld",
+                                 name, dayKey, en, (long)target];
+                NSMutableDictionary *eh = [h mutableCopy];
+                if (en.length) eh[@"name"] = en;
+                eh[@"dateTime"] = e[@"at"];
+                NSString *oldNote = [h[@"note"] isKindOfClass:[NSString class]] ? h[@"note"] : @"";
+                eh[@"note"] = oldNote.length
+                    ? [NSString stringWithFormat:@"%@ · %@", e[@"at"], oldNote]
+                    : [NSString stringWithFormat:@"考试于 %@ 开始", e[@"at"]];
+                [events addObject:@{ @"tm": tm, @"target": @(target), @"key": key, @"h": eh }];
+            }
+        }
+
+        [events sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            return [a[@"target"] compare:b[@"target"]];
+        }];
+        for (NSDictionary *ev in events) {
+            NSInteger target = [ev[@"target"] integerValue];
             if (nowMin < target) continue;
             if (nowMin - target > 12 * 60) continue;   // 超过半天就不补了
 
-            NSString *key = [NSString stringWithFormat:@"%@|%@|%ld", name, dayKey, (long)target];
+            NSString *key = ev[@"key"];
             if (CACAHFiredMap()[key]) continue;
             if (gCACAHSnoozedKey && [key isEqualToString:gCACAHSnoozedKey]) continue;
 
             CACAHSetFired(key);
-            CACAHFire(h, tm);
+            CACAHFire(ev[@"h"], ev[@"tm"]);
             return;
         }
     }
