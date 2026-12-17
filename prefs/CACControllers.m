@@ -4098,6 +4098,25 @@ static PSSpecifier *CACDIIntroList(id target, NSString *label, NSString *key,
     return sp;
 }
 
+/// 0.9.379：文本输入 cell（个性名称）
+static PSSpecifier *CACDIIntroText(id target, NSString *label, NSString *key,
+                                   NSString *placeholder, NSString *footer) {
+    PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
+                                                     target:target
+                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        get:@selector(readPreferenceValue:)
+                                                     detail:nil
+                                                       cell:4   // PSEditTextCell
+                                                        edit:nil];
+    [sp setProperty:key forKey:@"key"];
+    [sp setProperty:@"com.zhuifeng.dateinfo" forKey:@"defaults"];
+    [sp setProperty:@"" forKey:@"default"];
+    [sp setProperty:placeholder forKey:@"placeholder"];
+    [sp setProperty:@"com.zhuifeng.dateinfo/Changed" forKey:@"PostNotification"];
+    if (footer.length) [sp setProperty:footer forKey:@"footerText"];
+    return sp;
+}
+
 static Class CACDateInfoHostClass(void) {
     static Class host = Nil;
     static dispatch_once_t once;
@@ -4156,6 +4175,20 @@ static Class CACDateInfoHostClass(void) {
                                          @"开启后气泡居中显示在灵动岛下方，箭头指向岛中心。"),
                         CACDIIntroList(_self, @"触发方式", @"CACBubbleTapMode",
                                        @[@"单击显示", @"双击显示"], @[@0, @1]),
+                        // 0.9.379 个性名称：开关 + 输入，显示在时间卡片顶部
+                        [PSSpecifier groupSpecifierWithName:@"个性名称"],
+                        CACDIIntroSwitch(_self, @"显示个性名称", @"CACNicknameEnabled", NO,
+                                         @"开启后在时间卡片顶部展示你填写的个性名称。"),
+                        CACDIIntroText(_self, @"个性名称", @"CACNicknameText",
+                                       @"例如：航哥的时光", @"填写后请打开「显示个性名称」开关。"),
+                        // 0.9.379 充电信息：功率/电流/剩余时间/近90秒曲线
+                        [PSSpecifier groupSpecifierWithName:@"充电信息"],
+                        CACDIIntroSwitch(_self, @"显示充电信息", @"CACChargeInfoEnabled", YES,
+                                         @"机型行下方显示：充电功率、电流、剩余时间与近90秒功率曲线。"),
+                        // 0.9.379 万年历：点时间弹月历
+                        [PSSpecifier groupSpecifierWithName:@"万年历"],
+                        CACDIIntroSwitch(_self, @"点击时间弹万年历", @"CACCalendarEnabled", YES,
+                                         @"开启后点击时间卡片上的日期或时间，弹出公历+农历万年历。"),
                     ];
                     if (ins == NSNotFound) ins = clean.count;
                     [clean insertObjects:groupItems
