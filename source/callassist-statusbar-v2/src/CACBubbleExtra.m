@@ -32,6 +32,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <sys/sysctl.h>
@@ -169,8 +170,13 @@ static NSString *CACBXOilProvince(void) {
 }
 
 #pragma mark - 0.9.379 新开关
-/// 充电信息（功率/电流/剩余时间/近90秒曲线）总开关
+/// 充电信息总开关；0.9.380 起只在正在充电时显示，曲线改为充电动画
 static BOOL CACBXChargeOn(void)   { return CACBXBoolPref(@"CACChargeInfoEnabled", YES); }
+/// 0.9.380：充电动画样式 0=闪电跳动 1=电池充能 2=流光穿梭
+static NSInteger CACBXChargeAnimStyle(void) {
+    NSInteger s = (NSInteger)CACBXFloatPref(@"CACChargeAnimStyle", 0.0);
+    return (s >= 0 && s <= 2) ? s : 0;
+}
 /// 个性名称：开关 + 文本，开启后在时间行上方展示
 static BOOL CACBXNicknameOn(void){ return CACBXBoolPref(@"CACNicknameEnabled", NO); }
 static NSString *CACBXNickname(void) {
@@ -247,60 +253,185 @@ static NSString *CACBXChargeRemainText(void) {
         if (w > 0.2) { sum += w; n++; }
     }
     double w = (n > 0) ? (sum / n) : gCACBXChargeNowWatts;
-    if (w < 0.2) return @"预计 5 小时以上";   // 功率太低（如 0.4W），兜底
+    if (w < 0.2) return @"5 小时以上";   // 功率太低（如 0.4W），兜底
     // 电池可用容量经验值：iPhone 约 3000~5000mAh，按 3.8V 算 Wh
     double capWh = 12.0;   // 保守估计满电 12Wh；剩余 (100-cap)%
     double needWh = capWh * (100.0 - (double)gCACBXChargeCapacity) / 100.0;
     double hours = needWh / w;
-    if (hours > 8.0) return @"预计 5 小时以上";
+    if (hours > 8.0) return @"5 小时以上";
     NSInteger h = (NSInteger)hours;
     NSInteger m = (NSInteger)((hours - h) * 60.0);
     if (h <= 0 && m < 1) return @"即将充满";
-    return [NSString stringWithFormat:@"预计 %ld小时%ld分", (long)h, (long)m];
+    return [NSString stringWithFormat:@"%ld小时%ld分", (long)h, (long)m];
 }
 
-/// 功率曲线小图（近90秒）：用 CoreGraphics 画一条折线 + 渐变填充
-static UIView *CACBXChargeSparkline(CGRect frame) {
-    UIView *box = [[UIView alloc] initWithFrame:frame];
-    box.backgroundColor = [UIColor clearColor];
-    box.tag = 91001;   // 刷新时按 tag 找
-
-    NSInteger total = MIN(gCACBXChargeCount, (NSInteger)kCACBXChargeSamples);
-    double peak = 0.1;
-    for (NSInteger i = 0; i < total; i++) {
-        NSInteger idx = (gCACBXChargeCount - total + i) % kCACBXChargeSamples;
-        if (gCACBXChargeWatts[idx] > peak) peak = gCACBXChargeWatts[idx];
+/// 0.9.380：三款预设充电动画，取代原来的绿色功率曲线。
+///  0 闪电跳动：三颗闪电依次呼吸；1 电池充能：电量条往复充能；2 流光穿梭：三点沿轨道跑动。
+static UIView *CACBXChargeBoltView(CGFloat size, UIColor *color) {
+    UIImage *img = [UIImage systemImageNamed:@"bolt.fill"];
+    if (img) {
+        UIImageView *iv = [[UIImageView alloc] initWithImage:[img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+        iv.frame = CGRectMake(0, 0, size, size);
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+        iv.tintColor = color;
+        return iv;
     }
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.opaque = NO;
-    fmt.scale = [UIScreen mainScreen].scale;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:frame.size format:fmt];
-    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef c = ctx.CGContext;
-        CGFloat W = frame.size.width, H = frame.size.height;
-        UIBezierPath *line = [UIBezierPath bezierPath];
-        if (total > 1) {
-            for (NSInteger i = 0; i < total; i++) {
-                NSInteger idx = (gCACBXChargeCount - total + i) % kCACBXChargeSamples;
-                CGFloat x = (CGFloat)i / (CGFloat)(kCACBXChargeSamples - 1) * W;
-                CGFloat y = H - 2.0 - (gCACBXChargeWatts[idx] / peak) * (H - 4.0);
-                if (i == 0) [line moveToPoint:CGPointMake(x, y)];
-                else [line addLineToPoint:CGPointMake(x, y)];
-            }
-        } else {
-            [line moveToPoint:CGPointMake(0, H - 2)];
-            [line addLineToPoint:CGPointMake(W, H - 2)];
-        }
-        CGContextSetStrokeColorWithColor(c, [UIColor systemGreenColor].CGColor);
-        CGContextSetLineWidth(c, 1.4);
-        CGContextSetLineJoin(c, kCGLineJoinRound);
-        [line stroke];
-    }];
-    UIImageView *iv = [[UIImageView alloc] initWithImage:img];
-    iv.frame = box.bounds;
-    [box addSubview:iv];
-    return box;
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, size, size)];
+    l.text = @"⚡";
+    l.font = [UIFont systemFontOfSize:size - 1];
+    l.textColor = color;
+    l.textAlignment = NSTextAlignmentCenter;
+    return l;
 }
+
+@interface CACBXChargeAnimView : UIView
+@property (nonatomic) NSInteger style;
+@end
+
+@implementation CACBXChargeAnimView {
+    NSInteger _builtStyle;
+    NSInteger _lastW;
+    NSInteger _lastH;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.clipsToBounds = YES;
+        _builtStyle = -1;
+        _lastW = 0;
+        _lastH = 0;
+    }
+    return self;
+}
+
+- (void)setStyle:(NSInteger)style {
+    if (_style == style) return;
+    _style = style;
+    [self cacBuildAnim];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    NSInteger w = (NSInteger)CGRectGetWidth(self.bounds);
+    NSInteger h = (NSInteger)CGRectGetHeight(self.bounds);
+    if (_builtStyle != _style || w != _lastW || h != _lastH) [self cacBuildAnim];
+}
+
+- (void)cacBuildAnim {
+    for (UIView *v in [self.subviews copy]) [v removeFromSuperview];
+    _builtStyle = _style;
+    _lastW = (NSInteger)CGRectGetWidth(self.bounds);
+    _lastH = (NSInteger)CGRectGetHeight(self.bounds);
+
+    CGFloat H = CGRectGetHeight(self.bounds);
+    BOOL colored = CACBXColorOn();
+    UIColor *main = colored ? [UIColor systemGreenColor] : [UIColor secondaryLabelColor];
+    UIColor *warm = colored ? [UIColor systemYellowColor] : [UIColor secondaryLabelColor];
+
+    if (_style == 0) {
+        for (NSInteger i = 0; i < 3; i++) {
+            UIView *bolt = CACBXChargeBoltView(16, warm);
+            bolt.frame = CGRectMake(4 + i * 22, (H - 16) / 2.0, 16, 16);
+            [self addSubview:bolt];
+
+            CAKeyframeAnimation *pulse = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+            pulse.values = @[@0.55f, @1.14f, @0.92f, @0.55f];
+            pulse.keyTimes = @[@0.0f, @0.30f, @0.58f, @1.0f];
+            pulse.duration = 1.26;
+            pulse.repeatCount = HUGE_VALF;
+            pulse.beginTime = CACurrentMediaTime() + i * 0.18;
+            [bolt.layer addAnimation:pulse forKey:@"cacBoltPulse"];
+
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @0.35f;
+            fade.toValue = @1.0f;
+            fade.duration = 0.63;
+            fade.autoreverses = YES;
+            fade.repeatCount = HUGE_VALF;
+            fade.beginTime = CACurrentMediaTime() + i * 0.18;
+            [bolt.layer addAnimation:fade forKey:@"cacBoltFade"];
+        }
+        return;
+    }
+
+    if (_style == 1) {
+        UIView *shell = [[UIView alloc] initWithFrame:CGRectMake(2, (H - 13) / 2.0, 38, 13)];
+        shell.layer.borderWidth = 1.3;
+        shell.layer.borderColor = main.CGColor;
+        shell.layer.cornerRadius = 3.2;
+        shell.backgroundColor = [UIColor clearColor];
+        [self addSubview:shell];
+
+        UIView *cap = [[UIView alloc] initWithFrame:CGRectMake(41, (H - 5) / 2.0, 2.5, 5)];
+        cap.backgroundColor = main;
+        cap.layer.cornerRadius = 1.0;
+        [self addSubview:cap];
+
+        UIView *fill = [[UIView alloc] initWithFrame:CGRectMake(4, (H - 8) / 2.0, 34, 8)];
+        fill.backgroundColor = [main colorWithAlphaComponent:0.85];
+        fill.layer.cornerRadius = 2.0;
+        fill.layer.anchorPoint = CGPointMake(0, 0.5);
+        fill.frame = CGRectMake(4, (H - 8) / 2.0, 34, 8);
+        [self insertSubview:fill aboveSubview:shell];
+        CABasicAnimation *charge = [CABasicAnimation animationWithKeyPath:@"transform.scale.x"];
+        charge.fromValue = @0.08f;
+        charge.toValue = @1.0f;
+        charge.duration = 1.45;
+        charge.autoreverses = YES;
+        charge.repeatCount = HUGE_VALF;
+        charge.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [fill.layer addAnimation:charge forKey:@"cacBatteryFill"];
+
+        UIView *bolt = CACBXChargeBoltView(17, warm);
+        bolt.frame = CGRectMake(49, (H - 17) / 2.0, 17, 17);
+        [self addSubview:bolt];
+        CABasicAnimation *blink = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        blink.fromValue = @0.45f;
+        blink.toValue = @1.0f;
+        blink.duration = 0.72;
+        blink.autoreverses = YES;
+        blink.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:blink forKey:@"cacBatteryBolt"];
+        return;
+    }
+
+    // style == 2：三点流光
+    UIView *track = [[UIView alloc] initWithFrame:CGRectMake(2, (H - 9) / 2.0, 50, 9)];
+    track.layer.borderWidth = 1.0;
+    track.layer.borderColor = [main colorWithAlphaComponent:0.55].CGColor;
+    track.layer.cornerRadius = 4.5;
+    track.backgroundColor = [main colorWithAlphaComponent:0.08];
+    [self addSubview:track];
+
+    for (NSInteger i = 0; i < 3; i++) {
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(4, (H - 6) / 2.0, 6, 6)];
+        dot.backgroundColor = (i == 1 && colored) ? [UIColor systemBlueColor] : main;
+        dot.layer.cornerRadius = 3.0;
+        [self insertSubview:dot aboveSubview:track];
+
+        CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
+        move.values = @[@5.0f, @19.0f, @34.0f, @46.0f, @34.0f, @19.0f, @5.0f];
+        move.duration = 1.8;
+        move.repeatCount = HUGE_VALF;
+        move.beginTime = CACurrentMediaTime() + i * 0.22;
+        move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [dot.layer addAnimation:move forKey:@"cacFlowX"];
+
+        CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        glow.fromValue = @0.35f;
+        glow.toValue = @1.0f;
+        glow.duration = 0.9;
+        glow.autoreverses = YES;
+        glow.repeatCount = HUGE_VALF;
+        [dot.layer addAnimation:glow forKey:@"cacFlowGlow"];
+    }
+
+    UIView *bolt = CACBXChargeBoltView(17, warm);
+    bolt.frame = CGRectMake(58, (H - 17) / 2.0, 17, 17);
+    [self addSubview:bolt];
+}
+@end
 
 static const CGFloat kCACBXRowH = 16.0;   // 行高 15 + 间距 1
 // ★ 0.9.330：气泡底部有圆角 + 9pt 小箭头区，网速条贴到 bounds 底边会被圆角裁掉，
@@ -326,10 +457,10 @@ static CGFloat CACBXBottomRows(void) {
     return h;
 }
 
-/// 0.9.379：充电信息三行（功率/电流、剩余时间、近90秒曲线）高度
+/// 0.9.380：充电信息只在「正在充电」时出现（充电状态 / 预计充满 / 动画行）
 static CGFloat CACBXChargeRows(void) {
-    if (!CACBXChargeOn()) return 0;
-    return kCACBXRowH + kCACBXRowH + 26.0;   // 功率电流 / 剩余时间 / 曲线
+    if (!CACBXChargeOn() || !gCACBXChargeIsCharging) return 0;
+    return kCACBXRowH + kCACBXRowH + 26.0;
 }
 
 /// ★ 0.9.339：原生「未来 1 小时降雨」行（weatherTrendLabel）自己算的位置不可靠
@@ -2998,7 +3129,7 @@ static void CACBXAttachLongPress(UIView *bubble) {
 @property (nonatomic, strong) UIImageView *oilRefreshIcon;
 @property (nonatomic, strong) UIView *oilPriceRow;
 @property (nonatomic, strong) NSArray<UILabel *> *oilPriceLabels;
-// 0.9.379 充电信息三行（放在机型行下方）
+// 0.9.380 充电信息两行 + 动画行（仅在充电时显示，放在机型行下方）
 @property (nonatomic, strong) UIView *chargePowerRow;
 @property (nonatomic, strong) UILabel *chargePowerLabel;
 @property (nonatomic, strong) UIView *chargeRemainRow;
@@ -3289,8 +3420,8 @@ static void CACBXBuildRows(CACBXState *st, UIView *container) {
     st.deviceLabel.text = CACBXDeviceLine();
     [container addSubview:st.deviceRow];
 
-    // ---- 0.9.379 充电信息三行（功率/电流、剩余时间、近90秒曲线）----
-    //   UI 排布在机型行下方；数据来自 IOKit 采样器 CACBXSampleChargeOnce()
+    // ---- 0.9.380 充电信息（充电中 / 预计充满 / 小动画）----
+    //   排布在机型行下方；只在 IOKit 采样到正在充电时出现。
     UILabel *cpLab = nil; UIImageView *cpIcon = nil;
     st.chargePowerRow = CACBXMakeRow(@"bolt.fill",
         CACBXColorOn() ? [UIColor systemYellowColor] : [UIColor secondaryLabelColor],
@@ -3346,9 +3477,10 @@ static void CACBXBuildRows(CACBXState *st, UIView *container) {
     st.sepRow.hidden         = !CACBXSepOn();
     st.oilTitleRow.hidden    = !CACBXOilOn();
     st.oilPriceRow.hidden    = !CACBXOilOn();
-    st.chargePowerRow.hidden = !CACBXChargeOn();
-    st.chargeRemainRow.hidden= !CACBXChargeOn();
-    st.chargeCurveRow.hidden = !CACBXChargeOn();
+    BOOL chargeVisible = CACBXChargeOn() && gCACBXChargeIsCharging;
+    st.chargePowerRow.hidden = !chargeVisible;
+    st.chargeRemainRow.hidden= !chargeVisible;
+    st.chargeCurveRow.hidden = !chargeVisible;
 
     st.built = YES;
     CACBXLog(@"行已创建：sun=%@ dress=%@ device=%@ charge=%@ totalExtra=%.1f",
@@ -3359,23 +3491,33 @@ static void CACBXBuildRows(CACBXState *st, UIView *container) {
              CACBXTotalExtra());
 }
 
-/// 0.9.379：把采样到的充电数据写进三行 UI（每秒/布局时刷新）
+/// 0.9.380：只在充电时刷新两行文案 + 一个小动画；拔电后立即收起整组
 static void CACBXRefreshChargeUI(CACBXState *st) {
-    if (!st || !st.chargePowerRow || st.chargePowerRow.hidden) return;
-    // 充电功率 + 电流
-    NSString *pw = gCACBXChargePlugged
-        ? [NSString stringWithFormat:@"%.1fW", gCACBXChargeNowWatts] : @"未充电";
-    NSString *amps = gCACBXChargePlugged
-        ? [NSString stringWithFormat:@"%.2fA", gCACBXChargeNowAmps] : @"--";
-    st.chargePowerLabel.text = [NSString stringWithFormat:@"充电功率: %@  电流: %@", pw, amps];
-    // 剩余时间
+    if (!st || !st.chargePowerRow) return;
+    BOOL visible = CACBXChargeOn() && gCACBXChargeIsCharging;
+    st.chargePowerRow.hidden  = !visible;
+    st.chargeRemainRow.hidden = !visible;
+    st.chargeCurveRow.hidden  = !visible;
+    if (!visible) return;
+
+    st.chargePowerLabel.text = [NSString stringWithFormat:@"充电中 · %.1fW  %.2fA",
+                                gCACBXChargeNowWatts, gCACBXChargeNowAmps];
     NSString *remain = CACBXChargeRemainText();
-    st.chargeRemainLabel.text = remain
-        ? [NSString stringWithFormat:@"充电中 · %@", remain] : @"";
-    // 近90秒曲线：重建图片（低频，避免每次布局重画太重）
-    for (UIView *v in [st.chargeCurveRow.subviews copy]) [v removeFromSuperview];
-    UIView *spark = CACBXChargeSparkline(CGRectMake(0, 0, 178, 26));
-    [st.chargeCurveRow addSubview:spark];
+    if ([remain isEqualToString:@"已充满"]) {
+        st.chargeRemainLabel.text = @"已充满";
+    } else {
+        st.chargeRemainLabel.text = remain.length
+            ? [@"预计充满 · " stringByAppendingString:remain] : @"充电中";
+    }
+
+    CACBXChargeAnimView *anim = (CACBXChargeAnimView *)[st.chargeCurveRow viewWithTag:91001];
+    if (![anim isKindOfClass:[CACBXChargeAnimView class]]) {
+        anim = [[CACBXChargeAnimView alloc] initWithFrame:st.chargeCurveRow.bounds];
+        anim.tag = 91001;
+        anim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [st.chargeCurveRow addSubview:anim];
+    }
+    anim.style = CACBXChargeAnimStyle();
 }
 
 #pragma mark - 布局
@@ -3569,6 +3711,11 @@ static void CACBXApplyLayout(UIView *bubble) {
     CGFloat bottom = container.bounds.size.height;
     CGFloat cardBottom = cardBaseBottom + shift;
     CGFloat yBottom = cardBottom + 2.0;
+    // 0.9.380：必须先定显隐再排布，否则拔电后仍会按旧可见状态占一行高度。
+    BOOL chargeVisible = CACBXChargeOn() && gCACBXChargeIsCharging;
+    st.chargePowerRow.hidden  = !chargeVisible;
+    st.chargeRemainRow.hidden = !chargeVisible;
+    st.chargeCurveRow.hidden  = !chargeVisible;
     NSArray<UIView *> *tailRows = @[st.holidayRow ?: [UIView new], st.deviceRow ?: [UIView new],
                                     st.chargePowerRow ?: [UIView new], st.chargeRemainRow ?: [UIView new],
                                     st.chargeCurveRow ?: [UIView new],
@@ -3586,12 +3733,7 @@ static void CACBXApplyLayout(UIView *bubble) {
         yBottom += h + (r == st.oilPriceRow ? 0.0 : 1.0);
     }
     if (!st.oilTitleRow.hidden) CACBXRefreshOilUI(st);
-    if (!st.chargePowerRow.hidden) CACBXRefreshChargeUI(st);
-
-    // 充电行显隐跟随开关（设置页改完立即生效）
-    st.chargePowerRow.hidden  = !CACBXChargeOn();
-    st.chargeRemainRow.hidden = !CACBXChargeOn();
-    st.chargeCurveRow.hidden  = !CACBXChargeOn();
+    if (chargeVisible) CACBXRefreshChargeUI(st);
 
     // ★ 网速条按原版：71pt 磨砂底栏贴气泡底，文字在底栏上沿 +4（参考图居中大字，
     //   这里字色/字号仍由 DateInfo 原生控制，不接管，避免每次刷新被覆盖）。
@@ -3863,9 +4005,14 @@ static void CACBXTryInstall(void) {
         tickStarted = YES;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
             @try { CACBXTickCityRotation(); } @catch (NSException *e) {}
-            // 0.9.379：每秒采样充电功率；气泡可见且开关开时顺手刷新三行
+            // 0.9.380：每秒采样充电状态；插入/拔电瞬间让气泡重新计算高度
             @try {
+                BOOL wasCharging = gCACBXChargeIsCharging;
                 CACBXSampleChargeOnce();
+                if (wasCharging != gCACBXChargeIsCharging) {
+                    [gCACBXBubble setNeedsLayout];
+                    [gCACBXBubble.superview setNeedsLayout];
+                }
                 if (CACBXChargeOn() && gCACBXBubble && gCACBXBubble.window) {
                     CACBXState *cs = objc_getAssociatedObject(gCACBXBubble, kCACBXStateKey);
                     if (cs) CACBXRefreshChargeUI(cs);
