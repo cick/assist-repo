@@ -1149,10 +1149,20 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
 
 #pragma mark - 节日详情子卡片（点列表某条进入）
 
-/// 点面板里的某一条 → 弹一张「单条大卡片」：主题 / 标签 / 类型 / 大数字天数 / 备注全文。
-/// 和列表面板共用同一个窗口（level 1000000），所以不会被气泡压住。
+/// 0.9.378 层级收敛：
+/// 之前面板 level=1000000 且详情复用它，远超系统/截屏能正常合成的层级，
+/// 真机出现「详情卡片被桌面图标穿透盖住」。现在收敛到合理区间：
+///   详情 2200  >  面板 2100  >  气泡 DIOverlayWindow 2001  >  桌面图标(0)
+static UIWindowLevel const kCACBXPanelWindowLevel  = 2100.0;
+static UIWindowLevel const kCACBXDetailWindowLevel = 2200.0;
+static UIWindow          *gCACBXDetailWin = nil;
+static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail 取 windowScene
+
 @interface CACBXHolidayDetail : UIView
 + (void)presentEntry:(NSDictionary *)item inWindow:(UIWindow *)win;
+/// 关闭详情（面板保持不动，可继续点别的条目）
++ (void)dismissAnimated:(BOOL)animated;
+- (void)closeAnimated:(BOOL)animated;
 /// 调试用：离屏渲染一张 PNG（锁屏/息屏也能看）
 + (void)renderPreviewToPath:(NSString *)path;
 @end
@@ -1163,15 +1173,56 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     UIView        *_card;
 }
 
+/// 详情独占一个更高层窗口：面板关/开都不影响它，它关闭也不碰面板。
++ (UIWindow *)ensureDetailWindowForScene:(UIWindowScene *)scene bounds:(CGRect)bounds {
+    if (!scene) {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if ([sc isKindOfClass:[UIWindowScene class]] &&
+                sc.activationState == UISceneActivationStateForegroundActive) {
+                scene = (UIWindowScene *)sc;
+                break;
+            }
+        }
+    }
+    if (!scene) return nil;
+    if (!gCACBXDetailWin || gCACBXDetailWin.windowScene != scene) {
+        gCACBXDetailWin = [[UIWindow alloc] initWithWindowScene:scene];
+        gCACBXDetailWin.windowLevel = kCACBXDetailWindowLevel;
+        gCACBXDetailWin.backgroundColor = [UIColor clearColor];
+        gCACBXDetailWin.rootViewController = [[UIViewController alloc] init];
+        gCACBXDetailWin.rootViewController.view.backgroundColor = [UIColor clearColor];
+    }
+    gCACBXDetailWin.frame = bounds;
+    gCACBXDetailWin.hidden = NO;
+    return gCACBXDetailWin;
+}
+
++ (void)dismissAnimated:(BOOL)animated {
+    if (!gCACBXDetailWin) return;
+    CACBXHolidayDetail *last = nil;
+    for (UIView *v in [gCACBXDetailWin.subviews copy]) {
+        if ([v isKindOfClass:[CACBXHolidayDetail class]]) last = (CACBXHolidayDetail *)v;
+    }
+    if (last) [last closeAnimated:animated];
+    else      gCACBXDetailWin.hidden = YES;
+}
+
 + (void)presentEntry:(NSDictionary *)item inWindow:(UIWindow *)win {
-    if (!win || ![item isKindOfClass:[NSDictionary class]]) return;
-    for (UIView *v in [win.subviews copy]) {
+    if (![item isKindOfClass:[NSDictionary class]]) return;
+    UIWindow *base = win ?: gCACBXPanelWin;
+    UIWindow *dw = [self ensureDetailWindowForScene:base.windowScene bounds:base.bounds];
+    if (!dw) return;
+
+    // 只清旧详情，绝不移除面板（面板由它自己的 × 关闭）
+    for (UIView *v in [dw.subviews copy]) {
         if ([v isKindOfClass:[CACBXHolidayDetail class]]) [v removeFromSuperview];
     }
-    CACBXHolidayDetail *d = [[CACBXHolidayDetail alloc] initWithFrame:win.bounds];
+
+    CACBXHolidayDetail *d = [[CACBXHolidayDetail alloc] initWithFrame:dw.bounds];
     d->_item = item;
     [d build];
-    [win addSubview:d];
+    [dw addSubview:d];
+    [dw bringSubviewToFront:d];
     d.alpha = 0.0;
     d->_card.transform = CGAffineTransformMakeScale(0.94, 0.94);
     [UIView animateWithDuration:0.20 delay:0
@@ -1181,6 +1232,8 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
         d.alpha = 1.0;
         d->_card.transform = CGAffineTransformIdentity;
     } completion:nil];
+    CACBXLog(@"详情已弹出 level=%.0f（面板 %.0f）",
+             kCACBXDetailWindowLevel, kCACBXPanelWindowLevel);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1457,13 +1510,27 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     [UIImagePNGRepresentation(img) writeToFile:path atomically:YES];
 }
 
-- (void)close {
+/// 详情的 × / 遮罩只关详情本身：面板保持原样，可继续点其他条目。
+- (void)close { [self closeAnimated:YES]; }
+
+- (void)closeAnimated:(BOOL)animated {
+    CACBXHolidayDetail *me = self;
+    self.userInteractionEnabled = NO;   // 关闭动画期间不挡面板，可立刻点其他条目
+    void (^finish)(void) = ^{
+        [me removeFromSuperview];
+        // 详情用完即隐藏窗口，但**不**置 nil、**不**隐藏面板窗口。
+        // 连续点其他条目时复用同一个窗口，避免频繁创建 UIWindow。
+        if (gCACBXDetailWin && gCACBXDetailWin.subviews.count == 0) {
+            gCACBXDetailWin.hidden = YES;
+        }
+    };
+    if (!animated) { finish(); return; }
     [UIView animateWithDuration:0.16 animations:^{
-        self.alpha = 0.0;
-        self->_card.transform = CGAffineTransformMakeScale(0.95, 0.95);
+        me.alpha = 0.0;
+        me->_card.transform = CGAffineTransformMakeScale(0.95, 0.95);
     } completion:^(BOOL finished) {
         (void)finished;
-        [self removeFromSuperview];
+        finish();
     }];
 }
 
@@ -1477,16 +1544,16 @@ static void CACBXOpenHolidays(void);
 @property (nonatomic, strong) UIView *card;
 @end
 
-static CACBXHolidayPanel *gCACBXPanel = nil;
-static UIWindow          *gCACBXPanelWin = nil;
+static CACBXHolidayPanel *gCACBXPanel = nil;      // 注：类型见下方 @interface 定义
 static BOOL               gCACBXPanelOwnWin = NO;
 
 @implementation CACBXHolidayPanel {
     NSMutableSet *_expandedNotes;   // 已点「展开全文」的行号
 }
 
-/// 面板自己开一个高层窗口：气泡浮层在 DIOverlayWindow（level 2001），
+/// 面板自己开一个窗口：气泡浮层在 DIOverlayWindow（level 2001），
 /// 挂到普通 key window 上会被气泡压住 → 看起来「点了没反应」。
+/// 0.9.378：层级收敛为 2100，仅比气泡高一点点；过高会让桌面图标穿透合成。
 + (UIWindow *)panelWindow {
     UIWindowScene *scene = nil;
     NSInteger best = -1;
@@ -1501,7 +1568,7 @@ static BOOL               gCACBXPanelOwnWin = NO;
 
     UIWindow *w = [[UIWindow alloc] initWithWindowScene:scene];
     w.frame = scene.coordinateSpace.bounds;
-    w.windowLevel = 1000000.0;
+    w.windowLevel = kCACBXPanelWindowLevel;   // 2100：高于气泡 2001，低于详情 2200
     w.backgroundColor = [UIColor clearColor];
     w.rootViewController = [[UIViewController alloc] init];
     w.rootViewController.view.backgroundColor = [UIColor clearColor];
