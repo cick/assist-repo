@@ -47,6 +47,8 @@ static const void *kCACBXStateKey   = &kCACBXStateKey;   // 气泡上的 CACBXSt
 static IMP gCACBXOrigLayout = NULL;
 static IMP gCACBXOrigPreferredSize = NULL;
 static IMP gCACBXOrigTrendExtra = NULL;
+static IMP gCACBXOrigPlace = NULL;      // 0.9.377：气泡上岛居中
+static IMP gCACBXOrigClockTap = NULL;   // 0.9.377：单击/双击触发
 static BOOL gCACBXInstalled = NO;
 static NSInteger gCACBXDumpCount = 0;
 static __weak UIView *gCACBXBubble = nil;
@@ -154,6 +156,12 @@ static BOOL CACBXRainOn(void)   { return CACBXBoolPref(@"CACRainAlertEnabled", Y
 static BOOL CACBXHolidayOn(void){ return CACBXBoolPref(@"CACHolidayCustomEnabled", YES); }
 static BOOL CACBXSepOn(void)   { return CACBXBoolPref(@"CACRowSeparatorEnabled", YES); }
 static BOOL CACBXOilOn(void)   { return CACBXBoolPref(@"CACOilPriceEnabled", YES); }
+/// 0.9.377：胶囊气泡上岛（居中显示）；触发方式 0=单击显示，1=双击显示
+static BOOL CACBXIslandBubbleOn(void) { return CACBXBoolPref(@"CACBubbleIslandEnabled", NO); }
+static NSInteger CACBXTapMode(void) {
+    NSInteger m = (NSInteger)CACBXFloatPref(@"CACBubbleTapMode", 0.0);
+    return (m == 1) ? 1 : 0;
+}
 static NSString *CACBXOilProvince(void) {
     NSString *p = CACBXStrPref(@"CACOilProvince");
     return p.length ? p : @"浙江";
@@ -198,20 +206,70 @@ static CGFloat CACBXTotalExtra(void) {
 static NSDictionary *gCACBXWX = nil;
 static NSTimeInterval gCACBXWXAt = 0;
 static BOOL gCACBXFetched = NO;
+/// 0.9.377：多城市轮播时的「当前城市」。 sunrise / 穿衣必须跟它走，
+/// 不能固定读 WeatherCityCoord（那个只在设置里选主城市时写，轮播不更新）。
+static NSString *gCACBXActiveCity = nil;
+
+static NSString *CACBXActiveCity(void) {
+    if (gCACBXActiveCity.length) return gCACBXActiveCity;
+    NSString *c = CACBXStrPref(@"WeatherCity");
+    return c.length ? c : @"";
+}
 
 static NSString *CACBXCoord(void) {
-    NSString *c = CACBXStrPref(@"WeatherCityCoord");
-    if (c.length == 0) c = @"32.0603,118.7969";
-    return c;
+    NSString *city = CACBXActiveCity();
+    NSString *prefCity = CACBXStrPref(@"WeatherCity");
+    NSString *prefCoord = CACBXStrPref(@"WeatherCityCoord");
+
+    // 主城市：沿用设置页选好的坐标（含 GPS / 手动经纬度）
+    if (prefCoord.length && (city.length == 0 || [city isEqualToString:prefCity])) {
+        return prefCoord;
+    }
+
+    // 轮播到的第二城市：先用 DateInfo 内置城市表解析，再退回 CLGeocoder 写过的缓存
+    if (city.length) {
+        BOOL (*coordFn)(NSString *, double *, double *) =
+            (BOOL (*)(NSString *, double *, double *))dlsym(RTLD_DEFAULT, "DIWeatherCityCoordinate");
+        double lat = 0.0, lon = 0.0;
+        if (coordFn && coordFn(city, &lat, &lon)) {
+            return [NSString stringWithFormat:@"%.6f,%.6f", lat, lon];
+        }
+        int (*lookupFn)(NSString *, double *, double *, NSString **) =
+            (int (*)(NSString *, double *, double *, NSString **))dlsym(RTLD_DEFAULT, "DILookupCity");
+        NSString *ambiguous = nil;
+        if (lookupFn && lookupFn(city, &lat, &lon, &ambiguous) > 0) {
+            return [NSString stringWithFormat:@"%.6f,%.6f", lat, lon];
+        }
+        // DateInfo 的地理编码缓存（/var/mobile/Library/Preferences/dateinfo_city_cache.plist 类）
+        NSString *cachePath = @"/var/mobile/Library/Preferences/cac_bx_city_coords.json";
+        NSDictionary *cc = [NSDictionary dictionaryWithContentsOfFile:cachePath];
+        NSString *saved = cc[city];
+        if ([saved isKindOfClass:[NSString class]] && saved.length) return saved;
+    }
+    return prefCoord.length ? prefCoord : @"32.0603,118.7969";
 }
 
 static void CACBXLoadCache(void) {
     if (gCACBXWX) return;
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kCACBXCache];
-    if ([d isKindOfClass:[NSDictionary class]]) {
-        gCACBXWX = d;
-        gCACBXWXAt = [d[@"ts"] doubleValue];
-    }
+    if (![d isKindOfClass:[NSDictionary class]]) return;
+    // ★ 换了城市就别拿旧城市的日出/穿衣顶着：宁可先「加载中…」再拉新数据
+    NSString *cachedCity = d[@"city"];
+    NSString *want = CACBXStrPref(@"WeatherCity");
+    if (cachedCity.length && want.length && ![cachedCity isEqualToString:want]) return;
+    gCACBXWX = d;
+    gCACBXWXAt = [d[@"ts"] doubleValue];
+}
+
+/// 轮播切换城市后调用：作废旧城市缓存并立刻按新城市重拉
+static void CACBXFetchWeather(void);
+static void CACBXWeatherCityChanged(NSString *city) {
+    gCACBXActiveCity = [city copy];
+    gCACBXWX = nil;
+    gCACBXWXAt = 0;
+    gCACBXFetched = NO;
+    CACBXLog(@"城市切换 → %@，穿衣/日出缓存已失效", city);
+    CACBXFetchWeather();
 }
 
 static void CACBXPostRowsChanged(void) {
@@ -357,7 +415,8 @@ static void CACBXFetchWeather(void) {
     if (parts.count < 2) return;
     NSString *url = [NSString stringWithFormat:
                      @"https://api.open-meteo.com/v1/forecast?latitude=%@&longitude=%@"
-                     @"&current=temperature_2m,apparent_temperature,wind_speed_10m,precipitation"
+                     @"&current=temperature_2m,apparent_temperature,relative_humidity_2m,"
+                     @"wind_speed_10m,precipitation,weather_code,uv_index"
                      @"&daily=sunrise,sunset&timezone=Asia%%2FShanghai&forecast_days=1",
                      [parts[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]],
                      [parts[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]];
@@ -387,13 +446,17 @@ static void CACBXFetchWeather(void) {
 
         NSMutableDictionary *out = [NSMutableDictionary dictionary];
         out[@"ts"] = @([NSDate timeIntervalSinceReferenceDate]);
+        out[@"city"] = CACBXActiveCity() ?: @"";
 
         NSDictionary *cur = json[@"current"];
         if ([cur isKindOfClass:[NSDictionary class]]) {
-            out[@"temp"]   = cur[@"temperature_2m"] ?: @0;
-            out[@"feels"]  = cur[@"apparent_temperature"] ?: @0;
-            out[@"wind"]   = cur[@"wind_speed_10m"] ?: @0;
-            out[@"precip"] = cur[@"precipitation"] ?: @0;
+            out[@"temp"]     = cur[@"temperature_2m"] ?: @0;
+            out[@"feels"]    = cur[@"apparent_temperature"] ?: @0;
+            out[@"humidity"] = cur[@"relative_humidity_2m"] ?: @0;
+            out[@"wind"]     = cur[@"wind_speed_10m"] ?: @0;
+            out[@"precip"]   = cur[@"precipitation"] ?: @0;
+            out[@"code"]     = cur[@"weather_code"] ?: @0;
+            out[@"uv"]       = cur[@"uv_index"] ?: @0;
         }
 
         NSDictionary *daily = json[@"daily"];
@@ -409,8 +472,9 @@ static void CACBXFetchWeather(void) {
         gCACBXFetched = NO;
         [out writeToFile:kCACBXCache atomically:YES];
 
-        CACBXLog(@"天气已更新 sunrise=%@ sunset=%@ feels=%@ wind=%@ precip=%@",
-                 out[@"sunriseRaw"], out[@"sunsetRaw"], out[@"feels"], out[@"wind"], out[@"precip"]);
+        CACBXLog(@"天气已更新 city=%@ sunrise=%@ sunset=%@ feels=%@ humidity=%@ wind=%@ precip=%@",
+                 out[@"city"], out[@"sunriseRaw"], out[@"sunsetRaw"], out[@"feels"],
+                 out[@"humidity"], out[@"wind"], out[@"precip"]);
 
         CACBXPostRowsChanged();
     }];
@@ -443,24 +507,37 @@ static NSString *CACBXDressLine(void) {
     CACBXLoadCache();
     if (!gCACBXWX) return @"穿衣建议加载中…";
 
-    double feels  = [gCACBXWX[@"feels"]  doubleValue];
-    double wind   = [gCACBXWX[@"wind"]   doubleValue];
-    double precip = [gCACBXWX[@"precip"] doubleValue];
+    double feels    = [gCACBXWX[@"feels"]    doubleValue];
+    double wind     = [gCACBXWX[@"wind"]     doubleValue];
+    double precip   = [gCACBXWX[@"precip"]   doubleValue];
+    double humidity = [gCACBXWX[@"humidity"] doubleValue];
+    double uv       = [gCACBXWX[@"uv"]       doubleValue];
+    NSInteger code  = [gCACBXWX[@"code"]     integerValue];
 
+    // 0.9.377：体感温度分层 + 材质/配件建议，不再只有一句「出门」
     NSString *base = nil;
-    if (feels >= 29)       base = @"短袖 / 背心，注意防晒";
-    else if (feels >= 25)  base = @"短袖 + 薄裤，出门";
-    else if (feels >= 21)  base = @"薄长袖 / 衬衫，出门";
-    else if (feels >= 17)  base = @"长袖 + 薄外套，出门";
-    else if (feels >= 13)  base = @"卫衣 / 薄毛衣，出门";
-    else if (feels >= 8)   base = @"厚外套 + 毛衣/卫衣，出门";
-    else if (feels >= 2)   base = @"棉服 + 厚毛衣，注意保暖";
-    else if (feels >= -6)  base = @"羽绒服 + 围巾，注意保暖";
-    else                   base = @"厚羽绒 + 帽子手套，尽量少出门";
+    if (feels >= 33)       base = @"酷暑 轻薄透气·遮阳帽·多补水";
+    else if (feels >= 28)  base = @"炎热 短袖短裤·防晒补水";
+    else if (feels >= 22)  base = @"温热 短袖棉麻·注意防晒";
+    else if (feels >= 16)  base = @"舒适 长袖T恤/薄衫·宜出行";
+    else if (feels >= 10)  base = @"微凉 卫衣/薄外套·早晚添衣";
+    else if (feels >= 4)   base = @"偏冷 夹克+毛衣·注意保暖";
+    else if (feels >= -2)  base = @"寒冷 厚外套+毛衣·围巾";
+    else if (feels >= -10) base = @"严冬 羽绒服+保暖内衣·手套";
+    else                   base = @"极寒 厚羽绒+帽子手套·少外出";
 
     NSMutableString *s = [base mutableCopy];
-    if (precip >= 0.1) [s appendString:@"，带伞"];
-    else if (wind >= 22) [s appendString:@"，风大"];
+    // 天气叠加项：最多再补两段，保证 178pt 行内可读
+    if (precip >= 0.1 || (code >= 51 && code <= 67)) {
+        [s appendString:@"，有雨带伞"];
+    } else if (humidity >= 82) {
+        [s appendString:@"，潮湿速干"];
+    }
+    if (wind >= 24) {
+        [s appendString:@"，大风防风"];
+    } else if (uv >= 7 && feels >= 22) {
+        [s appendString:@"，紫外线强"];
+    }
     return s;
 }
 
@@ -817,6 +894,39 @@ static NSAttributedString *CACBXHolidayRowAttr(BOOL todayRed) {
 }
 
 /// 节日 → 图标 + 颜色（彩色图标开关关掉时统一灰）
+static void CACBXHolidayIcon(NSString *name, NSString **sym, UIColor **color);  // 前置声明
+
+/// 0.9.377 多彩分类：按 type（其次 tag）给一套「类别色 + 图标」，供卡片/详情/列表统一使用
+static void CACBXCategory(NSDictionary *h, NSString *name, NSString **sym, UIColor **color) {
+    NSString *type = [h[@"type"] isKindOfClass:[NSString class]] ? h[@"type"] : @"";
+    NSString *tag  = [h[@"type"] isKindOfClass:[NSString class]] ? h[@"tag"] : @"";
+    if (!type.length) type = tag;
+    NSString *s = @"gift.fill";
+    UIColor *c = [UIColor systemPinkColor];
+    if ([type isEqualToString:@"考试"]) {
+        s = @"graduationcap.fill"; c = [UIColor systemBlueColor];
+    } else if ([type isEqualToString:@"生日"]) {
+        s = @"birthday.cake.fill"; c = [UIColor systemOrangeColor];
+    } else if ([type isEqualToString:@"纪念日"]) {
+        s = @"heart.fill"; c = [UIColor systemPinkColor];
+    } else if ([tag isEqualToString:@"旅行"]) {
+        s = @"airplane"; c = [UIColor systemTealColor];
+    } else if ([tag isEqualToString:@"工作"]) {
+        s = @"briefcase.fill"; c = [UIColor systemIndigoColor];
+    } else if ([tag isEqualToString:@"健康"]) {
+        s = @"heartbeat"; c = [UIColor systemGreenColor];
+    } else if ([tag isEqualToString:@"家人"]) {
+        s = @"house.fill"; c = [UIColor systemBrownColor];
+    } else if ([type isEqualToString:@"其他"]) {
+        s = @"star.fill"; c = [UIColor systemPurpleColor];
+    } else {
+        CACBXHolidayIcon(name, &s, &c);   // 内置节日名兜底
+    }
+    if (!CACBXColorOn()) c = [UIColor secondaryLabelColor];
+    if (sym) *sym = s;
+    if (color) *color = c;
+}
+
 static void CACBXHolidayIcon(NSString *name, NSString **sym, UIColor **color) {
     NSString *n = name ?: @"";
     NSString *s = @"gift.fill";
@@ -1150,8 +1260,21 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     [x addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [host addSubview:x];
 
-    // ---- 名称
-    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(18, 44, cardW - 36, 28)];
+    // ---- 名称（0.9.377：左侧多彩分类图标 + 名称）
+    NSString *catSym = nil; UIColor *catColor = nil;
+    CACBXCategory(h, h[@"name"], &catSym, &catColor);
+    UIView *catBadge = [[UIView alloc] initWithFrame:CGRectMake(18, 45, 26, 26)];
+    catBadge.backgroundColor = [catColor colorWithAlphaComponent:0.22];
+    catBadge.layer.cornerRadius = 8.0;
+    catBadge.layer.cornerCurve = kCACornerCurveContinuous;
+    [host addSubview:catBadge];
+    UIImageView *catIV = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:catSym ?: @"star.fill"]];
+    catIV.frame = CGRectMake(5, 5, 16, 16);
+    catIV.contentMode = UIViewContentModeScaleAspectFit;
+    catIV.tintColor = catColor;
+    [catBadge addSubview:catIV];
+
+    UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(52, 44, cardW - 70, 28)];
     name.text = h[@"name"] ?: @"";
     name.font = [UIFont systemFontOfSize:21 weight:UIFontWeightSemibold];
     name.textColor = ps.text ?: [UIColor whiteColor];
@@ -1248,13 +1371,43 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     dateLab.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.6];
     [host addSubview:dateLab];
 
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, 222, cardW - 36, 0.5)];
+    // ---- 0.9.377 考试多场次（每场「上午/下午 YYYY-MM-DD HH:mm」）
+    CGFloat afterDate = 222.0;
+    NSArray *exams = [h[@"exams"] isKindOfClass:[NSArray class]] ? h[@"exams"] : nil;
+    if (isExam && exams.count) {
+        NSDateFormatter *full = [[NSDateFormatter alloc] init];
+        full.dateFormat = @"yyyy-MM-dd HH:mm";
+        full.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        CGFloat ey = 216.0;
+        for (NSUInteger k = 0; k < exams.count && k < 4; k++) {
+            NSDictionary *e = exams[k];
+            NSDate *at = [full dateFromString:[e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : @""];
+            NSString *nm = [e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length]
+                         ? e[@"name"] : [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(k + 1)];
+            NSString *ap = @"";
+            if (at) {
+                NSInteger hh = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:at];
+                ap = hh < 12 ? @"上午" : @"下午";
+            }
+            NSString *line = [NSString stringWithFormat:@"%@  %@%@", nm, ap,
+                              at ? [full stringFromDate:at] : @""];
+            UILabel *el = [[UILabel alloc] initWithFrame:CGRectMake(18, ey, cardW - 36, 16)];
+            el.text = line;
+            el.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+            el.textColor = accent;
+            [host addSubview:el];
+            ey += 19.0;
+        }
+        afterDate = ey + 2.0;
+    }
+
+    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, afterDate, cardW - 36, 0.5)];
     sep.backgroundColor = ps.sep ?: [UIColor colorWithWhite:1.0 alpha:0.12];
     [host addSubview:sep];
 
     // ---- 备注全文（可滚动）
     NSString *note = [h[@"note"] isKindOfClass:[NSString class]] ? h[@"note"] : @"";
-    CGFloat noteTop = 232.0;
+    CGFloat noteTop = afterDate + 10.0;
     CGFloat noteH = cardH - noteTop - 52.0;
     if (noteH < 40.0) noteH = 40.0;
 
@@ -1315,6 +1468,9 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
 }
 
 @end
+
+/// 0.9.377：面板「＋ 添加纪念日 / 考试」→ 打开设置并 push 纪念日管理页
+static void CACBXOpenHolidays(void);
 
 @interface CACBXHolidayPanel : UIView
 @property (nonatomic, strong) UIControl *dim;
@@ -1483,11 +1639,21 @@ static BOOL               gCACBXPanelOwnWin = NO;
                  ? ((UIVisualEffectView *)card).contentView : card;
     CACBXDecorateCardBackground(host, ps);
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 18, cardW - 60, 24)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 18, cardW - 100, 24)];
     title.text = @"纪念日 / 考试";
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     title.textColor = ps.text ?: [UIColor whiteColor];
     [host addSubview:title];
+
+    // 0.9.377：「＋」直达纪念日/考试管理页，形成「面板 → 添加 → 回面板」闭环
+    UIButton *plus = [UIButton buttonWithType:UIButtonTypeSystem];
+    plus.frame = CGRectMake(cardW - 80, 12, 32, 32);
+    [plus setImage:[UIImage systemImageNamed:@"plus.circle.fill"] forState:UIControlStateNormal];
+    plus.tintColor = ps.text ?: [UIColor whiteColor];
+    plus.accessibilityIdentifier = @"holidayAdd";
+    plus.exclusiveTouch = YES;
+    [plus addTarget:self action:@selector(addHolidayTapped) forControlEvents:UIControlEventTouchUpInside];
+    [host addSubview:plus];
 
     UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
     x.frame = CGRectMake(cardW - 44, 12, 32, 32);
@@ -1514,7 +1680,7 @@ static BOOL               gCACBXPanelOwnWin = NO;
         empty.textAlignment = NSTextAlignmentCenter;
         empty.font = [UIFont systemFontOfSize:13];
         empty.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.6];
-        empty.text = @"还没有纪念日\n到「快捷时间胶囊 → 纪念日 / 考试」里添加";
+        empty.text = @"还没有纪念日 / 考试\n点右上角「＋」添加，或在胶囊设置里管理";
         [body addSubview:empty];
         return;
     }
@@ -1530,12 +1696,17 @@ static BOOL               gCACBXPanelOwnWin = NO;
         UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, y, cardW, rowH)];
         row.userInteractionEnabled = YES;
         row.tag = i;
-        [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                          action:@selector(rowTapped:)]];
+        // ★ 0.9.377：默认 cancelsTouchesInView=YES 会吃掉「展开全文」按钮的点击 → 点不到。
+        //   关掉它，让按钮先收到 TouchUpInside；rowTapped 里再按坐标避开按钮区。
+        UITapGestureRecognizer *rowTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                                action:@selector(rowTapped:)];
+        rowTap.cancelsTouchesInView = NO;
+        rowTap.delegate = (id<UIGestureRecognizerDelegate>)self;
+        [row addGestureRecognizer:rowTap];
         [body addSubview:row];
 
         NSString *sym = nil; UIColor *tint = nil;
-        CACBXHolidayIcon(h[@"name"], &sym, &tint);
+        CACBXCategory(h, h[@"name"], &sym, &tint);   // 多彩分类图标
 
         UIView *circle = [[UIView alloc] initWithFrame:CGRectMake(16, 14, 36, 36)];
         circle.backgroundColor = [tint colorWithAlphaComponent:0.20];
@@ -1605,6 +1776,8 @@ static BOOL               gCACBXPanelOwnWin = NO;
                 more.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
                 [more setTitleColor:(ps.text ?: [UIColor whiteColor]) forState:UIControlStateNormal];
                 more.tag = i;
+                more.accessibilityIdentifier = @"noteToggle";   // rowTapped 据此避让
+                more.exclusiveTouch = YES;
                 [more addTarget:self action:@selector(toggleNote:) forControlEvents:UIControlEventTouchUpInside];
                 [row addSubview:more];
             }
@@ -1641,6 +1814,15 @@ static BOOL               gCACBXPanelOwnWin = NO;
     }
 }
 
+/// 「＋」：先收面板，再打开设置页里的纪念日/考试管理（避免面板挡住 Preferences）
+- (void)addHolidayTapped {
+    [self close];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        CACBXOpenHolidays();
+    });
+}
+
 - (void)toggleNote:(UIButton *)sender {
     if (!_expandedNotes) _expandedNotes = [NSMutableSet set];
     NSNumber *key = @(sender.tag);
@@ -1651,11 +1833,33 @@ static BOOL               gCACBXPanelOwnWin = NO;
     [self buildUI];
 }
 
-/// 点某一条 → 单条大卡片（子卡片）
+/// 手势代理：点在「展开全文」按钮上时不让 rowTap 触发（双保险，配合 cancelsTouchesInView=NO）
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+       shouldReceiveTouch:(UITouch *)touch {
+    UIView *v = touch.view;
+    while (v) {
+        if ([v isKindOfClass:[UIButton class]] &&
+            [[v accessibilityIdentifier] isEqualToString:@"noteToggle"]) return NO;
+        v = v.superview;
+    }
+    return YES;
+}
+
+/// 点某一条 → 单条大卡片（子卡片，本条记录详情）
 - (void)rowTapped:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
     NSArray *list = CACBXHolidaySorted();
     NSInteger i = g.view.tag;
     if (i < 0 || i >= (NSInteger)list.count) return;
+
+    // 兜底：若落点在「展开全文」按钮矩形内，交给按钮，不进详情
+    CGPoint p = [g locationInView:g.view];
+    for (UIView *sub in g.view.subviews) {
+        if ([sub isKindOfClass:[UIButton class]] &&
+            [[sub accessibilityIdentifier] isEqualToString:@"noteToggle"] &&
+            CGRectContainsPoint(CGRectInset(sub.frame, -4, -6), p)) return;
+    }
+
     [CACBXHolidayDetail presentEntry:list[i] inWindow:self.window ?: gCACBXPanelWin];
 }
 
@@ -2135,7 +2339,15 @@ static NSArray<NSString *> *CACBXCityList(void) {
 /// 气泡一收起就把计时清零，下次打开重新从主城市开始数。
 static void CACBXTickCityRotation(void) {
     CACBXInstallProviderHook();   // 每秒重试补 hook
-    if (!CACBXBoolPref(@"CACMultiCityEnabled", NO)) { gCACBXLastRotate = 0; return; }
+    if (!CACBXBoolPref(@"CACMultiCityEnabled", NO)) {
+        gCACBXLastRotate = 0;
+        gCACBXCityIdx = 0;
+        if (gCACBXActiveCity.length) {   // 从第二城市切回主城市，缓存同样要失效
+            gCACBXActiveCity = nil;
+            CACBXWeatherCityChanged(CACBXStrPref(@"WeatherCity") ?: @"");
+        }
+        return;
+    }
     NSArray<NSString *> *cities = CACBXCityList();
     if (cities.count < 2) { gCACBXLastRotate = 0; return; }
 
@@ -2165,6 +2377,8 @@ static void CACBXTickCityRotation(void) {
     } @catch (NSException *e) {
         CACBXLog(@"多城市轮播异常 %@", e.reason);
     }
+    // ★ 0.9.377：原生天气切换了，我们自己的日出/穿衣也必须跟着换城市重拉
+    CACBXWeatherCityChanged(city);
 }
 
 
@@ -2201,6 +2415,25 @@ static void CACBXOpenCapsuleSettings(void) {
             } @catch (NSException *e) { opened = NO; }
         }
         CACBXLog(@"打开设置 url=%@ ok=%d", str, (int)opened);
+    }
+}
+
+/// 0.9.377：面板「＋ 添加纪念日 / 考试」→ 打开设置并 push 纪念日管理页
+static void CACBXOpenHolidays(void) {
+    CACBXLog(@"纪念日面板 ＋ → 发通知打开纪念日管理页");
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.dev.callassiststatusbar.OpenHolidays"),
+                                         NULL, NULL, YES);
+    NSString *root = @"顶栏时间Assit";
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"App-Prefs:root=%@", root]];
+    if (url) {
+        Class wsCls = NSClassFromString(@"LSApplicationWorkspace");
+        id ws = (wsCls && [wsCls respondsToSelector:@selector(defaultWorkspace)])
+              ? ((id (*)(id, SEL))objc_msgSend)(wsCls, @selector(defaultWorkspace)) : nil;
+        if (ws && [ws respondsToSelector:@selector(openURL:withOptions:)]) {
+            @try { ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ws, @selector(openURL:withOptions:), url, @{}); }
+            @catch (NSException *e) { (void)e; }
+        }
     }
 }
 
@@ -2919,6 +3152,45 @@ static void CACBXApplyLayout(UIView *bubble) {
 
 #pragma mark - hooks
 
+/// 0.9.377：气泡上岛 —— 把整张卡片水平居中到屏幕中线，箭头也随之指向灵动岛。
+/// 只改 left / arrowCenterX，top 沿用原生值，避免破坏原生的触摸命中与动画锚点。
+static void CACBXPlaceHook(id self, SEL _cmd, double left, double top, double centerX) {
+    if (CACBXIslandBubbleOn()) {
+        UIView *v = (UIView *)self;
+        CGSize sz = ((CGSize (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"activeSize"));
+        CGFloat sw = v.window ? v.window.bounds.size.width : [UIScreen mainScreen].bounds.size.width;
+        if (sz.width > 40.0 && sw > sz.width + 20.0) {
+            left = (sw - sz.width) / 2.0;
+            centerX = sz.width / 2.0;
+        }
+        CACBXLog(@"上岛定位 left=%.1f top=%.1f arrow=%.1f", left, top, centerX);
+    }
+    ((void (*)(id, SEL, double, double, double))gCACBXOrigPlace)(self, _cmd, left, top, centerX);
+}
+
+/// 0.9.377：双击显示 —— 第一次点只记时间，0.45s 内第二次才放行给原生 toggle。
+/// 单击模式完全透传，行为和原版一致。
+static void CACBXClockTapHook(id self, SEL _cmd, id recognizer) {
+    if (CACBXTapMode() == 1 && [recognizer isKindOfClass:[UIGestureRecognizer class]]) {
+        NSInteger state = (NSInteger)((NSInteger (*)(id, SEL))objc_msgSend)(
+            recognizer, @selector(state));
+        if (state != UIGestureRecognizerStateEnded) return;
+
+        static NSTimeInterval sLastTap = 0;
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (sLastTap > 0 && now - sLastTap <= 0.45) {
+            sLastTap = 0;
+            CACBXLog(@"双击触发：放行");
+            ((void (*)(id, SEL, id))gCACBXOrigClockTap)(self, _cmd, recognizer);
+            return;
+        }
+        sLastTap = now;
+        CACBXLog(@"双击模式：已记第一次点击，等待第二次");
+        return;
+    }
+    ((void (*)(id, SEL, id))gCACBXOrigClockTap)(self, _cmd, recognizer);
+}
+
 static void CACBXLayoutSubviews(id self, SEL _cmd) {
     if (gCACBXOrigLayout) ((void (*)(id, SEL))gCACBXOrigLayout)(self, _cmd);
     UIView *v = (UIView *)self;
@@ -3007,6 +3279,17 @@ static CGFloat CACBXWeatherTrendExtraHeight(id self, SEL _cmd) {
 
 #pragma mark - 安装
 
+/// 设置页开关变化 → 立刻清偏好缓存并重排（上岛/触发方式/城市都要即时生效）
+static void CACBXPrefsChangedCallback(CFNotificationCenterRef center, void *observer,
+                                      CFStringRef name, const void *object,
+                                      CFDictionaryRef info) {
+    (void)center; (void)observer; (void)name; (void)object; (void)info;
+    CACBXPrefsFlush();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CACBXPostRowsChanged();
+    });
+}
+
 static void CACBXTryInstall(void) {
     if (gCACBXInstalled) return;
 
@@ -3024,6 +3307,17 @@ static void CACBXTryInstall(void) {
 
     gCACBXOrigLayout        = method_setImplementation(mLayout, (IMP)CACBXLayoutSubviews);
     gCACBXOrigPreferredSize = method_setImplementation(mPS, (IMP)CACBXPreferredSize);
+
+    // 0.9.377：上岛居中 + 单击/双击触发
+    Method mPlace = class_getInstanceMethod(cls, NSSelectorFromString(@"placeWithLeft:top:arrowCenterX:"));
+    if (mPlace && method_getImplementation(mPlace) != (IMP)CACBXPlaceHook) {
+        gCACBXOrigPlace = method_setImplementation(mPlace, (IMP)CACBXPlaceHook);
+    }
+    Class tapCls = NSClassFromString(@"DIClockTapTarget");
+    Method mTap = tapCls ? class_getInstanceMethod(tapCls, NSSelectorFromString(@"handleTap:")) : NULL;
+    if (mTap && method_getImplementation(mTap) != (IMP)CACBXClockTapHook) {
+        gCACBXOrigClockTap = method_setImplementation(mTap, (IMP)CACBXClockTapHook);
+    }
 
     // activeSize / activeCardHeight 一律不 hook（会与 preferredSize 互相递归）。
 
@@ -3067,6 +3361,10 @@ static void CACBXTryInstall(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                                     CACBXDebugDetailCallback,
                                     CFSTR("com.dev.callassiststatusbar.DebugHolidayDetail"),
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+                                    CACBXPrefsChangedCallback,
+                                    CFSTR("com.zhuifeng.dateinfo/Changed"),
                                     NULL, CFNotificationSuspensionBehaviorCoalesce);
 }
 

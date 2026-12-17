@@ -160,9 +160,15 @@ static void ICSendCommand(NSString *action, NSString *uuid, BOOL speaker, BOOL m
         d[@"mute"]    = @(mute ? 1 : 0);
         d[@"ts"]      = @([[NSDate date] timeIntervalSince1970]);
         [d writeToFile:kICCmdFile atomically:YES];
+        // 0.9.376：InCallService 是沙盒进程，读不到 /var/mobile/Library/CallAssist 下的文件。
+        // 把 action 直接编进 Darwin 通知名（纯 ASCII），接收方按名字分发，彻底绕开沙盒。
+        NSString *note = [@"com.dev.callassiststatusbar.island.answer."
+                          stringByAppendingString:action ?: @"unknown"];
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            (__bridge CFStringRef)note, NULL, NULL, YES);
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFSTR("com.dev.callassiststatusbar.island.answer"), NULL, NULL, YES);
-        ICLog(@"指令已发 action=%@ speaker=%d mute=%d", action, (int)speaker, (int)mute);
+        ICLog(@"指令已发 action=%@ note=%@ speaker=%d mute=%d", action, note, (int)speaker, (int)mute);
     } @catch (NSException *e) {
         ICLog(@"发指令异常 %@", e.reason ?: @"?");
     }
@@ -235,6 +241,106 @@ static NSString *ICNumberFromCall(id ccall) {
     }
     if (ivars) free(ivars);
     return found;
+}
+
+#pragma mark - 0.9.376 从 TUCallCenter 取来电号码（SpringBoard 里的 CXCall 已不存 handle）
+
+static id ICCallNoArg(id obj, NSString *selName) {
+    if (!obj) return nil;
+    SEL sel = NSSelectorFromString(selName);
+    if (![obj respondsToSelector:sel]) return nil;
+    @try { return ((id (*)(id, SEL))[obj methodForSelector:sel])(obj, sel); }
+    @catch (NSException *e) { return nil; }
+}
+
+static id ICTUSharedCenter(void) {
+    Class cc = NSClassFromString(@"TUCallCenter");
+    if (!cc) return nil;
+    return ICCallNoArg(cc, @"sharedInstance");
+}
+
+/// 当前来电的 TUCall（SpringBoard 里 TelephonyUtilities 已加载，直接问它要 handle）
+static id ICTUCurrentIncomingCall(void) {
+    id center = ICTUSharedCenter();
+    if (!center) return nil;
+    NSArray *keys = @[ @"frontmostCall", @"incomingCall", @"frontmostAudioOrVideoCall",
+                       @"currentCall", @"displayedCall" ];
+    for (NSString *k in keys) {
+        id c = ICCallNoArg(center, k);
+        if (!c) continue;
+        @try {
+            if ([c respondsToSelector:NSSelectorFromString(@"isIncoming")]) {
+                BOOL in = [[c valueForKey:@"isIncoming"] boolValue];
+                if (!in) continue;
+            }
+            if ([c respondsToSelector:NSSelectorFromString(@"isOutgoing")]) {
+                BOOL out = [[c valueForKey:@"isOutgoing"] boolValue];
+                if (out) continue;
+            }
+        } @catch (NSException *e) {}
+        return c;
+    }
+    for (NSString *k in @[ @"currentCalls", @"incomingCalls", @"currentAudioAndVideoCalls" ]) {
+        id arr = ICCallNoArg(center, k);
+        if (![arr isKindOfClass:[NSArray class]]) continue;
+        for (id c in (NSArray *)arr) {
+            @try {
+                BOOL out = NO, ended = NO;
+                if ([c respondsToSelector:NSSelectorFromString(@"isOutgoing")])
+                    out = [[c valueForKey:@"isOutgoing"] boolValue];
+                if ([c respondsToSelector:NSSelectorFromString(@"hasEnded")])
+                    ended = [[c valueForKey:@"hasEnded"] boolValue];
+                if (!out && !ended) return c;
+            } @catch (NSException *e) {}
+        }
+    }
+    return nil;
+}
+
+static NSString *ICTUHandleValue(id h) {
+    if (!h) return nil;
+    if ([h isKindOfClass:[NSString class]]) return ICLooksLikeNumber((NSString *)h) ? (NSString *)h : nil;
+    for (NSString *k in @[ @"value", @"normalizedValue", @"siriDisplayName" ]) {
+        @try {
+            id v = [h valueForKey:k];
+            if ([v isKindOfClass:[NSString class]] && ICLooksLikeNumber(v)) return v;
+        } @catch (NSException *e) {}
+    }
+    return nil;
+}
+
+static NSString *ICTUCallNumber(id call) {
+    if (!call) return nil;
+    for (NSString *k in @[ @"destinationID", @"callerID", @"handle", @"remoteParticipantHandle" ]) {
+        id v = nil;
+        @try { v = [call valueForKey:k]; } @catch (NSException *e) { v = nil; }
+        if (!v) v = ICCallNoArg(call, k);
+        if (!v) continue;
+        if ([v isKindOfClass:[NSString class]]) {
+            if (ICLooksLikeNumber((NSString *)v)) return v;
+            continue;
+        }
+        NSString *s = ICTUHandleValue(v);
+        if (s) return s;
+    }
+    @try {
+        id hs = [call valueForKey:@"remoteParticipantHandles"];
+        NSArray *list = nil;
+        if ([hs isKindOfClass:[NSSet class]]) list = [(NSSet *)hs allObjects];
+        else if ([hs isKindOfClass:[NSArray class]]) list = hs;
+        for (id h in list) {
+            NSString *s = ICTUHandleValue(h);
+            if (s) return s;
+        }
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+/// 号码兜底：SpringBoard 的 CXCall 在 iOS 16 只保留 UUID/providerIdentifier（没有 handle），
+/// 真正的号码在 TUCall 上（handle.value / destinationID）。
+static NSString *ICNumberFallback(void) {
+    id c = ICTUCurrentIncomingCall();
+    return ICTUCallNumber(c);
 }
 
 #pragma mark - 来电卡视图
@@ -789,6 +895,17 @@ static void ICPresent(NSString *name, NSString *number, NSString *uuid, BOOL pre
                     @try { conn  = [[target valueForKey:@"hasConnected"] boolValue]; } @catch (NSException *e) {}
                     if (ended) { ICHide(@"已挂断"); return; }
                     if (conn)  { ICHide(@"已接通，交回系统界面"); return; }
+                    // 0.9.376：来电卡刚弹出时 TUCall 可能还没就绪，持续补取号码/联系人名
+                    if (gVC.number.length == 0 && !gVC.busy) {
+                        NSString *h = ICNumberFallback();
+                        if (h.length) {
+                            NSString *nm = CACContactNameForNumber(h);
+                            gVC.number = h;
+                            gVC.name = nm ?: @"";
+                            [gVC reloadContent];
+                            ICLog(@"补取号码 %@ name=%@", h, nm ?: @"");
+                        }
+                    }
                 } @catch (NSException *e) {}
             }];
 
@@ -826,6 +943,11 @@ static void ICFeed(id call) {
         if ([uuid isEqualToString:gShownUUID] && gVC && gVC.view.superview) return;
 
         NSString *handle = ICNumberFromCall(call) ?: @"";
+        if (handle.length == 0) {
+            // 0.9.376：CXCall 在 iOS 16 不存 handle，改从 TUCallCenter 取号码
+            handle = ICNumberFallback() ?: @"";
+            if (handle.length) ICLog(@"TUCall 兜底取号 %@", handle);
+        }
         NSString *name = handle.length ? CACContactNameForNumber(handle) : nil;
         NSString *sub = handle;
         if (name.length == 0 && handle.length == 0) {

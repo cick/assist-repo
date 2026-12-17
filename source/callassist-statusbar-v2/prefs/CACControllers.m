@@ -3298,10 +3298,49 @@ static void CACOpenDateInfoCallback(CFNotificationCenterRef center, void *observ
     });
 }
 
+/// 0.9.377：纪念日面板「＋ 添加」→ 让 Preferences push 纪念日/考试管理页
+static CFStringRef const kCACOpenHolidaysNote = CFSTR("com.dev.callassiststatusbar.OpenHolidays");
+static void CACOpenHolidaysCallback(CFNotificationCenterRef center, void *observer,
+                                    CFStringRef name, const void *object, CFDictionaryRef info) {
+    (void)center; (void)observer; (void)name; (void)object; (void)info;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            UIApplication *app = [UIApplication sharedApplication];
+            UIWindow *key = nil;
+            for (UIScene *scene in app.connectedScenes) {
+                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                    if (w.isKeyWindow) { key = w; break; }
+                }
+                if (key) break;
+            }
+            if (!key) return;
+            UIViewController *top = key.rootViewController;
+            NSInteger guard = 0;
+            while (top.presentedViewController && guard++ < 8) top = top.presentedViewController;
+            UINavigationController *nav = nil;
+            if ([top isKindOfClass:[UINavigationController class]]) nav = (UINavigationController *)top;
+            else if ([top respondsToSelector:@selector(navigationController)]) nav = top.navigationController;
+            if (!nav) return;
+            Class cls = NSClassFromString(@"CACHolidayListController");
+            if (!cls) { CACDILog(@"打开纪念日页：控制器类未找到"); return; }
+            id vc = [[cls alloc] init];
+            [nav pushViewController:vc animated:YES];
+            CACDILog(@"Darwin 通知 → push 纪念日/考试管理页");
+        } @catch (NSException *e) {
+            CACDILog(@"打开纪念日页异常 %@", e);
+        }
+    });
+}
+
 @implementation CACRootListController
 + (void)load {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                     NULL, CACOpenDateInfoCallback, kCACOpenDateInfoNote,
+                                    NULL, CFNotificationSuspensionBehaviorCoalesce);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, CACOpenHolidaysCallback, kCACOpenHolidaysNote,
                                     NULL, CFNotificationSuspensionBehaviorCoalesce);
 }
 - (NSString *)cacPlistName { return @"Root"; }
@@ -4021,6 +4060,44 @@ static Class CACDateInfoRootClass(void) {
 /// 运行期子类：把 -bundle 钉死到我们自己加载的那份 bundle。
 /// PSListController 读 Root.plist、按 bundle 解析 cellClass 都走 -bundle，
 /// 只有这样才能绕开 Preferences 那套写死 /Library 的路径解析。
+/// 0.9.377：在胶囊设置页动态追加我们的条目（不依赖第三方 bundle 里的 Root.plist）
+static PSSpecifier *CACDIIntroSwitch(id target, NSString *label, NSString *key,
+                                     BOOL def, NSString *footer) {
+    PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
+                                                     target:target
+                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        get:@selector(readPreferenceValue:)
+                                                     detail:nil
+                                                       cell:6   // PSSwitchCell
+                                                        edit:nil];
+    [sp setProperty:key forKey:@"key"];
+    [sp setProperty:@"com.zhuifeng.dateinfo" forKey:@"defaults"];
+    [sp setProperty:@(def) forKey:@"default"];
+    [sp setProperty:@"com.zhuifeng.dateinfo/Changed" forKey:@"PostNotification"];
+    if (footer.length) [sp setProperty:footer forKey:@"footerText"];
+    return sp;
+}
+
+static PSSpecifier *CACDIIntroList(id target, NSString *label, NSString *key,
+                                   NSArray *titles, NSArray *values) {
+    PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
+                                                     target:target
+                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        get:@selector(readPreferenceValue:)
+                                                     detail:NSClassFromString(@"PSListItemsController")
+                                                       cell:2   // PSLinkListCell
+                                                        edit:nil];
+    [sp setProperty:key forKey:@"key"];
+    [sp setProperty:@"com.zhuifeng.dateinfo" forKey:@"defaults"];
+    [sp setProperty:values.firstObject forKey:@"default"];
+    [sp setProperty:@"com.zhuifeng.dateinfo/Changed" forKey:@"PostNotification"];
+    [sp setProperty:titles forKey:@"validTitles"];
+    [sp setProperty:values forKey:@"validValues"];
+    [sp setProperty:titles forKey:@"Titles"];
+    [sp setProperty:values forKey:@"Values"];
+    return sp;
+}
+
 static Class CACDateInfoHostClass(void) {
     static Class host = Nil;
     static dispatch_once_t once;
@@ -4034,6 +4111,74 @@ static Class CACDateInfoHostClass(void) {
                         imp_implementationWithBlock(^NSBundle *(id _self) { return b; }), "@@:");
         class_addMethod(c, @selector(plistName),
                         imp_implementationWithBlock(^NSString *(id _self) { return @"Root"; }), "@@:");
+
+        // specifiers 必须包一层：base 的实现负责读 Root.plist，我们在结果里插自己的条目。
+        Method sm = class_getInstanceMethod(base, @selector(specifiers));
+        IMP origSpecs = sm ? method_getImplementation(sm) : NULL;
+        if (origSpecs) {
+            class_addMethod(c, @selector(specifiers),
+                imp_implementationWithBlock(^NSArray *(id _self) {
+                    NSArray *loaded = ((NSArray *(*)(id, SEL))origSpecs)(_self, @selector(specifiers));
+                    // 同一份原始 specifiers 必须返回同一个数组对象，否则表格 reload 会错乱
+                    static NSArray *sLastLoaded = nil;
+                    static NSMutableArray *sInjected = nil;
+                    if (sLastLoaded == loaded && sInjected) return sInjected;
+
+                    NSMutableArray *list = [loaded isKindOfClass:[NSArray class]]
+                        ? [loaded mutableCopy] : [NSMutableArray array];
+
+                    // 已注入过就原样返回（PSListController 可能多次调 specifiers）
+                    for (PSSpecifier *ex in list) {
+                        if ([[ex propertyForKey:@"key"] isEqual:@"CACBubbleIslandEnabled"]) {
+                            sLastLoaded = loaded;
+                            sInjected = list;
+                            return list;
+                        }
+                    }
+
+                    NSMutableArray *clean = [NSMutableArray array];
+                    NSInteger ins = NSNotFound;
+                    for (PSSpecifier *sp in list) {
+                        if (![sp isKindOfClass:[PSSpecifier class]]) { [clean addObject:sp]; continue; }
+                        NSString *lb = [sp propertyForKey:@"label"];
+                        // 原来藏在「卡片扩展」里的纪念日链接移到页面底部独立菜单
+                        if ([lb isKindOfClass:[NSString class]] &&
+                            [lb rangeOfString:@"纪念日 / 考试（类型"].location != NSNotFound) continue;
+                        [clean addObject:sp];
+                        if ([lb isKindOfClass:[NSString class]] && [lb isEqualToString:@"上岛适配"]) {
+                            ins = clean.count;
+                        }
+                    }
+
+                    NSArray *groupItems = @[
+                        [PSSpecifier groupSpecifierWithName:@"上岛显示"],
+                        CACDIIntroSwitch(_self, @"胶囊气泡上岛（居中）", @"CACBubbleIslandEnabled", NO,
+                                         @"开启后气泡居中显示在灵动岛下方，箭头指向岛中心。"),
+                        CACDIIntroList(_self, @"触发方式", @"CACBubbleTapMode",
+                                       @[@"单击显示", @"双击显示"], @[@0, @1]),
+                    ];
+                    if (ins == NSNotFound) ins = clean.count;
+                    [clean insertObjects:groupItems
+                               atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(ins, groupItems.count)]];
+
+                    // 独立菜单：纪念日 / 考试（从工具卡挪到胶囊下面）
+                    PSSpecifier *hg = [PSSpecifier groupSpecifierWithName:@"纪念日 / 考试"];
+                    [hg setProperty:@"类型、标签、主题、多场考试与闹钟都在这里管理。" forKey:@"footerText"];
+                    [clean addObject:hg];
+                    PSSpecifier *hl = [PSSpecifier preferenceSpecifierNamed:@"管理纪念日 / 考试"
+                                                                     target:_self
+                                                                        set:nil get:nil
+                                                                     detail:NSClassFromString(@"CACHolidayListController")
+                                                                       cell:2 edit:nil];
+                    [hl setProperty:@"CACHolidayListController" forKey:@"detail"];
+                    [clean addObject:hl];
+
+                    CACDILog(@"已注入上岛/触发/纪念日条目 count=%lu", (unsigned long)clean.count);
+                    sLastLoaded = loaded;
+                    sInjected = clean;
+                    return clean;
+                }), "@@:");
+        }
         objc_registerClassPair(c);
         host = c;
     });
