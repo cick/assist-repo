@@ -301,9 +301,199 @@ static CGSize CACHSRibbonSize(NSString *text) {
 @property (nonatomic, copy) void (^onChange)(void);
 @end
 
+/// 0.9.380：参考「纪念日」App 的「期待，从今天开始！」常用模板
+static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
+    return @[
+        @{ @"name": @"我的生日",   @"tag": @"生日",   @"type": @0 },
+        @{ @"name": @"妈妈生日",   @"tag": @"生日",   @"type": @0 },
+        @{ @"name": @"爸爸生日",   @"tag": @"生日",   @"type": @0 },
+        @{ @"name": @"宝宝生日",   @"tag": @"生日",   @"type": @0 },
+        @{ @"name": @"恋爱",       @"tag": @"纪念日", @"type": @1 },
+        @{ @"name": @"毕业",       @"tag": @"毕业",   @"type": @1 },
+        @{ @"name": @"考研",       @"tag": @"考试",   @"type": @2 },
+        @{ @"name": @"考公",       @"tag": @"考试",   @"type": @2 },
+        @{ @"name": @"去旅游",     @"tag": @"旅行",   @"type": @1 },
+        @{ @"name": @"六级考试",   @"tag": @"考试",   @"type": @2 },
+        @{ @"name": @"四级考试",   @"tag": @"考试",   @"type": @2 },
+        @{ @"name": @"第一次见面", @"tag": @"纪念日", @"type": @1 },
+        @{ @"name": @"第一次牵手", @"tag": @"纪念日", @"type": @1 },
+        @{ @"name": @"高考",       @"tag": @"考试",   @"type": @2 },
+        @{ @"name": @"开学",       @"tag": @"纪念日", @"type": @1 },
+    ];
+}
+
+#pragma mark - 常用模板底部弹层
+
+@interface CACHSTemplateSheet : UIView
+@property (nonatomic, copy) void (^onPick)(NSDictionary *tpl);
+@property (nonatomic, copy) void (^onClose)(void);
+- (instancetype)initWithSelectedIndex:(NSInteger)idx
+                                 pick:(void (^)(NSDictionary *tpl))pick
+                                close:(void (^)(void))close;
+- (void)showInView:(UIView *)host;
+- (void)dismissAnimated;
+@end
+
+@implementation CACHSTemplateSheet {
+    UIView *_dim;
+    UIView *_sheet;
+    UIScrollView *_scroll;
+    NSMutableArray<UIButton *> *_chips;
+    NSInteger _selectedIndex;
+    CGFloat _sheetH;
+    BOOL _dismissing;
+}
+
+- (instancetype)initWithSelectedIndex:(NSInteger)idx
+                                 pick:(void (^)(NSDictionary *tpl))pick
+                                close:(void (^)(void))close {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _selectedIndex = idx;
+        self.onPick = pick;
+        self.onClose = close;
+        self.backgroundColor = [UIColor clearColor];
+
+        _dim = [[UIView alloc] initWithFrame:CGRectZero];
+        _dim.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.42];
+        _dim.alpha = 0;
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                              action:@selector(dismissAnimated)];
+        [_dim addGestureRecognizer:tap];
+        [self addSubview:_dim];
+
+        _sheet = [[UIView alloc] initWithFrame:CGRectZero];
+        _sheet.backgroundColor = [UIColor systemBackgroundColor];
+        _sheet.layer.cornerRadius = 22;
+        _sheet.layer.cornerCurve = kCACornerCurveContinuous;
+        _sheet.layer.shadowColor = [UIColor blackColor].CGColor;
+        _sheet.layer.shadowOpacity = 0.18;
+        _sheet.layer.shadowRadius = 14;
+        _sheet.layer.shadowOffset = CGSizeMake(0, -4);
+        [self addSubview:_sheet];
+
+        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 16, 260, 28)];
+        title.text = @"期待，从今天开始！";
+        title.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+        title.textColor = [UIColor labelColor];
+        [_sheet addSubview:title];
+
+        UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+        close.frame = CGRectMake(CGRectGetWidth([UIScreen mainScreen].bounds) - 52, 14, 34, 34);
+        [close setTitle:@"✕" forState:UIControlStateNormal];
+        close.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        [close addTarget:self action:@selector(dismissAnimated) forControlEvents:UIControlEventTouchUpInside];
+        close.accessibilityIdentifier = @"templateClose";
+        [_sheet addSubview:close];
+
+        _scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+        _scroll.showsVerticalScrollIndicator = NO;
+        _scroll.alwaysBounceVertical = YES;
+        [_sheet addSubview:_scroll];
+
+        _chips = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (void)showInView:(UIView *)host {
+    if (!host) return;
+    CGFloat W = CGRectGetWidth(host.bounds);
+    CGFloat H = CGRectGetHeight(host.bounds);
+    self.frame = host.bounds;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _dim.frame = self.bounds;
+    _sheetH = MIN(430.0, MAX(280.0, H - 120.0));
+    _sheet.frame = CGRectMake(0, H, W, _sheetH);
+    _scroll.frame = CGRectMake(0, 58, W, _sheetH - 74);
+
+    [self buildChipsWithWidth:W];
+    [host addSubview:self];
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self->_dim.alpha = 1;
+        self->_sheet.frame = CGRectMake(0, H - self->_sheetH, W, self->_sheetH);
+    } completion:nil];
+}
+
+- (void)buildChipsWithWidth:(CGFloat)W {
+    for (UIButton *b in _chips) [b removeFromSuperview];
+    [_chips removeAllObjects];
+
+    CGFloat gap = 8.0;
+    CGFloat chipW = (W - 32.0 - gap * 2.0) / 3.0;
+    CGFloat chipH = 40.0;
+    NSArray *tpls = CACHSQuickTemplates();
+    for (NSInteger i = 0; i < (NSInteger)tpls.count; i++) {
+        NSInteger row = i / 3;
+        NSInteger col = i % 3;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(16 + col * (chipW + gap), 6 + row * (chipH + 9), chipW, chipH);
+        b.tag = i;
+        b.layer.cornerRadius = 18;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        b.titleLabel.adjustsFontSizeToFitWidth = YES;
+        b.titleLabel.minimumScaleFactor = 0.82;
+        [b setTitle:[NSString stringWithFormat:@"👀 %@", tpls[i][@"name"]] forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(pickTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [_scroll addSubview:b];
+        [_chips addObject:b];
+    }
+    NSInteger rows = (tpls.count + 2) / 3;
+    _scroll.contentSize = CGSizeMake(W, rows * (chipH + 9) + 12);
+    [self refreshChipStates];
+}
+
+- (void)refreshChipStates {
+    for (UIButton *b in _chips) {
+        BOOL on = (b.tag == _selectedIndex);
+        b.backgroundColor = on ? [UIColor colorWithRed:1.0 green:0.84 blue:0.10 alpha:1.0]
+                               : [UIColor colorWithRed:0.91 green:0.91 blue:0.99 alpha:1.0];
+        b.layer.borderWidth = on ? 2.5 : 0.0;
+        b.layer.borderColor = on ? [UIColor labelColor].CGColor : [UIColor clearColor].CGColor;
+        b.titleLabel.font = on ? [UIFont systemFontOfSize:13 weight:UIFontWeightBold]
+                               : [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        b.transform = on ? CGAffineTransformMakeScale(1.04, 1.04) : CGAffineTransformIdentity;
+        b.accessibilityIdentifier = on ? @"selected" : @"";
+        b.layer.shadowColor = on ? [UIColor blackColor].CGColor : [UIColor clearColor].CGColor;
+        b.layer.shadowOpacity = on ? 0.16 : 0.0;
+        b.layer.shadowRadius = on ? 5.0 : 0.0;
+        b.layer.shadowOffset = CGSizeMake(0, 2);
+    }
+}
+
+- (void)pickTapped:(UIButton *)b {
+    _selectedIndex = b.tag;
+    [self refreshChipStates];
+    NSDictionary *tpl = CACHSQuickTemplates()[b.tag];
+    void (^pick)(NSDictionary *) = self.onPick;
+    [self dismissAnimated];
+    if (pick) pick(tpl);
+}
+
+- (void)dismissAnimated {
+    if (_dismissing) return;
+    _dismissing = YES;
+    CGFloat H = CGRectGetHeight(self.bounds);
+    void (^close)(void) = self.onClose;
+    [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self->_dim.alpha = 0;
+        CGRect f = self->_sheet.frame;
+        f.origin.y = H;
+        self->_sheet.frame = f;
+    } completion:^(BOOL finished) {
+        (void)finished;
+        [self removeFromSuperview];
+        if (close) close();
+    }];
+}
+
+@end
+
 @interface CACHolidayForm : UIViewController <UITextViewDelegate>
 @property (nonatomic) NSInteger index;          // -1 = 新建
 @property (nonatomic, copy) void (^onDone)(void);
+@property (nonatomic, strong) CACHSTemplateSheet *templateSheet;
 @end
 
 @implementation CACHolidayForm {
@@ -342,6 +532,10 @@ static CGSize CACHSRibbonSize(NSString *text) {
     UIStackView *_examStack;
     NSMutableArray<NSMutableDictionary *> *_exams;
     UIView *_remindSection;            // 纪念日/考试提醒总区
+    // 0.9.380：仿纪念日 App 的常用模板入口
+    UIButton *_templateButton;
+    CACHSTemplateSheet *_templateSheet;
+    NSInteger _selectedTemplateIndex;
 }
 
 static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"其他" };
@@ -409,10 +603,38 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     [_typeSeg.heightAnchor constraintEqualToConstant:38].active = YES;
     [stack addArrangedSubview:_typeSeg];
 
-    // ---- 标题名称
+    // ---- 标题名称 + 常用模板（0.9.380：参考纪念日 App 的「常用」入口）
     [stack addArrangedSubview:[self label:@"标题名称"]];
-    _nameField = [self field:cur[@"name"] ?: @"" placeholder:@"例如：妈妈生日、考研初试"];
-    [stack addArrangedSubview:_nameField];
+    NSString *initialName = cur[@"name"] ?: @"";
+    _nameField = [self field:initialName placeholder:@"例如：妈妈生日、考研初试"];
+
+    _selectedTemplateIndex = -1;
+    NSArray *templates = CACHSQuickTemplates();
+    for (NSInteger i = 0; i < (NSInteger)templates.count; i++) {
+        if ([templates[i][@"name"] isEqualToString:initialName]) {
+            _selectedTemplateIndex = i;
+            break;
+        }
+    }
+
+    _templateButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_templateButton setTitle:@"常用" forState:UIControlStateNormal];
+    [_templateButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _templateButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _templateButton.backgroundColor = [UIColor blackColor];
+    _templateButton.layer.cornerRadius = 12.0;
+    _templateButton.layer.cornerCurve = kCACornerCurveContinuous;
+    [_templateButton addTarget:self action:@selector(openTemplateSheet) forControlEvents:UIControlEventTouchUpInside];
+    [_templateButton.widthAnchor constraintEqualToConstant:64].active = YES;
+    [_templateButton.heightAnchor constraintEqualToConstant:46].active = YES;
+
+    UIStackView *nameRow = [[UIStackView alloc] init];
+    nameRow.axis = UILayoutConstraintAxisHorizontal;
+    nameRow.alignment = UIStackViewAlignmentFill;
+    nameRow.spacing = 8;
+    [nameRow addArrangedSubview:_nameField];
+    [nameRow addArrangedSubview:_templateButton];
+    [stack addArrangedSubview:nameRow];
 
     // ---- 标签（彩带）
     UILabel *tagHead = [self label:@"标签（显示在卡片上）"];
@@ -979,12 +1201,34 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         b.frame = CGRectMake(x, 2, sz.width, sz.height + 6);
         b.tag = [_tagNames indexOfObject:name];
         b.accessibilityIdentifier = name;
+        b.layer.cornerRadius = 7.0;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+
         CACHSRibbonView *rib = [[CACHSRibbonView alloc] initWithFrame:CGRectMake(0, 3, sz.width, sz.height)];
         rib.userInteractionEnabled = NO;
         rib.text = name;
         rib.fill = CACHSColorForTag(name);
         rib.backgroundColor = [UIColor clearColor];
         [b addSubview:rib];
+
+        UILabel *check = [[UILabel alloc] initWithFrame:CGRectMake(sz.width - 15, 0, 14, 14)];
+        check.tag = 999;
+        check.text = @"✓";
+        check.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+        // 对浅色标签用深色勾，深色标签用白色勾，保证选中态一眼可见。
+        UIColor *fill = CACHSColorForTag(name);
+        CGFloat r = 0, g = 0, b_ = 0, a = 0;
+        if ([fill getRed:&r green:&g blue:&b_ alpha:&a]) {
+            CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b_;
+            check.textColor = lum > 0.62 ? [UIColor blackColor] : [UIColor whiteColor];
+        } else {
+            check.textColor = [UIColor whiteColor];
+        }
+        check.textAlignment = NSTextAlignmentCenter;
+        check.hidden = YES;
+        check.userInteractionEnabled = NO;
+        [b addSubview:check];
+
         [b addTarget:self action:@selector(tagTapped:) forControlEvents:UIControlEventTouchUpInside];
         [_tagScroll addSubview:b];
         [_tagButtons addObject:b];
@@ -997,14 +1241,60 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 - (void)refreshTagSelection {
     for (UIButton *b in _tagButtons) {
         BOOL on = [b.accessibilityIdentifier isEqualToString:_selectedTag ?: @""];
-        b.alpha = on ? 1.0 : 0.45;
-        b.transform = on ? CGAffineTransformMakeScale(1.04, 1.04) : CGAffineTransformIdentity;
+        b.alpha = 1.0;
+        b.backgroundColor = on ? [[UIColor systemYellowColor] colorWithAlphaComponent:0.20]
+                               : [UIColor clearColor];
+        b.layer.borderWidth = on ? 2.0 : 0.0;
+        b.layer.borderColor = on ? [UIColor labelColor].CGColor : [UIColor clearColor].CGColor;
+        b.transform = on ? CGAffineTransformMakeScale(1.08, 1.08) : CGAffineTransformIdentity;
+        b.layer.shadowColor = on ? [UIColor blackColor].CGColor : [UIColor clearColor].CGColor;
+        b.layer.shadowOpacity = on ? 0.18 : 0.0;
+        b.layer.shadowRadius = on ? 5.0 : 0.0;
+        b.layer.shadowOffset = CGSizeMake(0, 2);
+        UILabel *check = (UILabel *)[b viewWithTag:999];
+        check.hidden = !on;
     }
 }
 
 - (void)tagTapped:(UIButton *)b {
     _selectedTag = b.accessibilityIdentifier;
+    _selectedTemplateIndex = -1;   // 手动改标签后不再认为沿用某个常用模板
     [self refreshTagSelection];
+}
+
+#pragma mark 0.9.380 常用模板
+
+- (void)openTemplateSheet {
+    [self endEdit];
+    __weak typeof(self) weakSelf = self;
+    _templateSheet = [[CACHSTemplateSheet alloc] initWithSelectedIndex:_selectedTemplateIndex
+        pick:^(NSDictionary *tpl) {
+            [weakSelf applyTemplate:tpl];
+        }
+        close:^{
+            weakSelf.templateSheet = nil;
+        }];
+    UIView *host = self.navigationController.view ?: self.view;
+    [_templateSheet showInView:host];
+}
+
+- (void)applyTemplate:(NSDictionary *)tpl {
+    NSString *name = tpl[@"name"];
+    NSInteger typeIdx = [tpl[@"type"] integerValue];
+    if (typeIdx < 0 || typeIdx >= 4) typeIdx = 1;
+    _nameField.text = name;
+    _typeSeg.selectedSegmentIndex = typeIdx;
+    [self typeChanged];
+    NSString *tag = tpl[@"tag"];
+    _selectedTag = tag.length ? tag : kCACHSTypes[typeIdx];
+    [self rebuildTagChips];
+
+    NSArray *tpls = CACHSQuickTemplates();
+    _selectedTemplateIndex = (NSInteger)[tpls indexOfObjectPassingTest:^BOOL(NSDictionary *obj, NSUInteger idx, BOOL *stop) {
+        (void)idx; (void)stop;
+        return [obj[@"name"] isEqualToString:name];
+    }];
+    if (_selectedTemplateIndex == NSNotFound) _selectedTemplateIndex = -1;
 }
 
 - (void)openTagManager {

@@ -4181,10 +4181,12 @@ static Class CACDateInfoHostClass(void) {
                                          @"开启后在时间卡片顶部展示你填写的个性名称。"),
                         CACDIIntroText(_self, @"个性名称", @"CACNicknameText",
                                        @"例如：航哥的时光", @"填写后请打开「显示个性名称」开关。"),
-                        // 0.9.379 充电信息：功率/电流/剩余时间/近90秒曲线
+                        // 0.9.380 充电信息：只在充电时显示，曲线换成小动画
                         [PSSpecifier groupSpecifierWithName:@"充电信息"],
                         CACDIIntroSwitch(_self, @"显示充电信息", @"CACChargeInfoEnabled", YES,
-                                         @"机型行下方显示：充电功率、电流、剩余时间与近90秒功率曲线。"),
+                                         @"仅在正在充电时显示：充电中（功率/电流）、预计充满时间与充电动画。"),
+                        CACDIIntroList(_self, @"充电动画", @"CACChargeAnimStyle",
+                                       @[@"闪电跳动", @"电池充能", @"流光穿梭"], @[@0, @1, @2]),
                         // 0.9.379 万年历：点时间弹月历
                         [PSSpecifier groupSpecifierWithName:@"万年历"],
                         CACDIIntroSwitch(_self, @"点击时间弹万年历", @"CACCalendarEnabled", YES,
@@ -4194,19 +4196,8 @@ static Class CACDateInfoHostClass(void) {
                     [clean insertObjects:groupItems
                                atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(ins, groupItems.count)]];
 
-                    // 独立菜单：纪念日 / 考试（从工具卡挪到胶囊下面）
-                    PSSpecifier *hg = [PSSpecifier groupSpecifierWithName:@"纪念日 / 考试"];
-                    [hg setProperty:@"类型、标签、主题、多场考试与闹钟都在这里管理。" forKey:@"footerText"];
-                    [clean addObject:hg];
-                    PSSpecifier *hl = [PSSpecifier preferenceSpecifierNamed:@"管理纪念日 / 考试"
-                                                                     target:_self
-                                                                        set:nil get:nil
-                                                                     detail:NSClassFromString(@"CACHolidayListController")
-                                                                       cell:2 edit:nil];
-                    [hl setProperty:@"CACHolidayListController" forKey:@"detail"];
-                    [clean addObject:hl];
-
-                    CACDILog(@"已注入上岛/触发/纪念日条目 count=%lu", (unsigned long)clean.count);
+                    // 0.9.380：纪念日模块已从快捷时间胶囊移出，放到「状态栏和图标」页独立展示。
+                    CACDILog(@"已注入上岛/触发/充电/万年历条目 count=%lu", (unsigned long)clean.count);
                     sLastLoaded = loaded;
                     sInjected = clean;
                     return clean;
@@ -4273,6 +4264,33 @@ static void CACDIAlert(UIViewController *host, NSString *title, NSString *msg) {
         CACDILog(@"push 异常：%@", e);
         CACDIAlert(self, @"胶囊设置打不开", @"页面跳转失败，详情见 cac_dateinfo.log。");
     }
+}
+
+/// 0.9.380：纪念日开关虽然放在本页，但数据域仍是 DateInfo，气泡也读这个域。
+- (id)readPreferenceValue:(PSSpecifier *)specifier {
+    NSString *key = [specifier propertyForKey:@"key"];
+    if ([key isKindOfClass:[NSString class]] && [key isEqualToString:@"CACHolidayCustomEnabled"]) {
+        CFPreferencesAppSynchronize(CFSTR("com.zhuifeng.dateinfo"));
+        id v = (__bridge_transfer id)CFPreferencesCopyAppValue(
+            (__bridge CFStringRef)key, CFSTR("com.zhuifeng.dateinfo"));
+        return v ?: @YES;
+    }
+    return [super readPreferenceValue:specifier];
+}
+
+- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
+    NSString *key = [specifier propertyForKey:@"key"];
+    if ([key isKindOfClass:[NSString class]] && [key isEqualToString:@"CACHolidayCustomEnabled"]) {
+        CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                                 (__bridge CFPropertyListRef)(value ?: @YES),
+                                 CFSTR("com.zhuifeng.dateinfo"));
+        CFPreferencesAppSynchronize(CFSTR("com.zhuifeng.dateinfo"));
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.zhuifeng.dateinfo/Changed"),
+                                             NULL, NULL, true);
+        return;
+    }
+    [super setPreferenceValue:value specifier:specifier];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
