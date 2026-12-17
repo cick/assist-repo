@@ -37,6 +37,7 @@
 #import <sys/sysctl.h>
 #import <math.h>
 #import <dlfcn.h>
+#import <IOKit/IOKitLib.h>
 
 static NSString *const kCACBXDomain  = @"com.zhuifeng.dateinfo";
 static NSString *const kCACBXLogPath = @"/var/mobile/Library/Preferences/cac_bubble_extra.log";
@@ -167,6 +168,140 @@ static NSString *CACBXOilProvince(void) {
     return p.length ? p : @"浙江";
 }
 
+#pragma mark - 0.9.379 新开关
+/// 充电信息（功率/电流/剩余时间/近90秒曲线）总开关
+static BOOL CACBXChargeOn(void)   { return CACBXBoolPref(@"CACChargeInfoEnabled", YES); }
+/// 个性名称：开关 + 文本，开启后在时间行上方展示
+static BOOL CACBXNicknameOn(void){ return CACBXBoolPref(@"CACNicknameEnabled", NO); }
+static NSString *CACBXNickname(void) {
+    NSString *s = CACBXStrPref(@"CACNicknameText");
+    return s.length ? s : nil;
+}
+/// 万年历：点击时间弹出月历，开关控制是否接管点击
+static BOOL CACBXCalendarOn(void){ return CACBXBoolPref(@"CACCalendarEnabled", YES); }
+
+#pragma mark - 0.9.379 充电采样器（IOPMPowerSource，每秒一次，近90秒功率环形缓冲）
+#define kCACBXChargeSamples 90
+static double   gCACBXChargeWatts[kCACBXChargeSamples];
+static NSInteger gCACBXChargeCount = 0;      // 已采样总数
+static double   gCACBXChargeNowWatts = 0.0;
+static double   gCACBXChargeNowAmps  = 0.0;
+static BOOL     gCACBXChargePlugged  = NO;
+static BOOL     gCACBXChargeIsCharging = NO;
+static NSInteger gCACBXChargeCapacity = -1;  // 当前电量百分比
+static double   gCACBXChargeFullWatts = 0.0; // 充满所需参考（用最近采样峰值估算）
+
+/// 读一次电池状态，更新全局采样值；返回本次功率(W)
+static double CACBXSampleChargeOnce(void) {
+    double watts = 0.0;
+    io_service_t svc = IOServiceGetMatchingService((mach_port_t)0,
+        IOServiceMatching("IOPMPowerSource"));
+    if (!svc) return 0.0;
+    CFMutableDictionaryRef props = NULL;
+    kern_return_t kr = IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, 0);
+    IOObjectRelease(svc);
+    if (kr != 0 || !props) return 0.0;
+    NSDictionary *d = (__bridge_transfer NSDictionary *)props;
+
+    BOOL external = [d[@"ExternalConnected"] boolValue];
+    BOOL charging = [d[@"IsCharging"] boolValue];
+    NSInteger cap = [d[@"CurrentCapacity"] integerValue];
+    long long voltage = [d[@"Voltage"] longLongValue];
+    long long amp = [d[@"InstantAmperage"] longLongValue];
+    if (amp == 0) amp = [d[@"Amperage"] longLongValue];
+
+    gCACBXChargePlugged    = external;
+    gCACBXChargeIsCharging = external && charging;
+    gCACBXChargeCapacity   = cap;
+    gCACBXChargeNowAmps    = fabs((double)amp) / 1000.0;   // A
+
+    NSDictionary *adapter = [d[@"AdapterDetails"] isKindOfClass:[NSDictionary class]]
+                          ? d[@"AdapterDetails"] : nil;
+    watts = [adapter[@"Watts"] doubleValue];
+    if (watts <= 0 && adapter) {
+        double v = [adapter[@"Voltage"] doubleValue];
+        double c = [adapter[@"Current"] doubleValue];
+        if (v > 0 && c > 0) watts = (v / 1000.0) * (c / 1000.0);
+    }
+    if (watts <= 0) watts = fabs(((double)voltage / 1000.0) * ((double)amp / 1000.0));
+    gCACBXChargeNowWatts = (external && charging) ? watts : 0.0;
+
+    // 环形缓冲（只在充电时记，未充电记 0）
+    NSInteger idx = gCACBXChargeCount % kCACBXChargeSamples;
+    gCACBXChargeWatts[idx] = gCACBXChargeNowWatts;
+    gCACBXChargeCount++;
+    // 峰值功率（用于剩余时间估算）
+    if (gCACBXChargeNowWatts > gCACBXChargeFullWatts) gCACBXChargeFullWatts = gCACBXChargeNowWatts;
+    return watts;
+}
+
+/// 充满剩余时间文本：按最近有效功率 + 电量估算，给「X 小时 Y 分 / 预计X小时」
+static NSString *CACBXChargeRemainText(void) {
+    if (!gCACBXChargePlugged) return nil;
+    if (!gCACBXChargeIsCharging || gCACBXChargeCapacity >= 100) return @"已充满";
+    // 取最近若干个有效功率样本的平均
+    double sum = 0.0; NSInteger n = 0;
+    NSInteger total = MIN(gCACBXChargeCount, (NSInteger)kCACBXChargeSamples);
+    for (NSInteger i = 0; i < total; i++) {
+        double w = gCACBXChargeWatts[i];
+        if (w > 0.2) { sum += w; n++; }
+    }
+    double w = (n > 0) ? (sum / n) : gCACBXChargeNowWatts;
+    if (w < 0.2) return @"预计 5 小时以上";   // 功率太低（如 0.4W），兜底
+    // 电池可用容量经验值：iPhone 约 3000~5000mAh，按 3.8V 算 Wh
+    double capWh = 12.0;   // 保守估计满电 12Wh；剩余 (100-cap)%
+    double needWh = capWh * (100.0 - (double)gCACBXChargeCapacity) / 100.0;
+    double hours = needWh / w;
+    if (hours > 8.0) return @"预计 5 小时以上";
+    NSInteger h = (NSInteger)hours;
+    NSInteger m = (NSInteger)((hours - h) * 60.0);
+    if (h <= 0 && m < 1) return @"即将充满";
+    return [NSString stringWithFormat:@"预计 %ld小时%ld分", (long)h, (long)m];
+}
+
+/// 功率曲线小图（近90秒）：用 CoreGraphics 画一条折线 + 渐变填充
+static UIView *CACBXChargeSparkline(CGRect frame) {
+    UIView *box = [[UIView alloc] initWithFrame:frame];
+    box.backgroundColor = [UIColor clearColor];
+    box.tag = 91001;   // 刷新时按 tag 找
+
+    NSInteger total = MIN(gCACBXChargeCount, (NSInteger)kCACBXChargeSamples);
+    double peak = 0.1;
+    for (NSInteger i = 0; i < total; i++) {
+        NSInteger idx = (gCACBXChargeCount - total + i) % kCACBXChargeSamples;
+        if (gCACBXChargeWatts[idx] > peak) peak = gCACBXChargeWatts[idx];
+    }
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    fmt.scale = [UIScreen mainScreen].scale;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:frame.size format:fmt];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        CGFloat W = frame.size.width, H = frame.size.height;
+        UIBezierPath *line = [UIBezierPath bezierPath];
+        if (total > 1) {
+            for (NSInteger i = 0; i < total; i++) {
+                NSInteger idx = (gCACBXChargeCount - total + i) % kCACBXChargeSamples;
+                CGFloat x = (CGFloat)i / (CGFloat)(kCACBXChargeSamples - 1) * W;
+                CGFloat y = H - 2.0 - (gCACBXChargeWatts[idx] / peak) * (H - 4.0);
+                if (i == 0) [line moveToPoint:CGPointMake(x, y)];
+                else [line addLineToPoint:CGPointMake(x, y)];
+            }
+        } else {
+            [line moveToPoint:CGPointMake(0, H - 2)];
+            [line addLineToPoint:CGPointMake(W, H - 2)];
+        }
+        CGContextSetStrokeColorWithColor(c, [UIColor systemGreenColor].CGColor);
+        CGContextSetLineWidth(c, 1.4);
+        CGContextSetLineJoin(c, kCGLineJoinRound);
+        [line stroke];
+    }];
+    UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+    iv.frame = box.bounds;
+    [box addSubview:iv];
+    return box;
+}
+
 static const CGFloat kCACBXRowH = 16.0;   // 行高 15 + 间距 1
 // ★ 0.9.330：气泡底部有圆角 + 9pt 小箭头区，网速条贴到 bounds 底边会被圆角裁掉，
 //   所以在 preferredSize 里额外留 14pt 底部安全区（网速条本身高固定 23，不再拉伸）。
@@ -178,6 +313,7 @@ static const CGFloat kCACBXBottomPad = 4.0;   // 0.9.365：底栏 30→24，安�
 
 static CGFloat CACBXTopRows(void) {
     CGFloat h = 0;
+    if (CACBXNicknameOn() && CACBXNickname().length) h += kCACBXRowH;  // 0.9.379 个性名称
     if (CACBXSunOn())   h += kCACBXRowH;
     if (CACBXDressOn()) h += kCACBXRowH;
     return h;
@@ -190,12 +326,18 @@ static CGFloat CACBXBottomRows(void) {
     return h;
 }
 
+/// 0.9.379：充电信息三行（功率/电流、剩余时间、近90秒曲线）高度
+static CGFloat CACBXChargeRows(void) {
+    if (!CACBXChargeOn()) return 0;
+    return kCACBXRowH + kCACBXRowH + 26.0;   // 功率电流 / 剩余时间 / 曲线
+}
+
 /// ★ 0.9.339：原生「未来 1 小时降雨」行（weatherTrendLabel）自己算的位置不可靠
 ///   —— 实测它落在 y=185.5，正好压住预报第一行（181）；换个城市文字一变，它又跑到
 ///   137 跟日出日落行叠在一起（用户：「多城市天气切换的时候显示堆叠了」）。
 ///   所以位置由我们接管：给它单独一行，放在日出日落上面，高度也由我们加。
 static CGFloat CACBXTotalExtra(void) {
-    CGFloat h = CACBXTopRows() + CACBXBottomRows() + kCACBXBottomPad;
+    CGFloat h = CACBXTopRows() + CACBXBottomRows() + CACBXChargeRows() + kCACBXBottomPad;
     if (CACBXSepOn()) h += 2.0;
     if (CACBXOilOn()) h += 20.0 + 30.0;
     return h;
@@ -1194,6 +1336,7 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     }
     gCACBXDetailWin.frame = bounds;
     gCACBXDetailWin.hidden = NO;
+    gCACBXDetailWin.userInteractionEnabled = YES;   // 关闭时被置 NO，重开必须恢复
     return gCACBXDetailWin;
 }
 
@@ -1204,7 +1347,10 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
         if ([v isKindOfClass:[CACBXHolidayDetail class]]) last = (CACBXHolidayDetail *)v;
     }
     if (last) [last closeAnimated:animated];
-    else      gCACBXDetailWin.hidden = YES;
+    else {
+        gCACBXDetailWin.hidden = YES;
+        gCACBXDetailWin.userInteractionEnabled = NO;
+    }
 }
 
 + (void)presentEntry:(NSDictionary *)item inWindow:(UIWindow *)win {
@@ -1518,11 +1664,18 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     self.userInteractionEnabled = NO;   // 关闭动画期间不挡面板，可立刻点其他条目
     void (^finish)(void) = ^{
         [me removeFromSuperview];
-        // 详情用完即隐藏窗口，但**不**置 nil、**不**隐藏面板窗口。
-        // 连续点其他条目时复用同一个窗口，避免频繁创建 UIWindow。
-        if (gCACBXDetailWin && gCACBXDetailWin.subviews.count == 0) {
-            gCACBXDetailWin.hidden = YES;
+        // ★ 修复：window 设了 rootViewController 后，rootVC.view 永远在 subviews 里，
+        //   所以 subviews.count==0 永远不成立 → 窗口不隐藏 → 全屏透明窗口拦截所有触摸
+        //   （主屏幕点不动、面板 × 关不掉、点条目无反应）。改为检查是否还有别的详情视图。
+        BOOL hasOtherDetail = NO;
+        for (UIView *v in gCACBXDetailWin.subviews) {
+            if ([v isKindOfClass:[CACBXHolidayDetail class]]) { hasOtherDetail = YES; break; }
         }
+        if (gCACBXDetailWin && !hasOtherDetail) {
+            gCACBXDetailWin.hidden = YES;
+            gCACBXDetailWin.userInteractionEnabled = NO;   // 隐藏后绝不拦截触摸
+        }
+        CACBXLog(@"详情已关闭 winHidden=%d", gCACBXDetailWin.hidden);
     };
     if (!animated) { finish(); return; }
     [UIView animateWithDuration:0.16 animations:^{
@@ -1534,6 +1687,190 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     }];
 }
 
+@end
+
+#pragma mark - 0.9.379 万年历（点时间弹出月视图，公历 + 农历）
+
+static UIWindow *gCACBXCalWin = nil;
+
+/// 农历短文本：初一显示月名（如「冬月」），否则显示初X/十X/廿X
+static NSString *CACBXLunarShort(NSDate *date) {
+    static NSCalendar *cal = nil;
+    static NSArray *months = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierChinese];
+        months = @[@"正月",@"二月",@"三月",@"四月",@"五月",@"六月",
+                   @"七月",@"八月",@"九月",@"十月",@"冬月",@"腊月"];
+    });
+    NSDateComponents *c = [cal components:(NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date];
+    if (c.month < 1 || c.month > 12) return @"";
+    if (c.day == 1) return months[c.month - 1];
+    NSInteger d = c.day;
+    NSArray *digits = @[@"一",@"二",@"三",@"四",@"五",@"六",@"七",@"八",@"九",@"十"];
+    if (d < 11) return [NSString stringWithFormat:@"初%@", digits[d-1]];
+    if (d < 20) return [NSString stringWithFormat:@"十%@", digits[d-11]];
+    if (d == 20) return @"二十";
+    if (d < 30) return [NSString stringWithFormat:@"廿%@", digits[d-21]];
+    return @"三十";
+}
+
+@interface CACBXCalendarView : UIView
+@property (nonatomic, strong) NSDate *shownMonth;   // 当前显示的月份
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIView *grid;
++ (void)present;
++ (void)dismiss;
+@end
+
+@implementation CACBXCalendarView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        _shownMonth = [NSDate date];
+        [self buildShell];
+        [self renderGrid];
+    }
+    return self;
+}
+
+- (void)buildShell {
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((w - 320) / 2, (h - 400) / 2, 320, 400)];
+    card.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.94];
+    card.layer.cornerRadius = 20;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = YES;
+    [self addSubview:card];
+
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 16, 220, 30)];
+    _titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    _titleLabel.textColor = [UIColor whiteColor];
+    [card addSubview:_titleLabel];
+
+    UIButton *prev = [UIButton buttonWithType:UIButtonTypeSystem];
+    prev.frame = CGRectMake(238, 16, 30, 30);
+    [prev setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+    prev.tintColor = [UIColor whiteColor];
+    [prev addTarget:self action:@selector(prevMonth) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:prev];
+
+    UIButton *next = [UIButton buttonWithType:UIButtonTypeSystem];
+    next.frame = CGRectMake(272, 16, 30, 30);
+    [next setImage:[UIImage systemImageNamed:@"chevron.right"] forState:UIControlStateNormal];
+    next.tintColor = [UIColor whiteColor];
+    [next addTarget:self action:@selector(nextMonth) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:next];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(280, 358, 30, 30);
+    [close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
+    close.tintColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    [close addTarget:self action:@selector(closeCal) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:close];
+
+    _grid = [[UIView alloc] initWithFrame:CGRectMake(12, 56, 296, 292)];
+    [card addSubview:_grid];
+}
+
+- (void)renderGrid {
+    for (UIView *v in [_grid.subviews copy]) [v removeFromSuperview];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *comp = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:_shownMonth];
+    NSDate *first = [cal dateFromComponents:({ NSDateComponents *f = [NSDateComponents new]; f.year = comp.year; f.month = comp.month; f.day = 1; f; })];
+    NSInteger weekday = [cal component:NSCalendarUnitWeekday fromDate:first];   // 1=周日
+    NSRange days = [cal rangeOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitMonth forDate:first];
+    NSInteger startIdx = weekday - 1;
+
+    NSArray *weekNames = @[@"日",@"一",@"二",@"三",@"四",@"五",@"六"];
+    CGFloat cw = 296.0 / 7.0;
+    for (NSInteger i = 0; i < 7; i++) {
+        UILabel *wl = [[UILabel alloc] initWithFrame:CGRectMake(i*cw, 0, cw, 22)];
+        wl.text = weekNames[i];
+        wl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+        wl.textColor = (i == 0 || i == 6) ? [UIColor systemRedColor] : [UIColor colorWithWhite:1.0 alpha:0.6];
+        wl.textAlignment = NSTextAlignmentCenter;
+        [_grid addSubview:wl];
+    }
+
+    NSDate *today = [NSDate date];
+    NSDateComponents *tdc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:today];
+    NSDateComponents *mcomp = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth) fromDate:first];
+    for (NSInteger d = 1; d <= (NSInteger)days.length; d++) {
+        NSInteger idx = startIdx + d - 1;
+        NSInteger row = idx / 7, col = idx % 7;
+        CGFloat x = col * cw, y = 28 + row * 44;
+        NSDateComponents *dc = [NSDateComponents new];
+        dc.year = mcomp.year; dc.month = mcomp.month; dc.day = d;
+        NSDate *date = [cal dateFromComponents:dc];
+        BOOL isToday = (dc.year == tdc.year && dc.month == tdc.month && dc.day == tdc.day);
+        UIView *cell = [[UIView alloc] initWithFrame:CGRectMake(x + 2, y, cw - 4, 40)];
+        if (isToday) {
+            cell.backgroundColor = [UIColor systemRedColor];
+            cell.layer.cornerRadius = 8;
+        }
+        [_grid addSubview:cell];
+
+        UILabel *dl = [[UILabel alloc] initWithFrame:CGRectMake(0, 3, cw - 4, 20)];
+        dl.text = [NSString stringWithFormat:@"%ld", (long)d];
+        dl.font = [UIFont systemFontOfSize:15 weight:isToday ? UIFontWeightBold : UIFontWeightRegular];
+        dl.textColor = isToday ? [UIColor whiteColor]
+                     : (col == 0 || col == 6) ? [UIColor systemRedColor] : [UIColor whiteColor];
+        dl.textAlignment = NSTextAlignmentCenter;
+        [cell addSubview:dl];
+
+        UILabel *ll = [[UILabel alloc] initWithFrame:CGRectMake(0, 22, cw - 4, 15)];
+        ll.text = CACBXLunarShort(date);
+        ll.font = [UIFont systemFontOfSize:9.5];
+        ll.textColor = isToday ? [[UIColor whiteColor] colorWithAlphaComponent:0.9]
+                     : [UIColor colorWithWhite:1.0 alpha:0.45];
+        ll.textAlignment = NSTextAlignmentCenter;
+        [cell addSubview:ll];
+    }
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.dateFormat = @"yyyy年 M月";
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    _titleLabel.text = [f stringFromDate:first];
+}
+
+- (void)prevMonth {
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *c = [NSDateComponents new]; c.month = -1;
+    _shownMonth = [cal dateByAddingComponents:c toDate:_shownMonth options:0];
+    [self renderGrid];
+}
+- (void)nextMonth {
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *c = [NSDateComponents new]; c.month = 1;
+    _shownMonth = [cal dateByAddingComponents:c toDate:_shownMonth options:0];
+    [self renderGrid];
+}
+- (void)closeCal { [CACBXCalendarView dismiss]; }
+
++ (void)present {
+    UIWindowScene *scene = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]] &&
+            sc.activationState == UISceneActivationStateForegroundActive) { scene = (UIWindowScene *)sc; break; }
+    }
+    if (!scene && gCACBXPanelWin) scene = gCACBXPanelWin.windowScene;
+    if (!scene) return;
+    if (!gCACBXCalWin || gCACBXCalWin.windowScene != scene) {
+        gCACBXCalWin = [[UIWindow alloc] initWithWindowScene:scene];
+        gCACBXCalWin.windowLevel = kCACBXDetailWindowLevel + 1;
+        gCACBXCalWin.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.5];
+    }
+    gCACBXCalWin.frame = scene.coordinateSpace.bounds;
+    for (UIView *v in [gCACBXCalWin.subviews copy]) [v removeFromSuperview];
+    CACBXCalendarView *view = [[CACBXCalendarView alloc] initWithFrame:gCACBXCalWin.bounds];
+    [gCACBXCalWin addSubview:view];
+    gCACBXCalWin.hidden = NO;
+    [gCACBXCalWin makeKeyAndVisible];
+}
++ (void)dismiss {
+    gCACBXCalWin.hidden = YES;
+}
 @end
 
 /// 0.9.377：面板「＋ 添加纪念日 / 考试」→ 打开设置并 push 纪念日管理页
@@ -1933,6 +2270,8 @@ static BOOL               gCACBXPanelOwnWin = NO;
 - (void)close {
     CACBXHolidayPanel *me = self;
     gCACBXPanel = nil;
+    // 面板关闭时若详情还开着，一起收掉详情窗口（避免残留透明窗口挡桌面）
+    [CACBXHolidayDetail dismissAnimated:NO];
     [UIView animateWithDuration:0.16 animations:^{
         me.alpha = 0.0;
         me.card.transform = CGAffineTransformMakeScale(0.94, 0.94);
@@ -1941,6 +2280,7 @@ static BOOL               gCACBXPanelOwnWin = NO;
         [me removeFromSuperview];
         if (gCACBXPanelOwnWin && gCACBXPanelWin) {
             gCACBXPanelWin.hidden = YES;
+            gCACBXPanelWin.userInteractionEnabled = NO;
             gCACBXPanelWin = nil;
         }
         gCACBXPanelOwnWin = NO;
@@ -2539,6 +2879,29 @@ static void CACBXOpenHolidays(void) {
     id st = objc_getAssociatedObject(bubble, kCACBXStateKey);
     CGPoint p = [gr locationInView:bubble];
 
+    // 0.9.379：点「时间行」→ 弹万年历（开关控制）。时间行 = timeLabel（日期行下面那行）
+    if (CACBXCalendarOn()) {
+        UIView *tl = CACBXValue(bubble, @"timeLabel");
+        if ([tl isKindOfClass:[UIView class]]) {
+            CGRect tr = [tl convertRect:tl.bounds toView:bubble];
+            if (CGRectContainsPoint(CGRectInset(tr, -12, -8), p)) {
+                CACBXLog(@"时间行被点击 → 弹万年历");
+                [CACBXCalendarView present];
+                return;
+            }
+        }
+        // 日期行也能点开万年历
+        UIView *dl = CACBXValue(bubble, @"dateLabel");
+        if ([dl isKindOfClass:[UIView class]]) {
+            CGRect dr = [dl convertRect:dl.bounds toView:bubble];
+            if (CGRectContainsPoint(CGRectInset(dr, -12, -8), p)) {
+                CACBXLog(@"日期行被点击 → 弹万年历");
+                [CACBXCalendarView present];
+                return;
+            }
+        }
+    }
+
     // 节日行命中
     UIView *row = [st isKindOfClass:[NSObject class]] ? [st valueForKey:@"holidayRow"] : nil;
     BOOL onHoliday = NO;
@@ -2612,6 +2975,8 @@ static void CACBXAttachLongPress(UIView *bubble) {
 
 @interface CACBXState : NSObject
 @property (nonatomic, strong) UIView *container;
+@property (nonatomic, strong) UIView *nicknameRow;   // 0.9.379 个性名称（时间卡片顶部）
+@property (nonatomic, strong) UILabel *nicknameLabel;
 @property (nonatomic, strong) UIView *sunRow;
 @property (nonatomic, strong) UILabel *sunLabel;
 @property (nonatomic, strong) UIImageView *sunIcon;
@@ -2633,6 +2998,12 @@ static void CACBXAttachLongPress(UIView *bubble) {
 @property (nonatomic, strong) UIImageView *oilRefreshIcon;
 @property (nonatomic, strong) UIView *oilPriceRow;
 @property (nonatomic, strong) NSArray<UILabel *> *oilPriceLabels;
+// 0.9.379 充电信息三行（放在机型行下方）
+@property (nonatomic, strong) UIView *chargePowerRow;
+@property (nonatomic, strong) UILabel *chargePowerLabel;
+@property (nonatomic, strong) UIView *chargeRemainRow;
+@property (nonatomic, strong) UILabel *chargeRemainLabel;
+@property (nonatomic, strong) UIView *chargeCurveRow;
 @property (nonatomic, strong) NSMapTable<UIView *, NSNumber *> *applied;
 @property (nonatomic, strong) NSMapTable<UIView *, NSNumber *> *lastSetY;
 @property (nonatomic) BOOL built;
@@ -2888,6 +3259,18 @@ static void CACBXBuildRows(CACBXState *st, UIView *container) {
     UILabel *sunLab = nil, *dressLab = nil, *devLab = nil;
     UIImageView *sunIcon = nil, *dressIcon = nil, *devIcon = nil;
 
+    // 0.9.379 个性名称行：时间卡片最顶部，居中大字
+    st.nicknameRow = [[UIView alloc] initWithFrame:CGRectMake(12, 0, 178, kCACBXRowH - 1)];
+    st.nicknameRow.backgroundColor = [UIColor clearColor];
+    UILabel *nk = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 178, kCACBXRowH - 1)];
+    nk.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    nk.textColor = CACBXColorOn() ? [UIColor systemPinkColor] : [UIColor labelColor];
+    nk.textAlignment = NSTextAlignmentCenter;
+    nk.text = CACBXNickname();
+    [st.nicknameRow addSubview:nk];
+    st.nicknameLabel = nk;
+    [container addSubview:st.nicknameRow];
+
     st.sunRow = CACBXMakeRow(@"sunrise.fill", tintSun, &sunLab, &sunIcon);
     st.sunLabel = sunLab;
     st.sunIcon = sunIcon;
@@ -2905,6 +3288,26 @@ static void CACBXBuildRows(CACBXState *st, UIView *container) {
     st.deviceIcon = devIcon;
     st.deviceLabel.text = CACBXDeviceLine();
     [container addSubview:st.deviceRow];
+
+    // ---- 0.9.379 充电信息三行（功率/电流、剩余时间、近90秒曲线）----
+    //   UI 排布在机型行下方；数据来自 IOKit 采样器 CACBXSampleChargeOnce()
+    UILabel *cpLab = nil; UIImageView *cpIcon = nil;
+    st.chargePowerRow = CACBXMakeRow(@"bolt.fill",
+        CACBXColorOn() ? [UIColor systemYellowColor] : [UIColor secondaryLabelColor],
+        &cpLab, &cpIcon);
+    st.chargePowerLabel = cpLab;
+    [container addSubview:st.chargePowerRow];
+
+    UILabel *crLab = nil; UIImageView *crIcon = nil;
+    st.chargeRemainRow = CACBXMakeRow(@"clock.fill",
+        CACBXColorOn() ? [UIColor systemGreenColor] : [UIColor secondaryLabelColor],
+        &crLab, &crIcon);
+    st.chargeRemainLabel = crLab;
+    [container addSubview:st.chargeRemainRow];
+
+    st.chargeCurveRow = [[UIView alloc] initWithFrame:CGRectMake(12, 0, 178, 26)];
+    st.chargeCurveRow.backgroundColor = [UIColor clearColor];
+    [container addSubview:st.chargeCurveRow];
 
     // 自定义节日（卡片最后一行，点一下弹详情卡片）
     NSString *hsym = nil; UIColor *htint = nil;
@@ -2934,20 +3337,45 @@ static void CACBXBuildRows(CACBXState *st, UIView *container) {
     // userInteractionEnabled=NO，挂上去永远收不到点击。统一挂在气泡上，
     // 由 onHolidayRowTap: 用坐标判断（见 CACBXAttachLongPress）。
 
-    st.deviceRow.hidden   = !CACBXDeviceOn();
-    st.sunRow.hidden      = !CACBXSunOn();
-    st.dressRow.hidden    = !CACBXDressOn();
-    st.holidayRow.hidden  = !CACBXHolidayOn();
-    st.sepRow.hidden      = !CACBXSepOn();
-    st.oilTitleRow.hidden = !CACBXOilOn();
-    st.oilPriceRow.hidden = !CACBXOilOn();
+    st.nicknameRow.hidden    = !(CACBXNicknameOn() && CACBXNickname().length);
+    st.nicknameLabel.text    = CACBXNickname();
+    st.deviceRow.hidden      = !CACBXDeviceOn();
+    st.sunRow.hidden         = !CACBXSunOn();
+    st.dressRow.hidden       = !CACBXDressOn();
+    st.holidayRow.hidden     = !CACBXHolidayOn();
+    st.sepRow.hidden         = !CACBXSepOn();
+    st.oilTitleRow.hidden    = !CACBXOilOn();
+    st.oilPriceRow.hidden    = !CACBXOilOn();
+    st.chargePowerRow.hidden = !CACBXChargeOn();
+    st.chargeRemainRow.hidden= !CACBXChargeOn();
+    st.chargeCurveRow.hidden = !CACBXChargeOn();
 
     st.built = YES;
-    CACBXLog(@"行已创建：sun=%@ dress=%@ device=%@ totalExtra=%.1f",
+    CACBXLog(@"行已创建：sun=%@ dress=%@ device=%@ charge=%@ totalExtra=%.1f",
              st.sunRow.hidden ? @"off" : @"on",
              st.dressRow.hidden ? @"off" : @"on",
              st.deviceRow.hidden ? @"off" : @"on",
+             st.chargePowerRow.hidden ? @"off" : @"on",
              CACBXTotalExtra());
+}
+
+/// 0.9.379：把采样到的充电数据写进三行 UI（每秒/布局时刷新）
+static void CACBXRefreshChargeUI(CACBXState *st) {
+    if (!st || !st.chargePowerRow || st.chargePowerRow.hidden) return;
+    // 充电功率 + 电流
+    NSString *pw = gCACBXChargePlugged
+        ? [NSString stringWithFormat:@"%.1fW", gCACBXChargeNowWatts] : @"未充电";
+    NSString *amps = gCACBXChargePlugged
+        ? [NSString stringWithFormat:@"%.2fA", gCACBXChargeNowAmps] : @"--";
+    st.chargePowerLabel.text = [NSString stringWithFormat:@"充电功率: %@  电流: %@", pw, amps];
+    // 剩余时间
+    NSString *remain = CACBXChargeRemainText();
+    st.chargeRemainLabel.text = remain
+        ? [NSString stringWithFormat:@"充电中 · %@", remain] : @"";
+    // 近90秒曲线：重建图片（低频，避免每次布局重画太重）
+    for (UIView *v in [st.chargeCurveRow.subviews copy]) [v removeFromSuperview];
+    UIView *spark = CACBXChargeSparkline(CGRectMake(0, 0, 178, 26));
+    [st.chargeCurveRow addSubview:spark];
 }
 
 #pragma mark - 布局
@@ -3051,6 +3479,10 @@ static void CACBXApplyLayout(UIView *bubble) {
     CGFloat shift = CACBXTopRows();
 
     // 设置页开关即时生效：行显隐跟随偏好
+    // 0.9.379：个性名称 —— 每次布局都刷新显隐/文本（首次 build 后改开关也要立刻生效）
+    BOOL nickNow = CACBXNicknameOn() && CACBXNickname().length > 0;
+    st.nicknameRow.hidden = !nickNow;
+    st.nicknameLabel.text = CACBXNickname();
     st.holidayRow.hidden  = !CACBXHolidayOn();
     st.deviceRow.hidden   = !CACBXDeviceOn();
     st.sunRow.hidden      = !CACBXSunOn();
@@ -3061,6 +3493,26 @@ static void CACBXApplyLayout(UIView *bubble) {
 
     // 节日行文字随偏好变化（设置里加/删节日后立刻反映；当天变红）
     CACBXRefreshHolidayRow(st);
+
+    // ---- 0.9.379 个性名称：时间卡片最顶部，把原生日期/时间行整体下移一行腾位置
+    BOOL nickOn = !st.nicknameRow.hidden;
+    if (nickOn) {
+        st.nicknameRow.frame = CGRectMake(12, 1, 178, kCACBXRowH - 1);
+        CACBXMarkSet(st, st.nicknameRow);
+        UIView *dl = CACBXValue(bubble, @"dateLabel");
+        UIView *tl = CACBXValue(bubble, @"timeLabel");
+        for (UIView *top in @[dl ?: [UIView new], tl ?: [UIView new]]) {
+            CACBXSyncBase(st, top);
+            NSNumber *ap = [st.applied objectForKey:top];
+            CGFloat baseY = top.frame.origin.y - (ap ? ap.doubleValue : 0.0);
+            CGFloat want = (baseY < sepY - 0.6) ? (CGFloat)kCACBXRowH : 0.0;
+            if (fabs(top.frame.origin.y - (baseY + want)) > 0.01) {
+                CGRect f = top.frame; f.origin.y = baseY + want; top.frame = f;
+            }
+            [st.applied setObject:@(want) forKey:top];
+            CACBXMarkSet(st, top);
+        }
+    }
 
     // ---- 顶部行块（三天预报上方）：日出日落 → 穿衣
     //   ★ 雨情行（weatherTrendLabel）不在这里排：原版会把它放进
@@ -3118,12 +3570,15 @@ static void CACBXApplyLayout(UIView *bubble) {
     CGFloat cardBottom = cardBaseBottom + shift;
     CGFloat yBottom = cardBottom + 2.0;
     NSArray<UIView *> *tailRows = @[st.holidayRow ?: [UIView new], st.deviceRow ?: [UIView new],
+                                    st.chargePowerRow ?: [UIView new], st.chargeRemainRow ?: [UIView new],
+                                    st.chargeCurveRow ?: [UIView new],
                                     st.sepRow ?: [UIView new], st.oilTitleRow ?: [UIView new],
                                     st.oilPriceRow ?: [UIView new]];
     for (UIView *r in tailRows) {
         if (r.hidden) continue;
         CGFloat h = (r == st.oilPriceRow) ? 30.0
                   : (r == st.oilTitleRow) ? 20.0
+                  : (r == st.chargeCurveRow) ? 26.0
                   : (r == st.sepRow) ? 0.5 : kCACBXRowH - 1;
         if (r == st.sepRow) yBottom += 2.0;
         r.frame = CGRectMake(12, yBottom, 178, h);
@@ -3131,6 +3586,12 @@ static void CACBXApplyLayout(UIView *bubble) {
         yBottom += h + (r == st.oilPriceRow ? 0.0 : 1.0);
     }
     if (!st.oilTitleRow.hidden) CACBXRefreshOilUI(st);
+    if (!st.chargePowerRow.hidden) CACBXRefreshChargeUI(st);
+
+    // 充电行显隐跟随开关（设置页改完立即生效）
+    st.chargePowerRow.hidden  = !CACBXChargeOn();
+    st.chargeRemainRow.hidden = !CACBXChargeOn();
+    st.chargeCurveRow.hidden  = !CACBXChargeOn();
 
     // ★ 网速条按原版：71pt 磨砂底栏贴气泡底，文字在底栏上沿 +4（参考图居中大字，
     //   这里字色/字号仍由 DateInfo 原生控制，不接管，避免每次刷新被覆盖）。
@@ -3402,7 +3863,16 @@ static void CACBXTryInstall(void) {
         tickStarted = YES;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
             @try { CACBXTickCityRotation(); } @catch (NSException *e) {}
+            // 0.9.379：每秒采样充电功率；气泡可见且开关开时顺手刷新三行
+            @try {
+                CACBXSampleChargeOnce();
+                if (CACBXChargeOn() && gCACBXBubble && gCACBXBubble.window) {
+                    CACBXState *cs = objc_getAssociatedObject(gCACBXBubble, kCACBXStateKey);
+                    if (cs) CACBXRefreshChargeUI(cs);
+                }
+            } @catch (NSException *e) {}
         }];
+        CACBXSampleChargeOnce();   // 立刻采一次，避免首屏全是 0
     }
 
     gCACBXInstalled = YES;
