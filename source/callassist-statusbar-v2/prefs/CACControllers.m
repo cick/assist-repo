@@ -4160,9 +4160,22 @@ static Class CACDateInfoHostClass(void) {
                     for (PSSpecifier *sp in list) {
                         if (![sp isKindOfClass:[PSSpecifier class]]) { [clean addObject:sp]; continue; }
                         NSString *lb = [sp propertyForKey:@"label"];
-                        // 原来藏在「卡片扩展」里的纪念日链接移到页面底部独立菜单
-                        if ([lb isKindOfClass:[NSString class]] &&
-                            [lb rangeOfString:@"纪念日 / 考试（类型"].location != NSNotFound) continue;
+                        NSString *pk = [sp propertyForKey:@"key"];
+                        // 0.9.381：纪念日整组从快捷时间胶囊移出。
+                        // 第三方 Root.plist 里同时有开关、管理链接和「纪念日弹窗」设置，
+                        // 不能只过滤其中一个链接，否则页面底部仍会残留半组入口。
+                        BOOL anniversaryLabel = ([lb isKindOfClass:[NSString class]] &&
+                            ([lb rangeOfString:@"纪念日"].location != NSNotFound ||
+                             [lb rangeOfString:@"考试"].location != NSNotFound));
+                        BOOL anniversaryKey = ([pk isKindOfClass:[NSString class]] &&
+                            ([pk isEqualToString:@"CACHolidayCustomEnabled"] ||
+                             [pk isEqualToString:@"CACPopupTheme"] ||
+                             [pk isEqualToString:@"CACPopupBgMode"] ||
+                             [pk isEqualToString:@"CACPopupBgColor"] ||
+                             [pk isEqualToString:@"CACPopupBgImage"] ||
+                             [pk isEqualToString:@"CACSnoozeMinutes"] ||
+                             [pk isEqualToString:@"CACPopupShowNote"]));
+                        if (anniversaryLabel || anniversaryKey) continue;
                         [clean addObject:sp];
                         if ([lb isKindOfClass:[NSString class]] && [lb isEqualToString:@"上岛适配"]) {
                             ins = clean.count;
