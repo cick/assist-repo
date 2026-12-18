@@ -5,12 +5,12 @@ Codename: stable
 Architectures: iphoneos-arm64 iphoneos-arm64e
 Components: main
 Description: 顶栏时间Assit、钉钉助手、转转 / 找靓机筛选、取件快码 Assit 等越狱插件的分发源（iOS 15–16 · rootless / roothide）。
-Date: Fri, 18 Dec 2026 14:42:20 +0000
+Date: Fri, 18 Dec 2026 16:42:25 +0000
 MD5Sum:
- 4828d8bd70aa3d40b329527768e6d56d 21048 Packages
- a8c4b8280e69347efc936552d8a3fe73 6667 Packages.gz
- 41deca012c641959a938b11b90900621 6676 Packages.bz2
+ 743435a13cf850bb4bc7272af115f4d5 21048 Packages
+ f001c517e6f3fc6c7172d94be4fd72dd 6667 Packages.gz
+ f31d5e1027ee316ab0ef278bb0892445 6670 Packages.bz2
 SHA256:
- 47f2f11f76bd53a178f4efb8650acb4d5c5b735c083c885be7d403da7733b851 21048 Packages
- 30ebf7d17d04d2fbd7d0ca10cd238a33e38c316b455d8949fcb15e6183eb4cc5 6667 Packages.gz
- fad8f4dab65043708e30f3d50becd884cf4758a834d9f318f2ff6b8155b1cfc3 6676 Packages.bz2
+ e73bbbbf5a9fc0fe2fc9464c69fa149027525c9ceaaa330f794c432172147953 21048 Packages
+ 5fc88ff4921de6db671280a029603152ca36e7c83c66229a5bcbcf3a9a86c798 6667 Packages.gz
+ 4e97242bcaff3f91b085cac8bb2526211ce3c9f94bbec09db21858ee3b980590 6670 Packages.bz2
