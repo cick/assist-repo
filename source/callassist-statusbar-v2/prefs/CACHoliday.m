@@ -780,6 +780,105 @@ static NSString *CACHSTemplateSymbol(NSDictionary *tpl) {
 
 @end
 
+#pragma mark - 0.9.386 时间选择弹层（替代会错位的 UIAlertController contentViewController）
+
+@interface CACHSDatePickVC : UIViewController
+@property (nonatomic) UIDatePickerMode mode;
+@property (nonatomic, copy) NSString *titleText;
+@property (nonatomic, strong) NSDate *initialDate;
+@property (nonatomic, copy) void (^onPick)(NSDate *date);
+@end
+
+@implementation CACHSDatePickVC {
+    UIView *_sheet;
+    UIDatePicker *_picker;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor clearColor];
+    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+    UIView *dim = [[UIView alloc] initWithFrame:self.view.bounds];
+    dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.38];
+    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:dim];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cancel)];
+    [dim addGestureRecognizer:tap];
+
+    CGFloat W = self.view.bounds.size.width;
+    CGFloat H = self.view.bounds.size.height;
+    CGFloat sheetH = 336.0;
+    _sheet = [[UIView alloc] initWithFrame:CGRectMake(0, H - sheetH, W, sheetH)];
+    _sheet.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    _sheet.layer.cornerRadius = 22.0;
+    _sheet.layer.cornerCurve = kCACornerCurveContinuous;
+    _sheet.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    _sheet.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    [self.view addSubview:_sheet];
+
+    UIView *grab = [[UIView alloc] initWithFrame:CGRectMake((W - 38.0) / 2.0, 8, 38, 5)];
+    grab.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.38];
+    grab.layer.cornerRadius = 2.5;
+    [_sheet addSubview:grab];
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(70, 20, W - 140, 24)];
+    title.text = self.titleText ?: @"选择时间";
+    title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    title.textColor = [UIColor labelColor];
+    title.textAlignment = NSTextAlignmentCenter;
+    title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_sheet addSubview:title];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(10, 16, 60, 32);
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:15];
+    [cancel setTitleColor:[UIColor secondaryLabelColor] forState:UIControlStateNormal];
+    [cancel addTarget:self action:@selector(cancel) forControlEvents:UIControlEventTouchUpInside];
+    [_sheet addSubview:cancel];
+
+    UIButton *done = [UIButton buttonWithType:UIButtonTypeSystem];
+    done.frame = CGRectMake(W - 76, 16, 66, 32);
+    done.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [done setTitle:@"完成" forState:UIControlStateNormal];
+    done.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [done setTitleColor:[UIColor systemIndigoColor] forState:UIControlStateNormal];
+    [done addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
+    [_sheet addSubview:done];
+
+    _picker = [[UIDatePicker alloc] initWithFrame:CGRectMake(0, 54, W, 216)];
+    _picker.datePickerMode = self.mode;
+    _picker.preferredDatePickerStyle = UIDatePickerStyleWheels;
+    _picker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    _picker.timeZone = [NSTimeZone localTimeZone];
+    _picker.date = self.initialDate ?: [NSDate date];
+    _picker.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_sheet addSubview:_picker];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 278, W - 32, 18)];
+    hint.text = @"上下滑动选择，点「完成」确认";
+    hint.font = [UIFont systemFontOfSize:12];
+    hint.textColor = [UIColor tertiaryLabelColor];
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_sheet addSubview:hint];
+}
+
+- (void)done {
+    NSDate *d = _picker.date;
+    void (^cb)(NSDate *) = self.onPick;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (cb) cb(d);
+    }];
+}
+
+- (void)cancel {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
 @interface CACHolidayForm : UIViewController <UITextViewDelegate, UITextFieldDelegate>
 @property (nonatomic) NSInteger index;          // -1 = 新建
 @property (nonatomic, copy) void (^onDone)(void);
@@ -790,8 +889,6 @@ static NSString *CACHSTemplateSymbol(NSDictionary *tpl) {
     UITextField *_nameField;
     UISegmentedControl *_typeSeg;
     UIDatePicker *_picker;
-    UIView *_endRow;
-    UIDatePicker *_endPicker;
     UIView *_rangeRow;
     UISwitch *_rangeSwitch;
     UIView *_remindRow;
@@ -814,14 +911,14 @@ static NSString *CACHSTemplateSymbol(NSDictionary *tpl) {
     UISwitch *_yearlySwitch;
     UIScrollView *_scroll;
     UILabel *_notePlaceholder;
-    // 0.9.377 考试多场次 + 精确时间
-    UIDatePicker *_dateTimePicker;     // YYYY-MM-DD HH:MM（zh_CN 显示上午/下午）
-    UIView *_dateRow;                  // 普通类型的纯日期行容器
-    UIView *_dateTimeRow;              // 考试类型的日期时间行容器
+    // 0.9.386：场次内联编辑（每场 = 名称 + 开始日期时间 + 结束日期 + 结束时间）
+    UIView *_dateRow;                  // 普通类型的日期行容器
+    UIButton *_dateButton;             // 点击弹出日期选择
     UIView *_examSection;              // 多场考试管理区
     UIStackView *_examStack;
     NSMutableArray<NSMutableDictionary *> *_exams;
-    UIView *_remindSection;            // 纪念日/考试提醒总区
+    UIView *_timesWrap;                // 多提醒时间胶囊容器
+    UIView *_yearlyRow;                // 每年重复整行（便于显隐）
     // 0.9.380：仿纪念日 App 的常用模板入口
     UIButton *_templateButton;
     CACHSTemplateSheet *_templateSheet;
@@ -904,8 +1001,13 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     // ---- 实时预览：让添加过程直接看到卡片最终气质
     [stack addArrangedSubview:[self previewCard]];
 
+    // ================= 0.9.386 重新排版 =================
+    // 顺序：标题名称 → 标签类型 → 标题正文 → 导航地址备注 → 场次（开始日期时间 / 结束日期 / 结束时间 / 添加一场考试）
+    //       → 区间内每天提醒 → 到点提醒 → 提醒时间（多个） → 闹钟持续响铃 → 卡片外观 → 卡片透明度 → 顶部背景 → 保存修改
+
     // ---- 类型（0.9.377：放到最前面）
-    [stack addArrangedSubview:[self sectionHeader:@"基本信息" subtitle:@"选一个类型，再给这个日子起个名字"]];
+    [stack addArrangedSubview:[self sectionHeader:@"基本信息" subtitle:@"标题名称、标签类型、正文与导航地址"]];
+    [stack addArrangedSubview:[self label:@"类型"]];
     _typeSeg = [[UISegmentedControl alloc] initWithItems:@[@"生日", @"纪念日", @"考试", @"其他"]];
     _typeSeg.selectedSegmentIndex = 1;
     if (cur) {
@@ -916,10 +1018,9 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     }
     _typeSeg.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     [_typeSeg addTarget:self action:@selector(typeChanged) forControlEvents:UIControlEventValueChanged];
-    // 真实数据仍由 _typeSeg 持有，界面使用更明显的四枚胶囊按钮。
     [stack addArrangedSubview:[self typeSelector]];
 
-    // ---- 标题名称 + 常用模板（0.9.380：参考纪念日 App 的「常用」入口）
+    // ---- 1. 标题名称 + 常用模板
     [stack addArrangedSubview:[self label:@"标题名称"]];
     NSString *initialName = cur[@"name"] ?: @"";
     _nameField = [self field:initialName placeholder:@"例如：妈妈生日、考研初试"];
@@ -962,8 +1063,8 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     [nameRow addArrangedSubview:_templateButton];
     [stack addArrangedSubview:nameRow];
 
-    // ---- 标签（彩带）
-    [stack addArrangedSubview:[self inlineHeader:@"标签（显示在卡片上）"
+    // ---- 2. 标签类型（彩带）
+    [stack addArrangedSubview:[self inlineHeader:@"标签类型"
                                       actionTitle:@"管理标签"
                                             action:@selector(openTagManager)]];
     _tagScroll = [[UIScrollView alloc] init];
@@ -973,118 +1074,104 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     [_tagScroll.heightAnchor constraintEqualToConstant:46].active = YES;
     [stack addArrangedSubview:_tagScroll];
 
-    // ---- 日期（普通类型：年-月-日，wheel）
-    [stack addArrangedSubview:[self sectionHeader:@"日期与提醒" subtitle:@"设置这一天，或为考试添加多个时间点"]];
-    _dateRow = [[UIView alloc] init];
-    UILabel *dateHead = [self label:@"日期"];
-    dateHead.translatesAutoresizingMaskIntoConstraints = NO;
-    [_dateRow addSubview:dateHead];
-    _picker = [[UIDatePicker alloc] init];
-    _picker.datePickerMode = UIDatePickerModeDate;
-    _picker.preferredDatePickerStyle = UIDatePickerStyleWheels;
-    _picker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
-    _picker.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    _picker.layer.cornerRadius = 12.0;
-    _picker.layer.cornerCurve = kCACornerCurveContinuous;
-    NSDate *d = [CACHSDayFmt() dateFromString:cur[@"date"] ?: @""];
-    _picker.date = d ?: [NSDate date];
-    [_picker addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
-    _picker.translatesAutoresizingMaskIntoConstraints = NO;
-    [_dateRow addSubview:_picker];
-    [NSLayoutConstraint activateConstraints:@[
-        [dateHead.topAnchor constraintEqualToAnchor:_dateRow.topAnchor],
-        [dateHead.leadingAnchor constraintEqualToAnchor:_dateRow.leadingAnchor],
-        [_picker.topAnchor constraintEqualToAnchor:dateHead.bottomAnchor constant:6],
-        [_picker.leadingAnchor constraintEqualToAnchor:_dateRow.leadingAnchor],
-        [_picker.trailingAnchor constraintEqualToAnchor:_dateRow.trailingAnchor],
-        [_picker.heightAnchor constraintEqualToConstant:180],
-        [_dateRow.bottomAnchor constraintEqualToAnchor:_picker.bottomAnchor],
-    ]];
+    // ---- 3. 标题正文
+    [stack addArrangedSubview:[self label:@"标题正文（详情里完整显示）"]];
+    _noteView = [[UITextView alloc] init];
+    _noteView.text = [cur[@"note"] isKindOfClass:[NSString class]] ? cur[@"note"] : @"";
+    _noteView.font = [UIFont systemFontOfSize:15];
+    _noteView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    _noteView.layer.cornerRadius = 12.0;
+    _noteView.layer.cornerCurve = kCACornerCurveContinuous;
+    _noteView.textContainerInset = UIEdgeInsetsMake(10, 10, 10, 10);
+    _noteView.layer.borderWidth = 0.5;
+    _noteView.layer.borderColor = [UIColor separatorColor].CGColor;
+    _noteView.delegate = self;
+    _noteView.inputAccessoryView = [self keyboardBar];
+    _nameField.inputAccessoryView = [self keyboardBar];
+    [_noteView.heightAnchor constraintEqualToConstant:96].active = YES;
+    [stack addArrangedSubview:_noteView];
+
+    // 正文为空时给个浅色占位（UITextView 没有 placeholder）
+    _notePlaceholder = [[UILabel alloc] initWithFrame:CGRectMake(15, 12, 220, 18)];
+    _notePlaceholder.text = @"写点正文内容，详情卡片里会完整显示…";
+    _notePlaceholder.font = [UIFont systemFontOfSize:15];
+    _notePlaceholder.textColor = [UIColor tertiaryLabelColor];
+    _notePlaceholder.userInteractionEnabled = NO;
+    _notePlaceholder.hidden = _noteView.text.length > 0;
+    [_noteView addSubview:_notePlaceholder];
+
+    // ---- 4. 导航地址备注
+    [stack addArrangedSubview:[self label:@"导航地址备注（填写后详情卡显示「导航」按钮）"]];
+    _addressField = [self field:(cur[@"address"] ?: @"") placeholder:@"输入地址，例如：南京市玄武区中山陵"];
+    _addressField.delegate = self;
+    [stack addArrangedSubview:_addressField];
+
+    // ---- 5. 场次（考试：多场次内联编辑；其他类型：日期）
+    [stack addArrangedSubview:[self sectionHeader:@"场次与提醒" subtitle:@"每场可设开始日期时间与结束日期时间，点时间即可修改"]];
+
+    // 5a. 普通类型日期行（点一下弹日期控件）
+    _dateButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _dateButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    _dateButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [_dateButton setTitleColor:[UIColor systemIndigoColor] forState:UIControlStateNormal];
+    [_dateButton addTarget:self action:@selector(dateButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    _dateRow = [self rowWithTitle:@"日期" control:_dateButton];
     [stack addArrangedSubview:_dateRow];
 
-    // ---- 0.9.377 考试时间（精确到 YYYY-MM-DD HH:MM，zh_CN 显示上午/下午）
-    _dateTimeRow = [[UIView alloc] init];
-    UILabel *dtHead = [self label:@"考试时间（精确到上午 / 下午）"];
-    dtHead.translatesAutoresizingMaskIntoConstraints = NO;
-    [_dateTimeRow addSubview:dtHead];
-    _dateTimePicker = [[UIDatePicker alloc] init];
-    _dateTimePicker.datePickerMode = UIDatePickerModeDateAndTime;
-    _dateTimePicker.preferredDatePickerStyle = UIDatePickerStyleWheels;
-    _dateTimePicker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
-    _dateTimePicker.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    _dateTimePicker.layer.cornerRadius = 12.0;
-    _dateTimePicker.layer.cornerCurve = kCACornerCurveContinuous;
-    NSString *dt0 = [cur[@"dateTime"] isKindOfClass:[NSString class]] ? cur[@"dateTime"] : nil;
-    _dateTimePicker.date = [self dateFromFull:dt0 ?: [NSString stringWithFormat:@"%@ 09:00",
-                             cur[@"date"] ?: [CACHSDayFmt() stringFromDate:[NSDate date]]]];
-    [_dateTimePicker addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
-    _dateTimePicker.translatesAutoresizingMaskIntoConstraints = NO;
-    [_dateTimeRow addSubview:_dateTimePicker];
-    [NSLayoutConstraint activateConstraints:@[
-        [dtHead.topAnchor constraintEqualToAnchor:_dateTimeRow.topAnchor],
-        [dtHead.leadingAnchor constraintEqualToAnchor:_dateTimeRow.leadingAnchor],
-        [_dateTimePicker.topAnchor constraintEqualToAnchor:dtHead.bottomAnchor constant:6],
-        [_dateTimePicker.leadingAnchor constraintEqualToAnchor:_dateTimeRow.leadingAnchor],
-        [_dateTimePicker.trailingAnchor constraintEqualToAnchor:_dateTimeRow.trailingAnchor],
-        [_dateTimePicker.heightAnchor constraintEqualToConstant:200],
-        [_dateTimeRow.bottomAnchor constraintEqualToAnchor:_dateTimePicker.bottomAnchor],
-    ]];
-    [stack addArrangedSubview:_dateTimeRow];
-
-    // ---- 0.9.377 多场考试
+    // 5b. 考试场次（列表 + 内联添加，不再弹错位的 Alert）
     _examSection = [[UIView alloc] init];
-    UILabel *examHead = [self label:@"考试场次（可添加多场，各自独立时间）"];
+    UILabel *examHead = [self label:@"考试场次"];
     examHead.translatesAutoresizingMaskIntoConstraints = NO;
     [_examSection addSubview:examHead];
     _examStack = [[UIStackView alloc] init];
     _examStack.axis = UILayoutConstraintAxisVertical;
-    _examStack.spacing = 8;
+    _examStack.spacing = 10;
     _examStack.translatesAutoresizingMaskIntoConstraints = NO;
     [_examSection addSubview:_examStack];
-    UIButton *addExam = [UIButton buttonWithType:UIButtonTypeSystem];
+
+    UIButton *addExam = [UIButton buttonWithType:UIButtonTypeCustom];
     [addExam setTitle:@"＋ 添加一场考试" forState:UIControlStateNormal];
-    addExam.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    [addExam setTitleColor:[UIColor systemIndigoColor] forState:UIControlStateNormal];
+    addExam.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    addExam.backgroundColor = [[UIColor systemIndigoColor] colorWithAlphaComponent:0.09];
+    addExam.layer.cornerRadius = 12.0;
+    addExam.layer.cornerCurve = kCACornerCurveContinuous;
+    addExam.layer.borderWidth = 1.0;
+    addExam.layer.borderColor = [[UIColor systemIndigoColor] colorWithAlphaComponent:0.35].CGColor;
     addExam.translatesAutoresizingMaskIntoConstraints = NO;
     [addExam addTarget:self action:@selector(addExamTapped) forControlEvents:UIControlEventTouchUpInside];
     [_examSection addSubview:addExam];
+
     [NSLayoutConstraint activateConstraints:@[
         [examHead.topAnchor constraintEqualToAnchor:_examSection.topAnchor],
         [examHead.leadingAnchor constraintEqualToAnchor:_examSection.leadingAnchor],
         [_examStack.topAnchor constraintEqualToAnchor:examHead.bottomAnchor constant:8],
         [_examStack.leadingAnchor constraintEqualToAnchor:_examSection.leadingAnchor],
         [_examStack.trailingAnchor constraintEqualToAnchor:_examSection.trailingAnchor],
-        [addExam.topAnchor constraintEqualToAnchor:_examStack.bottomAnchor constant:6],
+        [addExam.topAnchor constraintEqualToAnchor:_examStack.bottomAnchor constant:10],
         [addExam.leadingAnchor constraintEqualToAnchor:_examSection.leadingAnchor],
-        [addExam.heightAnchor constraintEqualToConstant:34],
+        [addExam.trailingAnchor constraintEqualToAnchor:_examSection.trailingAnchor],
+        [addExam.heightAnchor constraintEqualToConstant:44],
         [_examSection.bottomAnchor constraintEqualToAnchor:addExam.bottomAnchor],
     ]];
     [stack addArrangedSubview:_examSection];
     _exams = [self loadExamsFrom:cur ?: @{}];
     [self rebuildExamRows];
 
-    // ---- 考试区间
-    NSDate *ed = [CACHSDayFmt() dateFromString:cur[@"rangeEnd"] ?: @""];
-    _endPicker = [[UIDatePicker alloc] init];
-    _endPicker.datePickerMode = UIDatePickerModeDate;
-    _endPicker.preferredDatePickerStyle = UIDatePickerStyleCompact;
-    _endPicker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
-    _endPicker.date = ed ?: _picker.date;
-    [_endPicker addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
-    _endRow = [self rowWithTitle:@"结束日期" control:_endPicker];
-    [stack addArrangedSubview:_endRow];
-
+    // ---- 5c. 区间内每天提醒（仅考试）
     _rangeSwitch = [[UISwitch alloc] init];
     _rangeSwitch.on = cur ? (cur[@"rangeEveryDay"] ? [cur[@"rangeEveryDay"] boolValue] : YES) : YES;
     _rangeRow = [self rowWithTitle:@"区间内每天提醒" control:_rangeSwitch];
     [stack addArrangedSubview:_rangeRow];
 
-    // ---- 提醒
+    // ---- 6. 到点提醒
     _remindSwitch = [[UISwitch alloc] init];
     _remindSwitch.on = cur ? [cur[@"remind"] boolValue] : NO;
     [_remindSwitch addTarget:self action:@selector(remindChanged) forControlEvents:UIControlEventValueChanged];
     _remindRow = [self rowWithTitle:@"到点提醒" control:_remindSwitch];
     [stack addArrangedSubview:_remindRow];
 
+    // ---- 7. 提醒时间（可添加多个时间）
     _timePicker = [[UIDatePicker alloc] init];
     _timePicker.datePickerMode = UIDatePickerModeTime;
     _timePicker.preferredDatePickerStyle = UIDatePickerStyleCompact;
@@ -1104,33 +1191,42 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     }
     if (_times.count == 0) [_times addObject:tm];
 
-    UIView *timesWrap = [[UIView alloc] init];
+    _timesWrap = [[UIView alloc] init];
     _timesStack = [[UIStackView alloc] init];
     _timesStack.axis = UILayoutConstraintAxisHorizontal;
     _timesStack.spacing = 8;
     _timesStack.alignment = UIStackViewAlignmentCenter;
     _timesStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [timesWrap addSubview:_timesStack];
+    [_timesWrap addSubview:_timesStack];
     [NSLayoutConstraint activateConstraints:@[
-        [_timesStack.leadingAnchor constraintEqualToAnchor:timesWrap.leadingAnchor constant:16],
-        [_timesStack.trailingAnchor constraintLessThanOrEqualToAnchor:timesWrap.trailingAnchor constant:-16],
-        [_timesStack.topAnchor constraintEqualToAnchor:timesWrap.topAnchor constant:2],
-        [_timesStack.bottomAnchor constraintEqualToAnchor:timesWrap.bottomAnchor constant:-2],
-        [timesWrap.heightAnchor constraintEqualToConstant:38],
+        [_timesStack.leadingAnchor constraintEqualToAnchor:_timesWrap.leadingAnchor constant:16],
+        [_timesStack.trailingAnchor constraintLessThanOrEqualToAnchor:_timesWrap.trailingAnchor constant:-16],
+        [_timesStack.topAnchor constraintEqualToAnchor:_timesWrap.topAnchor constant:2],
+        [_timesStack.bottomAnchor constraintEqualToAnchor:_timesWrap.bottomAnchor constant:-2],
+        [_timesWrap.heightAnchor constraintEqualToConstant:38],
     ]];
-    [stack addArrangedSubview:timesWrap];
+    [stack addArrangedSubview:_timesWrap];
     [self rebuildTimeChips];
 
+    // ---- 8. 闹钟持续响铃
     _alarmSwitch = [[UISwitch alloc] init];
     _alarmSwitch.on = cur ? (cur[@"alarm"] ? [cur[@"alarm"] boolValue] : YES) : YES;
-    _alarmRow = [self rowWithTitle:@"闹钟（持续响铃）" control:_alarmSwitch];
+    _alarmRow = [self rowWithTitle:@"闹钟持续响铃" control:_alarmSwitch];
     [stack addArrangedSubview:_alarmRow];
 
-    [stack addArrangedSubview:[self tip:@"「考试」类型可设结束日期，区间内每天按提醒时间提醒。\n开启「闹钟」会持续响铃，直到点「停止响铃」。"]];
+    [stack addArrangedSubview:[self tip:@"「区间内每天提醒」适用于考试：从第一天到结束日期，每天按上面的提醒时间提醒。\n到点提醒 + 闹钟会持续响铃，直到点「停止响铃」。"]];
 
-    // ---- 主题
-    [stack addArrangedSubview:[self sectionHeader:@"卡片外观" subtitle:@"主题、标签与透明度会同步到详情卡片"]];
-    [stack addArrangedSubview:[self label:@"详情卡片主题"]];
+    // ---- 每年重复
+    _yearlySwitch = [[UISwitch alloc] init];
+    _yearlySwitch.on = cur ? [cur[@"yearly"] boolValue] : YES;
+    [_yearlySwitch addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
+    _yearlyRow = [self rowWithTitle:@"每年重复" control:_yearlySwitch];
+    [stack addArrangedSubview:_yearlyRow];
+    [stack addArrangedSubview:[self tip:@"关掉「每年重复」后，到期就不会再倒数。"]];
+
+    // ---- 9. 卡片外观（主题）
+    [stack addArrangedSubview:[self sectionHeader:@"卡片外观" subtitle:@"主题与标签会同步到详情卡片"]];
+    [stack addArrangedSubview:[self label:@"主题外观"]];
     UIScrollView *themeScroll = [[UIScrollView alloc] init];
     themeScroll.showsHorizontalScrollIndicator = NO;
     themeScroll.contentInset = UIEdgeInsetsMake(4, 2, 4, 2);
@@ -1159,7 +1255,6 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
 
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.tag = i;
-        b.frame = CGRectMake(0, 0, 44, 44);
         b.backgroundColor = CACHSThemeSwatch(i);
         b.layer.cornerRadius = 12.0;
         b.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1205,7 +1300,7 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
         [_themeButtons addObject:b];
     }
 
-    // ---- 透明度
+    // ---- 10. 卡片透明度
     UIView *opHead = [[UIView alloc] init];
     UILabel *opLab = [self label:@"卡片透明度"];
     opLab.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1237,8 +1332,8 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     [_opacitySlider addTarget:self action:@selector(opacityChanged) forControlEvents:UIControlEventValueChanged];
     [stack addArrangedSubview:_opacitySlider];
 
-    // ---- 0.9.384：预设背景图片（可叠加在主题色上）
-    [stack addArrangedSubview:[self sectionHeader:@"顶部背景" subtitle:@"选一张好看的预设背景图，或保留默认主题色"]];
+    // ---- 11. 顶部背景
+    [stack addArrangedSubview:[self sectionHeader:@"顶部背景" subtitle:@"选一张预设背景图，或保留默认主题色"]];
     UIScrollView *bgScroll = [[UIScrollView alloc] init];
     bgScroll.showsHorizontalScrollIndicator = NO;
     bgScroll.contentInset = UIEdgeInsetsMake(4, 2, 6, 2);
@@ -1309,48 +1404,7 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
         [_bgButtons addObject:b];
     }
 
-    // ---- 0.9.384：导航地址（详情页显示「导航」按钮）
-    [stack addArrangedSubview:[self sectionHeader:@"导航地址" subtitle:@"填写地点后，详情页会出现「导航」按钮，可自选高德 / 百度 / 苹果地图"]];
-    _addressField = [self field:(cur[@"address"] ?: @"") placeholder:@"输入地址，例如：南京市玄武区中山陵"];
-    _addressField.delegate = self;
-    [stack addArrangedSubview:_addressField];
-
-    // ---- 备注
-    [stack addArrangedSubview:[self sectionHeader:@"备注与重复" subtitle:@"补充细节，决定这个日子是否每年出现"]];
-    [stack addArrangedSubview:[self label:@"备注（详情里完整显示）"]];
-    _noteView = [[UITextView alloc] init];
-    _noteView.text = [cur[@"note"] isKindOfClass:[NSString class]] ? cur[@"note"] : @"";
-    _noteView.font = [UIFont systemFontOfSize:15];
-    _noteView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    _noteView.layer.cornerRadius = 12.0;
-    _noteView.layer.cornerCurve = kCACornerCurveContinuous;
-    _noteView.textContainerInset = UIEdgeInsetsMake(10, 10, 10, 10);
-    _noteView.layer.borderWidth = 0.5;
-    _noteView.layer.borderColor = [UIColor separatorColor].CGColor;
-    _noteView.delegate = self;
-    _noteView.inputAccessoryView = [self keyboardBar];
-    _nameField.inputAccessoryView = [self keyboardBar];
-    [_noteView.heightAnchor constraintEqualToConstant:96].active = YES;
-    [stack addArrangedSubview:_noteView];
-
-    // 备注为空时给个浅色占位（UITextView 没有 placeholder）
-    _notePlaceholder = [[UILabel alloc] initWithFrame:CGRectMake(15, 12, 200, 18)];
-    _notePlaceholder.text = @"写点备注，详情卡片里会完整显示…";
-    _notePlaceholder.font = [UIFont systemFontOfSize:15];
-    _notePlaceholder.textColor = [UIColor tertiaryLabelColor];
-    _notePlaceholder.userInteractionEnabled = NO;
-    _notePlaceholder.hidden = _noteView.text.length > 0;
-    [_noteView addSubview:_notePlaceholder];
-
-    // ---- 每年
-    _yearlySwitch = [[UISwitch alloc] init];
-    _yearlySwitch.on = cur ? [cur[@"yearly"] boolValue] : YES;
-    [_yearlySwitch addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
-    UIView *yrow = [self rowWithTitle:@"每年重复" control:_yearlySwitch];
-    [stack addArrangedSubview:yrow];
-
-    [stack addArrangedSubview:[self tip:@"关掉「每年重复」后，到期就不会再倒数。"]];
-
+    // ---- 12. 保存修改
     _bottomSave = [UIButton buttonWithType:UIButtonTypeCustom];
     [_bottomSave setTitle:(cur ? @"保存修改" : @"保存纪念日") forState:UIControlStateNormal];
     [_bottomSave setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -1370,9 +1424,17 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     tap.cancelsTouchesInView = NO;
     [sv addGestureRecognizer:tap];
 
+    // 日期状态（普通类型日期控件后台保存，界面用按钮展示）
+    _picker = [[UIDatePicker alloc] init];
+    _picker.datePickerMode = UIDatePickerModeDate;
+    _picker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    NSDate *initD = [CACHSDayFmt() dateFromString:cur[@"date"] ?: @""];
+    _picker.date = initD ?: [NSDate date];
+
     // 标签初始值：没存过就按类型
     _selectedTag = CACHSTagOf(cur ?: @{ @"type": kCACHSTypes[_typeSeg.selectedSegmentIndex] });
     [self rebuildTagChips];
+    [self refreshDateButton];
     [self typeChanged];
     [self remindChanged];
     [self opacityChanged];
@@ -1616,7 +1678,34 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
 }
 
 - (void)nameChanged { [self updatePreview]; }
-- (void)dateChanged { [self updatePreview]; }
+
+- (void)refreshDateButton {
+    if (!_dateButton || !_picker) return;
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    f.dateFormat = @"yyyy年M月d日";
+    NSString *t = [NSString stringWithFormat:@"%@  ›", [f stringFromDate:_picker.date]];
+    [_dateButton setTitle:t forState:UIControlStateNormal];
+}
+
+- (void)dateChanged {
+    [self refreshDateButton];
+    [self updatePreview];
+}
+
+/// 普通类型：点「日期」弹出日期选择控件，选好直接显示并刷新预览
+- (void)dateButtonTapped {
+    __weak typeof(self) ws = self;
+    [self presentPicker:UIDatePickerModeDate
+                  title:@"选择日期"
+                initial:_picker.date
+                 onPick:^(NSDate *d) {
+        CACHolidayForm *ss = ws;
+        if (!ss) return;
+        ss->_picker.date = d;
+        [ss dateChanged];
+    }];
+}
 
 - (void)bgTapped:(UIButton *)b {
     _selectedBG = b.tag;
@@ -1665,7 +1754,7 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     _previewName.text = name.length ? name : @"新的纪念日";
 
-    NSDate *pd = exam ? _dateTimePicker.date : _picker.date;
+    NSDate *pd = exam ? [self examEarliestStart] : _picker.date;
     NSDateFormatter *show = [[NSDateFormatter alloc] init];
     show.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
     show.dateFormat = exam ? @"yyyy年M月d日 HH:mm" : @"yyyy年M月d日";
@@ -1676,7 +1765,10 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
                                    @"tag": tag,
                                    @"date": pd ? [CACHSDayFmt() stringFromDate:pd] : @"",
                                    @"yearly": @(_yearlySwitch.isOn) } mutableCopy];
-    if (exam && _endPicker) tmp[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:_endPicker.date];
+    if (exam) {
+        NSDate *ee = [self examLatestEnd];
+        if (ee) tmp[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:ee];
+    }
     NSInteger days = CACHSDays(tmp);
     if (days == NSIntegerMax) _previewDays.text = @"—";
     else if (days == 0) _previewDays.text = @"就是今天";
@@ -1699,159 +1791,392 @@ static NSDateFormatter *CACHSFullFmt(void) {
     return f;
 }
 
-/// 把完整时间拆成用户要的「YYYY-MM-DD HH:MM 上午/下午」展示串
-static NSString *CACHSMeridiemString(NSDate *d) {
-    if (!d) return @"";
-    NSDateFormatter *f = [[NSDateFormatter alloc] init];
-    f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
-    f.dateFormat = @"yyyy-MM-dd HH:mm";
-    NSString *base = [f stringFromDate:d];
-    NSCalendar *cal = [NSCalendar currentCalendar];
-    NSInteger hour = [cal component:NSCalendarUnitHour fromDate:d];
-    NSString *ap = hour < 12 ? @"上午" : @"下午";
-    return [NSString stringWithFormat:@"%@ %@", ap, base];
-}
-
 - (NSDate *)dateFromFull:(NSString *)s {
     NSDate *d = [CACHSFullFmt() dateFromString:s ?: @""];
     return d ?: [NSDate date];
 }
 
-/// 从旧数据兼容读入考试场次：优先 exams，其次把 date+time 当作唯一一场
+/// 0.9.386：考试场次内联编辑辅助
+/// 默认结束时间 = 开始时间 + 2 小时（例如 09:00 → 11:00）
+- (NSDate *)examStartDate:(NSDictionary *)e {
+    NSString *at = [e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : @"";
+    NSDate *d = [CACHSFullFmt() dateFromString:at];
+    return d ?: [NSDate date];
+}
+
+- (NSDate *)examEndDate:(NSDictionary *)e {
+    NSDate *st = [self examStartDate:e];
+    NSString *es = [e[@"end"] isKindOfClass:[NSString class]] ? e[@"end"] : @"";
+    NSDate *en = es.length ? [CACHSFullFmt() dateFromString:es] : nil;
+    if (!en || [en compare:st] != NSOrderedDescending) en = [st dateByAddingTimeInterval:2 * 3600];
+    return en;
+}
+
+- (NSDate *)examEarliestStart {
+    NSDate *best = nil;
+    for (NSDictionary *e in _exams) {
+        NSDate *d = [self examStartDate:e];
+        if (!best || [d compare:best] == NSOrderedAscending) best = d;
+    }
+    return best ?: [_picker.date ?: [NSDate date] copy];
+}
+
+- (NSDate *)examLatestEnd {
+    NSDate *best = nil;
+    for (NSDictionary *e in _exams) {
+        NSDate *d = [self examEndDate:e];
+        if (!best || [d compare:best] == NSOrderedDescending) best = d;
+    }
+    return best;
+}
+
+- (NSString *)examStartDisplay:(NSDate *)d {
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    f.dateFormat = @"yyyy年M月d日 HH:mm";
+    return d ? [f stringFromDate:d] : @"选择时间";
+}
+
+- (NSString *)examDayDisplay:(NSDate *)d {
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    f.dateFormat = @"yyyy年M月d日";
+    return d ? [f stringFromDate:d] : @"选择日期";
+}
+
+- (NSString *)examTimeDisplay:(NSDate *)d {
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.dateFormat = @"HH:mm";
+    return d ? [f stringFromDate:d] : @"11:00";
+}
+
+/// 弹出底部时间选择控件（共用一个干净的自绘弹层，替代之前错位的 Alert）
+- (void)presentPicker:(UIDatePickerMode)mode
+                title:(NSString *)title
+              initial:(NSDate *)initial
+               onPick:(void (^)(NSDate *date))onPick {
+    [self.view endEditing:YES];
+    CACHSDatePickVC *vc = [[CACHSDatePickVC alloc] init];
+    vc.mode = mode;
+    vc.titleText = title;
+    vc.initialDate = initial ?: [NSDate date];
+    vc.onPick = onPick;
+    vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    vc.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+/// 从旧数据兼容读入考试场次：优先 exams（含 end），其次把 date+time 当作唯一一场
 - (NSMutableArray *)loadExamsFrom:(NSDictionary *)cur {
     NSMutableArray *out = [NSMutableArray array];
     NSArray *saved = [cur[@"exams"] isKindOfClass:[NSArray class]] ? cur[@"exams"] : nil;
     for (id it in saved ?: @[]) {
         if (![it isKindOfClass:[NSDictionary class]]) continue;
         NSString *at = [it[@"at"] isKindOfClass:[NSString class]] ? it[@"at"] : nil;
-        if (!at.length) continue;
-        [out addObject:[@{ @"name": (it[@"name"] ?: @""),
-                           @"at": at } mutableCopy]];
+        NSDate *st = at.length ? [CACHSFullFmt() dateFromString:at] : nil;
+        if (!st) continue;
+        NSString *es = [it[@"end"] isKindOfClass:[NSString class]] ? it[@"end"] : nil;
+        NSDate *en = es.length ? [CACHSFullFmt() dateFromString:es] : nil;
+        if (!en || [en compare:st] != NSOrderedDescending) en = [st dateByAddingTimeInterval:2 * 3600];
+        NSString *nm = [it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : @"";
+        [out addObject:[@{ @"name": nm,
+                           @"at": [CACHSFullFmt() stringFromDate:st],
+                           @"end": [CACHSFullFmt() stringFromDate:en] } mutableCopy]];
     }
     if (out.count == 0) {
-        NSString *at = cur[@"dateTime"];
-        if (!at.length && [cur[@"date"] isKindOfClass:[NSString class]]) {
-            at = [NSString stringWithFormat:@"%@ %@",
-                  cur[@"date"], ([cur[@"time"] isKindOfClass:[NSString class]] ? cur[@"time"] : @"09:00")];
+        NSString *at = [cur[@"dateTime"] isKindOfClass:[NSString class]] ? cur[@"dateTime"] : nil;
+        if (!at.length && [cur[@"date"] isKindOfClass:[NSString class]] && [cur[@"date"] length]) {
+            NSString *tm = [cur[@"time"] isKindOfClass:[NSString class]] ? cur[@"time"] : @"09:00";
+            at = [NSString stringWithFormat:@"%@ %@", cur[@"date"], tm];
         }
-        if (at.length) [out addObject:[@{ @"name": @"", @"at": at } mutableCopy]];
+        if (!at.length) {
+            NSDateFormatter *df = [[NSDateFormatter alloc] init];
+            df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            df.dateFormat = @"yyyy-MM-dd";
+            at = [NSString stringWithFormat:@"%@ 09:00", [df stringFromDate:[NSDate date]]];
+        }
+        NSDate *st = [CACHSFullFmt() dateFromString:at] ?: [NSDate date];
+        NSDate *en = [st dateByAddingTimeInterval:2 * 3600];
+        [out addObject:[@{ @"name": @"",
+                           @"at": [CACHSFullFmt() stringFromDate:st],
+                           @"end": [CACHSFullFmt() stringFromDate:en] } mutableCopy]];
     }
     return out;
 }
 
-/// 重建「考试场次」列表：每行 = 名称 + 「上午/下午 YYYY-MM-DD HH:mm」+ 编辑
+- (UIButton *)examValueButton:(NSString *)title tag:(NSInteger)tag action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:[title stringByAppendingString:@" ▾"] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    b.tintColor = [UIColor systemIndigoColor];
+    b.backgroundColor = [[UIColor systemIndigoColor] colorWithAlphaComponent:0.09];
+    b.layer.cornerRadius = 9.0;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    b.contentEdgeInsets = UIEdgeInsetsMake(6, 10, 6, 10);
+    b.tag = tag;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [b setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                       forAxis:UILayoutConstraintAxisHorizontal];
+    return b;
+}
+
+- (UIView *)sessionRowWithTitle:(NSString *)title control:(UIView *)control {
+    UIStackView *r = [[UIStackView alloc] init];
+    r.axis = UILayoutConstraintAxisHorizontal;
+    r.alignment = UIStackViewAlignmentCenter;
+    r.spacing = 8;
+    UILabel *l = [[UILabel alloc] init];
+    l.text = title;
+    l.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+    l.textColor = [UIColor secondaryLabelColor];
+    l.numberOfLines = 1;
+    [l setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [r addArrangedSubview:l];
+    [r addArrangedSubview:control];
+    return r;
+}
+
+/// 重建「考试场次」列表：每场一个内联卡片 = 名称 + 开始日期时间 + 结束日期 + 结束时间
 - (void)rebuildExamRows {
     if (!_examStack) return;
-    for (UIView *v in _examStack.arrangedSubviews) {
+    for (UIView *v in [_examStack.arrangedSubviews copy]) {
         [_examStack removeArrangedSubview:v];
         [v removeFromSuperview];
     }
     for (NSUInteger i = 0; i < _exams.count; i++) {
         NSMutableDictionary *e = _exams[i];
-        UIView *row = [[UIView alloc] init];
-        row.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-        row.layer.cornerRadius = 12.0;
-        row.layer.cornerCurve = kCACornerCurveContinuous;
-        row.tag = (NSInteger)i;
+        NSDate *start = [self examStartDate:e];
+        NSDate *end = [self examEndDate:e];
 
-        NSString *name = [e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length]
-                       ? e[@"name"] : [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(i + 1)];
-        UILabel *title = [[UILabel alloc] init];
-        title.text = name;
-        title.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-        title.translatesAutoresizingMaskIntoConstraints = NO;
-        [row addSubview:title];
+        UIView *card = [[UIView alloc] init];
+        card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        card.layer.cornerRadius = 14.0;
+        card.layer.cornerCurve = kCACornerCurveContinuous;
+        card.layer.borderWidth = 0.5;
+        card.layer.borderColor = [UIColor separatorColor].CGColor;
+        card.translatesAutoresizingMaskIntoConstraints = NO;
 
-        NSDate *at = [self dateFromFull:e[@"at"]];
-        UILabel *time = [[UILabel alloc] init];
-        time.text = CACHSMeridiemString(at);
-        time.font = [UIFont systemFontOfSize:12];
-        time.textColor = [UIColor secondaryLabelColor];
-        time.translatesAutoresizingMaskIntoConstraints = NO;
-        [row addSubview:time];
-
-        UIButton *edit = [UIButton buttonWithType:UIButtonTypeSystem];
-        [edit setImage:[UIImage systemImageNamed:@"pencil.circle"] forState:UIControlStateNormal];
-        edit.tag = (NSInteger)i;
-        [edit addTarget:self action:@selector(editExamTapped:) forControlEvents:UIControlEventTouchUpInside];
-        edit.translatesAutoresizingMaskIntoConstraints = NO;
-        [row addSubview:edit];
-
+        UIStackView *body = [[UIStackView alloc] init];
+        body.axis = UILayoutConstraintAxisVertical;
+        body.spacing = 8;
+        body.alignment = UIStackViewAlignmentFill;
+        body.translatesAutoresizingMaskIntoConstraints = NO;
+        [card addSubview:body];
         [NSLayoutConstraint activateConstraints:@[
-            [title.topAnchor constraintEqualToAnchor:row.topAnchor constant:10],
-            [title.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:12],
-            [title.trailingAnchor constraintLessThanOrEqualToAnchor:edit.leadingAnchor constant:-8],
-            [time.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:3],
-            [time.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:12],
-            [time.trailingAnchor constraintLessThanOrEqualToAnchor:edit.leadingAnchor constant:-8],
-            [edit.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [edit.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-8],
-            [edit.widthAnchor constraintEqualToConstant:34],
-            [edit.heightAnchor constraintEqualToConstant:34],
-            [row.bottomAnchor constraintEqualToAnchor:time.bottomAnchor constant:10],
+            [body.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
+            [body.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
+            [body.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
+            [body.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
         ]];
-        UITapGestureRecognizer *g = [[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                            action:@selector(examRowTapped:)];
-        [row addGestureRecognizer:g];
-        [_examStack addArrangedSubview:row];
+
+        // 标题行：第 N 场 + 场次名称 + 删除按钮
+        UIStackView *head = [[UIStackView alloc] init];
+        head.axis = UILayoutConstraintAxisHorizontal;
+        head.alignment = UIStackViewAlignmentCenter;
+        head.spacing = 8;
+
+        UILabel *idxLab = [[UILabel alloc] init];
+        idxLab.text = [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(i + 1)];
+        idxLab.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+        idxLab.textColor = [UIColor labelColor];
+        [idxLab setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [idxLab setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [head addArrangedSubview:idxLab];
+
+        UITextField *nf = [[UITextField alloc] init];
+        nf.text = [e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : @"";
+        nf.placeholder = @"场次名称（可选）";
+        nf.font = [UIFont systemFontOfSize:13.5];
+        nf.textColor = [UIColor labelColor];
+        nf.backgroundColor = [UIColor tertiarySystemGroupedBackgroundColor];
+        nf.layer.cornerRadius = 8.0;
+        nf.layer.cornerCurve = kCACornerCurveContinuous;
+        nf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 30)];
+        nf.leftViewMode = UITextFieldViewModeAlways;
+        nf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        nf.returnKeyType = UIReturnKeyDone;
+        nf.delegate = self;
+        nf.inputAccessoryView = [self keyboardBar];
+        nf.tag = 2000 + (NSInteger)i;
+        [nf addTarget:self action:@selector(examNameChanged:) forControlEvents:UIControlEventEditingChanged];
+        [nf.heightAnchor constraintEqualToConstant:32].active = YES;
+        [head addArrangedSubview:nf];
+
+        UIButton *del = [UIButton buttonWithType:UIButtonTypeSystem];
+        [del setImage:[UIImage systemImageNamed:@"trash"] forState:UIControlStateNormal];
+        del.tintColor = [UIColor systemRedColor];
+        del.tag = 3000 + (NSInteger)i;
+        [del addTarget:self action:@selector(deleteExamTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [NSLayoutConstraint activateConstraints:@[
+            [del.widthAnchor constraintEqualToConstant:30],
+            [del.heightAnchor constraintEqualToConstant:30],
+        ]];
+        [head addArrangedSubview:del];
+        [body addArrangedSubview:head];
+
+        // 开始日期时间（点按钮弹时间控件）
+        UIButton *startBtn = [self examValueButton:[self examStartDisplay:start]
+                                               tag:1000 + (NSInteger)i
+                                            action:@selector(examStartTapped:)];
+        [body addArrangedSubview:[self sessionRowWithTitle:@"开始日期时间" control:startBtn]];
+
+        // 结束日期（默认跟随开始日期）
+        UIButton *endDBtn = [self examValueButton:[self examDayDisplay:end]
+                                              tag:1100 + (NSInteger)i
+                                           action:@selector(examEndDateTapped:)];
+        [body addArrangedSubview:[self sessionRowWithTitle:@"结束日期" control:endDBtn]];
+
+        // 结束时间（默认 = 开始 + 2 小时）
+        UIButton *endTBtn = [self examValueButton:[self examTimeDisplay:end]
+                                              tag:1200 + (NSInteger)i
+                                           action:@selector(examEndTimeTapped:)];
+        [body addArrangedSubview:[self sessionRowWithTitle:@"结束时间" control:endTBtn]];
+
+        [_examStack addArrangedSubview:card];
     }
 }
 
-- (void)examRowTapped:(UITapGestureRecognizer *)g {
-    NSInteger i = g.view.tag;
-    if (i >= 0 && i < (NSInteger)_exams.count) [self editExamAt:i];
+- (void)examNameChanged:(UITextField *)tf {
+    NSInteger i = tf.tag - 2000;
+    if (i < 0 || i >= (NSInteger)_exams.count) return;
+    _exams[(NSUInteger)i][@"name"] = tf.text ?: @"";
 }
 
-- (void)editExamTapped:(UIButton *)b { [self editExamAt:b.tag]; }
+- (void)examStartTapped:(UIButton *)b {
+    NSInteger i = b.tag - 1000;
+    if (i < 0 || i >= (NSInteger)_exams.count) return;
+    NSMutableDictionary *e = _exams[(NSUInteger)i];
+    __weak typeof(self) ws = self;
+    [self presentPicker:UIDatePickerModeDateAndTime
+                  title:@"选择开始日期时间"
+                initial:[self examStartDate:e]
+                 onPick:^(NSDate *d) {
+        CACHolidayForm *ss = ws;
+        if (!ss || i < 0 || i >= (NSInteger)ss->_exams.count) return;
+        NSMutableDictionary *ee = ss->_exams[(NSUInteger)i];
+        NSDate *oldS = [ss examStartDate:ee];
+        NSDate *oldE = [ss examEndDate:ee];
+        // 结束时间保持默认（开始 + 2h）或已早于新开始时间时，跟随新开始时间重置
+        NSDate *ne = oldE;
+        if ([oldE timeIntervalSinceDate:oldS] == 2 * 3600 || [oldE compare:d] != NSOrderedDescending) {
+            ne = [d dateByAddingTimeInterval:2 * 3600];
+        }
+        ee[@"at"] = [CACHSFullFmt() stringFromDate:d];
+        ee[@"end"] = [CACHSFullFmt() stringFromDate:ne];
+        [ss rebuildExamRows];
+        [ss dateChanged];
+    }];
+}
 
-- (void)addExamTapped { [self editExamAt:-1]; }
+- (void)examEndDateTapped:(UIButton *)b {
+    NSInteger i = b.tag - 1100;
+    if (i < 0 || i >= (NSInteger)_exams.count) return;
+    NSMutableDictionary *e = _exams[(NSUInteger)i];
+    __weak typeof(self) ws = self;
+    [self presentPicker:UIDatePickerModeDate
+                  title:@"选择结束日期"
+                initial:[self examEndDate:e]
+                 onPick:^(NSDate *d) {
+        CACHolidayForm *ss = ws;
+        if (!ss || i < 0 || i >= (NSInteger)ss->_exams.count) return;
+        NSMutableDictionary *ee = ss->_exams[(NSUInteger)i];
+        NSDate *st = [ss examStartDate:ee];
+        NSDate *oldE = [ss examEndDate:ee];
+        NSCalendar *cal = [NSCalendar currentCalendar];
+        NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:d];
+        NSDateComponents *tc = [cal components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:oldE];
+        dc.hour = tc.hour;
+        dc.minute = tc.minute;
+        dc.second = 0;
+        NSDate *ne = [cal dateFromComponents:dc] ?: d;
+        if ([ne compare:st] != NSOrderedDescending) ne = [st dateByAddingTimeInterval:2 * 3600];
+        ee[@"end"] = [CACHSFullFmt() stringFromDate:ne];
+        [ss rebuildExamRows];
+        [ss dateChanged];
+    }];
+}
 
-/// 新增/编辑一场考试：名称 + 精确到上午/下午的日期时间滚轮
-- (void)editExamAt:(NSInteger)idx {
-    BOOL isNew = (idx < 0);
-    NSMutableDictionary *curE = isNew ? [NSMutableDictionary dictionary] : _exams[(NSUInteger)idx];
-    UIViewController *host = [[UIViewController alloc] init];
-    host.view.frame = CGRectMake(0, 0, 280, 260);
+- (void)examEndTimeTapped:(UIButton *)b {
+    NSInteger i = b.tag - 1200;
+    if (i < 0 || i >= (NSInteger)_exams.count) return;
+    NSMutableDictionary *e = _exams[(NSUInteger)i];
+    __weak typeof(self) ws = self;
+    [self presentPicker:UIDatePickerModeTime
+                  title:@"选择结束时间"
+                initial:[self examEndDate:e]
+                 onPick:^(NSDate *d) {
+        CACHolidayForm *ss = ws;
+        if (!ss || i < 0 || i >= (NSInteger)ss->_exams.count) return;
+        NSMutableDictionary *ee = ss->_exams[(NSUInteger)i];
+        NSDate *st = [ss examStartDate:ee];
+        NSDate *oldE = [ss examEndDate:ee];
+        NSCalendar *cal = [NSCalendar currentCalendar];
+        NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:oldE];
+        NSDateComponents *tc = [cal components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:d];
+        dc.hour = tc.hour;
+        dc.minute = tc.minute;
+        dc.second = 0;
+        NSDate *ne = [cal dateFromComponents:dc] ?: oldE;
+        if ([ne compare:st] != NSOrderedDescending) {
+            // 结束时间不晚于开始时间：结束日期顺延到开始当天之后或至少 +1 小时
+            NSDateComponents *sd = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:st];
+            sd.hour += 1;
+            ne = [cal dateFromComponents:sd];
+        }
+        ee[@"end"] = [CACHSFullFmt() stringFromDate:ne];
+        [ss rebuildExamRows];
+        [ss dateChanged];
+    }];
+}
 
-    UITextField *nameF = [[UITextField alloc] initWithFrame:CGRectMake(16, 4, 248, 34)];
-    nameF.placeholder = @"场次名称（可留空 = 第 N 场）";
-    nameF.text = [curE[@"name"] isKindOfClass:[NSString class]] ? curE[@"name"] : @"";
-    nameF.font = [UIFont systemFontOfSize:14];
-    nameF.borderStyle = UITextBorderStyleRoundedRect;
-    [host.view addSubview:nameF];
-
-    UIDatePicker *dp = [[UIDatePicker alloc] initWithFrame:CGRectMake(0, 44, 280, 200)];
-    dp.datePickerMode = UIDatePickerModeDateAndTime;
-    dp.preferredDatePickerStyle = UIDatePickerStyleWheels;
-    dp.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
-    dp.date = [self dateFromFull:curE[@"at"] ?: [CACHSDayFmt() stringFromDate:[NSDate date]]];
-    [host.view addSubview:dp];
-
-    __weak UIDatePicker *weakDP = dp;
-    __weak UITextField *weakName = nameF;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:(isNew ? @"添加考试场次" : @"编辑考试场次")
-                                                               message:@"\n\n\n\n\n\n\n\n"
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    [a setValue:host forKey:@"contentViewController"];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    if (!isNew) {
-        [a addAction:[UIAlertAction actionWithTitle:@"删除本场" style:UIAlertActionStyleDestructive
-                                           handler:^(UIAlertAction *act) {
-            (void)act;
-            if (idx >= 0 && idx < (NSInteger)_exams.count) [_exams removeObjectAtIndex:(NSUInteger)idx];
-            [self rebuildExamRows];
-        }]];
+- (void)deleteExamTapped:(UIButton *)b {
+    NSInteger i = b.tag - 3000;
+    if (i < 0 || i >= (NSInteger)_exams.count) return;
+    [_exams removeObjectAtIndex:(NSUInteger)i];
+    if (_exams.count == 0) {
+        NSDateComponents *c = [[NSCalendar currentCalendar] components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay)
+                                                               fromDate:[NSDate date]];
+        c.hour = 9; c.minute = 0; c.second = 0;
+        NSDate *st = [[NSCalendar currentCalendar] dateFromComponents:c] ?: [NSDate date];
+        NSDate *en = [st dateByAddingTimeInterval:2 * 3600];
+        [_exams addObject:[@{ @"name": @"",
+                              @"at": [CACHSFullFmt() stringFromDate:st],
+                              @"end": [CACHSFullFmt() stringFromDate:en] } mutableCopy]];
     }
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
-                                       handler:^(UIAlertAction *act) {
-        (void)act;
-        NSMutableDictionary *e = isNew ? [NSMutableDictionary dictionary] : _exams[(NSUInteger)idx];
-        e[@"name"] = weakName.text ?: @"";
-        e[@"at"] = [CACHSFullFmt() stringFromDate:weakDP.date];
-        if (isNew) [_exams addObject:e];
-        [self rebuildExamRows];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
+    [self rebuildExamRows];
+    [self dateChanged];
+}
+
+/// 添加一场考试：直接在当前场次下方内联展示新卡片（默认次日 09:00–11:00）
+- (void)addExamTapped {
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *base = [self examLatestEnd];
+    NSDateComponents *c = nil;
+    if (base) {
+        c = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:base];
+        c.day += 1;
+    } else {
+        c = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:[NSDate date]];
+    }
+    c.hour = 9;
+    c.minute = 0;
+    c.second = 0;
+    NSDate *st = [cal dateFromComponents:c] ?: [NSDate date];
+    NSDate *en = [st dateByAddingTimeInterval:2 * 3600];
+    [_exams addObject:[@{ @"name": @"",
+                          @"at": [CACHSFullFmt() stringFromDate:st],
+                          @"end": [CACHSFullFmt() stringFromDate:en] } mutableCopy]];
+    [self rebuildExamRows];
+    [self dateChanged];
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CACHolidayForm *ss = ws;
+        if (!ss) return;
+        [ss.view layoutIfNeeded];
+        CGRect r = [ss->_examSection convertRect:ss->_examSection.bounds toView:ss->_scroll];
+        [ss->_scroll scrollRectToVisible:CGRectInset(r, 0, -16) animated:YES];
+    });
 }
 
 #pragma mark 键盘
@@ -2137,6 +2462,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     if (_times.count == 0) [_times addObject:[self timeStringFromDate:_timePicker.date]];
     _times[0] = [self timeStringFromDate:_timePicker.date];
     [self rebuildTimeChips];
+    [self updatePreview];
 }
 
 - (void)timeChipTapped:(UIButton *)b {
@@ -2148,31 +2474,20 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 
 - (void)addTimePoint {
     if (_times.count >= 6) return;
-    UIViewController *host = [[UIViewController alloc] init];
-    host.view.frame = CGRectMake(0, 0, 270, 170);
-    UIDatePicker *dp = [[UIDatePicker alloc] initWithFrame:host.view.bounds];
-    dp.datePickerMode = UIDatePickerModeTime;
-    dp.preferredDatePickerStyle = UIDatePickerStyleWheels;
-    dp.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
-    dp.date = [self dateFromTime:_times.lastObject ?: @"09:00"];
-    dp.date = [dp.date dateByAddingTimeInterval:2 * 3600];
-    [host.view addSubview:dp];
-
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"添加提醒时间点"
-                                                              message:@"\n\n\n\n\n\n"
-                                                       preferredStyle:UIAlertControllerStyleAlert];
-    [a setValue:host forKey:@"contentViewController"];
-    __weak UIAlertController *weakA = a;
-    __weak UIDatePicker *weakDP = dp;
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"添加" style:UIAlertActionStyleDefault
-                                       handler:^(UIAlertAction *act) {
-        (void)act; (void)weakA;
-        NSString *tm = [self timeStringFromDate:weakDP.date];
-        if (![_times containsObject:tm] && _times.count < 6) [_times addObject:tm];
-        [self rebuildTimeChips];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
+    NSString *last = _times.lastObject ?: @"09:00";
+    NSDate *init = [[self dateFromTime:last] dateByAddingTimeInterval:2 * 3600];
+    __weak typeof(self) ws = self;
+    [self presentPicker:UIDatePickerModeTime
+                  title:@"添加提醒时间"
+                initial:init
+                 onPick:^(NSDate *d) {
+        CACHolidayForm *ss = ws;
+        if (!ss) return;
+        NSString *tm = [ss timeStringFromDate:d];
+        if (![ss->_times containsObject:tm] && ss->_times.count < 6) [ss->_times addObject:tm];
+        [ss rebuildTimeChips];
+        [ss updatePreview];
+    }];
 }
 
 - (NSDate *)dateFromTime:(NSString *)tm {
@@ -2193,11 +2508,9 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 
 - (void)typeChanged {
     BOOL exam = (_typeSeg.selectedSegmentIndex == 2);
-    _endRow.hidden = !exam;
-    _rangeRow.hidden = !exam;
-    _dateRow.hidden = exam;              // 考试用「考试时间」精确选择器
-    _dateTimeRow.hidden = !exam;
+    _dateRow.hidden = exam;
     _examSection.hidden = !exam;
+    _rangeRow.hidden = !exam;
     _yearlySwitch.enabled = YES;         // 0.9.385：考试也可以设置每年重复
 
     // 新建时，切到考试自动把标签也切到「考试」
@@ -2215,7 +2528,13 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 - (void)remindChanged {
     BOOL on = _remindSwitch.isOn;
     _timeRow.hidden = !on;
+    _timesWrap.hidden = !on;
     _alarmRow.hidden = !on;
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)tf {
+    [tf resignFirstResponder];
+    return YES;
 }
 
 #pragma mark 小工具
@@ -2310,19 +2629,33 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 
     BOOL saveExam = (_typeSeg.selectedSegmentIndex == 2);
     if (saveExam) {
-        // 主考试时间 = 日期时间选择器；date 同步成同一天，兼容列表/倒计时
-        NSDate *mainDT = _dateTimePicker.date;
-        d[@"dateTime"] = [CACHSFullFmt() stringFromDate:mainDT];
-        d[@"date"] = [CACHSDayFmt() stringFromDate:mainDT];
+        // 0.9.386：每场考试 = 名称 + 开始日期时间 at + 结束日期时间 end
         NSMutableArray *clean = [NSMutableArray array];
-        for (NSMutableDictionary *e in _exams) {
-            if (![e[@"at"] isKindOfClass:[NSString class]] || ![e[@"at"] length]) continue;
-            [clean addObject:@{ @"name": (e[@"name"] ?: @""), @"at": e[@"at"] }];
+        NSDate *earliest = nil, *latest = nil;
+        for (NSDictionary *e in _exams) {
+            NSDate *st = [self examStartDate:e];
+            NSDate *en = [self examEndDate:e];
+            if (!st || !en) continue;
+            NSString *nm = [e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : @"";
+            [clean addObject:@{ @"name": nm,
+                                @"at": [CACHSFullFmt() stringFromDate:st],
+                                @"end": [CACHSFullFmt() stringFromDate:en] }];
+            if (!earliest || [st compare:earliest] == NSOrderedAscending) earliest = st;
+            if (!latest || [en compare:latest] == NSOrderedDescending) latest = en;
         }
         if (clean.count == 0) {
-            [clean addObject:@{ @"name": @"", @"at": d[@"dateTime"] }];
+            NSDate *st = [NSDate date];
+            NSDate *en = [st dateByAddingTimeInterval:2 * 3600];
+            earliest = st; latest = en;
+            [clean addObject:@{ @"name": @"",
+                                @"at": [CACHSFullFmt() stringFromDate:st],
+                                @"end": [CACHSFullFmt() stringFromDate:en] }];
         }
         d[@"exams"] = [clean copy];
+        d[@"dateTime"] = [CACHSFullFmt() stringFromDate:earliest];
+        d[@"date"] = [CACHSDayFmt() stringFromDate:earliest];
+        d[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:latest];
+        d[@"rangeEveryDay"] = @(_rangeSwitch.isOn);
         NSString *firstAt = clean.firstObject[@"at"];
         NSString *hhmm = firstAt.length >= 5 ? [firstAt substringFromIndex:firstAt.length - 5] : @"09:00";
         d[@"time"] = hhmm;
@@ -2331,11 +2664,13 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     d[@"remind"] = @(_remindSwitch.isOn);
     // 只有真正开启「到点提醒」且开启闹钟时才记录 alarm，避免详情卡片误显示闹钟图标
     d[@"alarm"]  = @(_remindSwitch.isOn && _alarmSwitch.isOn);
-    if (_times.count == 0) [_times addObject:[self timeStringFromDate:_timePicker.date]];
     if (!saveExam) {
         // 普通类型：第一个闹钟跟随「提醒时间」选择器
+        if (_times.count == 0) [_times addObject:[self timeStringFromDate:_timePicker.date]];
         _times[0] = [self timeStringFromDate:_timePicker.date];
         d[@"time"] = _times.firstObject;
+    } else if (_times.count == 0) {
+        [_times addObject:[self timeStringFromDate:_timePicker.date]];
     }
     d[@"times"]  = [_times copy];
     d[@"theme"]  = @(_selectedTheme);
@@ -2344,15 +2679,6 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     NSString *addr = [_addressField.text stringByTrimmingCharactersInSet:
                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (addr.length) d[@"address"] = addr;
-
-    if (saveExam) {
-        NSDate *endD = _endPicker.date;
-        NSDate *baseD = _dateTimePicker.date;
-        if ([endD compare:baseD] == NSOrderedAscending) endD = baseD;
-        d[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:endD];
-        d[@"rangeEveryDay"] = @(_rangeSwitch.isOn);
-        // 0.9.385：保留「每年重复」开关的值，不再强制关闭
-    }
 
     NSString *note = [_noteView.text stringByTrimmingCharactersInSet:
                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -2920,7 +3246,9 @@ static void CACHSCountdown(NSDictionary *h, NSString **outKicker, NSString **out
         for (NSDictionary *e in exams) {
             NSString *en = [e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length] ? e[@"name"] : @"";
             NSString *at = [e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : @"";
-            [es addObject:en.length ? [NSString stringWithFormat:@"%@ %@", en, at] : at];
+            NSString *end = [e[@"end"] isKindOfClass:[NSString class]] ? e[@"end"] : @"";
+            NSString *span = end.length ? [NSString stringWithFormat:@"%@ – %@", at, end] : at;
+            [es addObject:en.length ? [NSString stringWithFormat:@"%@ %@", en, span] : span];
         }
         if (es.count) [rows addObject:@[ @"考试场次", [es componentsJoinedByString:@"\n"]]];
     }

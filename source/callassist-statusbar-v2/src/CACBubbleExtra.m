@@ -1878,7 +1878,7 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
 
     CGFloat w = self.bounds.size.width, hgt = self.bounds.size.height;
     CGFloat cardW = MIN(320.0, w - 48.0);
-    CGFloat cardH = MIN(hgt - 120.0, 480.0);
+    CGFloat cardH = MIN(hgt - 120.0, 580.0);
 
     _dim = [[UIControl alloc] initWithFrame:self.bounds];
     _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.34];
@@ -2152,91 +2152,169 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     dateLab.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.6];
     [host addSubview:dateLab];
 
-    // ---- 0.9.377 考试多场次（每场「上午/下午 YYYY-MM-DD HH:mm」）
-    CGFloat afterDate = 222.0;
+    // ---- 0.9.386：详情下半部分统一放进可滚动区，完整展示插件里配置的场次 / 导航 / 提醒 / 正文
+    CGFloat lowerTop = 224.0;
+    CGFloat lowerH = MAX(80.0, cardH - lowerTop - 44.0);
+    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectMake(0, lowerTop, cardW, lowerH)];
+    sv.backgroundColor = [UIColor clearColor];
+    sv.showsVerticalScrollIndicator = YES;
+    sv.alwaysBounceVertical = NO;
+    sv.delaysContentTouches = NO;
+    sv.canCancelContentTouches = NO;
+    [host addSubview:sv];
+
+    CGFloat cw = cardW - 36.0;
+    __block CGFloat cy = 2.0;
+    UIColor *bodyColor = ps.text ?: [UIColor whiteColor];
+    UIColor *subColor  = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.68];
+
+    void (^addCaption)(NSString *) = ^(NSString *t) {
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(18, cy, cw, 14)];
+        l.text = t;
+        l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+        l.textColor = accent;
+        [sv addSubview:l];
+        cy += 19.0;
+    };
+    void (^addBodyLine)(NSString *, UIFont *, UIColor *) = ^(NSString *t, UIFont *f, UIColor *c) {
+        NSMutableParagraphStyle *st = [[NSMutableParagraphStyle alloc] init];
+        st.lineSpacing = 2.0;
+        st.lineBreakMode = NSLineBreakByWordWrapping;
+        CGRect br = [t boundingRectWithSize:CGSizeMake(cw, CGFLOAT_MAX)
+                                    options:NSStringDrawingUsesLineFragmentOrigin
+                                 attributes:@{ NSFontAttributeName: f, NSParagraphStyleAttributeName: st }
+                                    context:nil];
+        CGFloat hh = MAX(16.0, ceil(br.size.height));
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(18, cy, cw, hh)];
+        l.numberOfLines = 0;
+        l.attributedText = [[NSAttributedString alloc] initWithString:t
+                                                            attributes:@{ NSFontAttributeName: f,
+                                                                          NSForegroundColorAttributeName: c,
+                                                                          NSParagraphStyleAttributeName: st }];
+        [sv addSubview:l];
+        cy += hh + 4.0;
+    };
+
+    // 考试场次：每场名称 + 开始~结束（日期 时间 – 日期 时间）
     NSArray *exams = [h[@"exams"] isKindOfClass:[NSArray class]] ? h[@"exams"] : nil;
     if (isExam && exams.count) {
+        addCaption(@"考试场次");
         NSDateFormatter *full = [[NSDateFormatter alloc] init];
-        full.dateFormat = @"yyyy-MM-dd HH:mm";
         full.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-        CGFloat ey = 216.0;
-        for (NSUInteger k = 0; k < exams.count && k < 4; k++) {
-            NSDictionary *e = exams[k];
-            NSDate *at = [full dateFromString:[e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : @""];
-            NSString *nm = [e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length]
-                         ? e[@"name"] : [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(k + 1)];
-            NSString *ap = @"";
-            if (at) {
-                NSInteger hh = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:at];
-                ap = hh < 12 ? @"上午" : @"下午";
+        full.dateFormat = @"yyyy-MM-dd HH:mm";
+        NSDateFormatter *md = [[NSDateFormatter alloc] init];
+        md.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+        md.dateFormat = @"M月d日";
+        NSDateFormatter *hm = [[NSDateFormatter alloc] init];
+        hm.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        hm.dateFormat = @"HH:mm";
+        for (NSUInteger k = 0; k < exams.count; k++) {
+            id obj = exams[k];
+            if (![obj isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *e = obj;
+            NSString *atS = [e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : @"";
+            if (atS.length < 16 && date) {
+                atS = [NSString stringWithFormat:@"%@ 09:00", [CACBXDayFmt() stringFromDate:date]];
             }
-            NSString *line = [NSString stringWithFormat:@"%@  %@%@", nm, ap,
-                              at ? [full stringFromDate:at] : @""];
-            UILabel *el = [[UILabel alloc] initWithFrame:CGRectMake(18, ey, cardW - 36, 16)];
-            el.text = line;
-            el.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
-            el.textColor = accent;
-            [host addSubview:el];
-            ey += 19.0;
+            NSDate *at = [full dateFromString:atS];
+            if (!at) continue;
+            NSString *edS = [e[@"end"] isKindOfClass:[NSString class]] ? e[@"end"] : @"";
+            NSDate *en = edS.length ? [full dateFromString:edS] : nil;
+            if (!en || [en compare:at] != NSOrderedDescending) en = [at dateByAddingTimeInterval:2 * 3600];
+            NSString *nm = ([e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length])
+                         ? e[@"name"] : [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(k + 1)];
+            NSString *when = nil;
+            if ([[md stringFromDate:at] isEqualToString:[md stringFromDate:en]]) {
+                when = [NSString stringWithFormat:@"%@ %@ – %@", [md stringFromDate:at],
+                                                                    [hm stringFromDate:at], [hm stringFromDate:en]];
+            } else {
+                when = [NSString stringWithFormat:@"%@ %@ – %@ %@", [md stringFromDate:at], [hm stringFromDate:at],
+                                                                    [md stringFromDate:en], [hm stringFromDate:en]];
+            }
+            addBodyLine([NSString stringWithFormat:@"%@  ·  %@", nm, when],
+                        [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold], bodyColor);
         }
-        afterDate = ey + 2.0;
+        cy += 6.0;
     }
 
-    // ---- 0.9.384 导航地址 + 一键导航
-    UIButton *navBtn = nil;
+    // 导航地址 + 一键导航按钮（放在滚动区里也确保置顶不被遮挡）
     NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
+    UIButton *navBtn = nil;
     if (addr.length) {
-        CGFloat ny = afterDate + 5.0;
+        addCaption(@"导航地址");
+        UIFont *af = [UIFont systemFontOfSize:12.5];
+        CGRect abr = [addr boundingRectWithSize:CGSizeMake(cw - 90.0, CGFLOAT_MAX)
+                                        options:NSStringDrawingUsesLineFragmentOrigin
+                                     attributes:@{ NSFontAttributeName: af }
+                                        context:nil];
+        CGFloat ah = MAX(30.0, ceil(abr.size.height));
         UIButton *nav = [UIButton buttonWithType:UIButtonTypeSystem];
-        nav.frame = CGRectMake(18, ny, 78, 30);
+        nav.frame = CGRectMake(18, cy + MAX(0.0, (ah - 30.0) / 2.0), 78, 30);
         [nav setImage:[UIImage systemImageNamed:@"location.fill"] forState:UIControlStateNormal];
         [nav setTitle:@" 导航" forState:UIControlStateNormal];
         nav.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         nav.tintColor = [UIColor whiteColor];
         nav.backgroundColor = [UIColor systemBlueColor];
-        nav.layer.cornerRadius = 15;
+        nav.layer.cornerRadius = 15.0;
         nav.layer.cornerCurve = kCACornerCurveContinuous;
         nav.userInteractionEnabled = YES;
         [nav addTarget:self action:@selector(navTapped) forControlEvents:UIControlEventTouchUpInside];
-        [host addSubview:nav];
+        [sv addSubview:nav];
         navBtn = nav;
-        UILabel *addrLab = [[UILabel alloc] initWithFrame:CGRectMake(18 + 86, ny, cardW - 18 - 86 - 18, 30)];
-        addrLab.text = [NSString stringWithFormat:@"📍 %@", addr];
-        addrLab.font = [UIFont systemFontOfSize:11.5];
-        addrLab.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.65];
-        addrLab.lineBreakMode = NSLineBreakByTruncatingTail;
-        [host addSubview:addrLab];
-        afterDate = ny + 38.0;
+
+        UILabel *al = [[UILabel alloc] initWithFrame:CGRectMake(18 + 86.0, cy + 2.0, cw - 86.0, ah)];
+        al.text = addr;
+        al.font = af;
+        al.textColor = subColor;
+        al.numberOfLines = 0;
+        [sv addSubview:al];
+        cy += ah + 10.0;
     }
 
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, afterDate, cardW - 36, 0.5)];
-    sep.backgroundColor = ps.sep ?: [UIColor colorWithWhite:1.0 alpha:0.12];
-    [host addSubview:sep];
+    // 提醒：到点提醒时间 / 区间内每天提醒 / 闹钟持续响铃
+    BOOL remindOn = [h[@"remind"] boolValue];
+    BOOL everyDay = isExam && [h[@"rangeEveryDay"] boolValue];
+    BOOL remindAlarmOn = CACBXAlarmOn(h);
+    NSArray *rTimes = [h[@"times"] isKindOfClass:[NSArray class]] ? h[@"times"] : nil;
+    if (remindOn || everyDay || remindAlarmOn) {
+        addCaption(@"提醒");
+        if (remindOn) {
+            NSMutableArray *tms = [NSMutableArray array];
+            for (id v in rTimes) {
+                if ([v isKindOfClass:[NSString class]] && [(NSString *)v length]) [tms addObject:v];
+            }
+            NSString *line = tms.count
+                ? [NSString stringWithFormat:@"到点提醒  %@", [tms componentsJoinedByString:@" / "]]
+                : @"到点提醒";
+            addBodyLine(line, [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium], bodyColor);
+        }
+        if (everyDay) {
+            addBodyLine(@"区间内每天提醒", [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium], bodyColor);
+        }
+        if (remindAlarmOn) {
+            addBodyLine(@"🔔 闹钟持续响铃", [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold],
+                        [UIColor systemYellowColor]);
+        }
+        cy += 6.0;
+    }
 
-    // ---- 备注全文（可滚动）
+    if (cy > 8.0) {
+        UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, cy, cw, 0.5)];
+        sep.backgroundColor = ps.sep ?: [UIColor colorWithWhite:1.0 alpha:0.12];
+        [sv addSubview:sep];
+        cy += 9.0;
+    }
+
+    // 标题正文（完整展示，超出可上下滚动）
     NSString *note = [h[@"note"] isKindOfClass:[NSString class]] ? h[@"note"] : @"";
-    CGFloat noteTop = afterDate + 10.0;
-    CGFloat noteH = cardH - noteTop - 52.0;
-    if (noteH < 40.0) noteH = 40.0;
-
     if (note.length == 0) {
-        UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(18, noteTop, cardW - 36, 24)];
-        empty.text = @"没有备注，可在设置里点「编辑」补充";
-        empty.font = [UIFont systemFontOfSize:13];
-        empty.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.7];
-        [host addSubview:empty];
+        addBodyLine(@"没有正文，可在设置里点「编辑」补充", [UIFont systemFontOfSize:13], subColor);
     } else {
-        UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(14, noteTop, cardW - 28, noteH)];
-        tv.backgroundColor = [UIColor clearColor];
-        tv.editable = NO;
-        tv.scrollEnabled = YES;
-        tv.showsVerticalScrollIndicator = YES;
-        tv.textContainerInset = UIEdgeInsetsMake(2, 4, 2, 4);
-        tv.font = [UIFont systemFontOfSize:14];
-        tv.textColor = ps.text ?: [UIColor whiteColor];
-        tv.text = note;
-        [host addSubview:tv];
+        addCaption(@"标题正文");
+        addBodyLine(note, [UIFont systemFontOfSize:13.5], bodyColor);
     }
+    sv.contentSize = CGSizeMake(cardW, cy + 12.0);
+    if (navBtn) [sv bringSubviewToFront:navBtn];
 
     // ---- 底部：类型提示
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(18, cardH - 40, cardW - 36, 14)];
@@ -2244,9 +2322,6 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     foot.font = [UIFont systemFontOfSize:10.5];
     foot.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.35];
     [host addSubview:foot];
-
-    // 0.9.385：导航按钮始终置于最上层，避免被后加的备注/底部提示遮挡
-    if (navBtn) [host bringSubviewToFront:navBtn];
 }
 
 + (void)renderPreviewToPath:(NSString *)path {
