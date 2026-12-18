@@ -1122,7 +1122,11 @@ static UIImage *CACBXBGImage(NSInteger idx) {
 static UIWindow *gCACBXMapWin = nil;
 static NSTimer  *gCACBXMapTimer = nil;
 
-static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *host) {
+/// 弹出「选择导航地图」底部 ActionSheet。
+/// 0.9.387 层级修复：优先挂在详情窗口（2200，独立全屏窗口）自己的 rootVC 上，
+/// 弹窗必然压在详情卡片之上；详情窗口不可用时才新建更高层级的独立窗口（2240）。
+/// onFinish：选完地图 / 取消 / 复制地址后回调（用于收起详情）。
+static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *host, void (^onFinish)(void)) {
     NSString *addr = [address stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (addr.length == 0) return;
     NSString *q = [addr stringByAddingPercentEncodingWithAllowedCharacters:
@@ -1130,42 +1134,54 @@ static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *h
     NSString *dest = title.length ? [title stringByAppendingFormat:@" %@", addr] : addr;
     NSString *dq = [dest stringByAddingPercentEncodingWithAllowedCharacters:
                     [NSCharacterSet URLQueryAllowedCharacterSet]] ?: q;
+
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择导航地图"
                                                                    message:addr
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
-    // 关键（0.9.385）：面板窗口 2100 / 详情窗口 2200 都比普通 key window 高，且面板视图是直接加在窗口上的
-    //   （zPosition=100000）；在 key window 或面板 rootVC 上弹 ActionSheet 会被面板/气泡盖住 → 看不见也点不到。
-    //   统一用层级最高的独立窗口承载地图选择弹窗。
-    UIWindowScene *scene = nil;
-    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-        if ([sc isKindOfClass:[UIWindowScene class]] &&
-            sc.activationState == UISceneActivationStateForegroundActive) {
-            scene = (UIWindowScene *)sc;
-            break;
-        }
-    }
-    if (!scene) scene = gCACBXPanelWin.windowScene;
-    if (!scene && host) scene = host.view.window.windowScene;
+
     UIViewController *presenter = nil;
-    if (scene) {
-        if (!gCACBXMapWin || gCACBXMapWin.windowScene != scene) {
-            gCACBXMapWin = [[UIWindow alloc] initWithWindowScene:scene];
-            gCACBXMapWin.windowLevel = kCACBXDetailWindowLevel + 20.0;   // 2220：压过详情 2200 / 面板 2100 / 气泡 2001
-            gCACBXMapWin.backgroundColor = [UIColor clearColor];
-            UIViewController *rvc = [[UIViewController alloc] init];
-            rvc.view.backgroundColor = [UIColor clearColor];
-            gCACBXMapWin.rootViewController = rvc;
-        }
-        gCACBXMapWin.frame = scene.coordinateSpace.bounds;
-        gCACBXMapWin.hidden = NO;
-        gCACBXMapWin.userInteractionEnabled = YES;
-        presenter = gCACBXMapWin.rootViewController;
-    } else {
+    BOOL usingMapWin = NO;
+    if (host) {
         presenter = host;
+    } else if (gCACBXDetailWin && !gCACBXDetailWin.hidden &&
+               gCACBXDetailWin.rootViewController &&
+               gCACBXDetailWin.rootViewController.presentedViewController == nil) {
+        presenter = gCACBXDetailWin.rootViewController;
     }
-    if (!presenter) return;
+    if (!presenter) {
+        UIWindowScene *scene = nil;
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if ([sc isKindOfClass:[UIWindowScene class]] &&
+                sc.activationState == UISceneActivationStateForegroundActive) {
+                scene = (UIWindowScene *)sc;
+                break;
+            }
+        }
+        if (!scene) scene = gCACBXPanelWin.windowScene;
+        if (!scene) scene = gCACBXDetailWin.windowScene;
+        if (scene) {
+            if (!gCACBXMapWin || gCACBXMapWin.windowScene != scene) {
+                gCACBXMapWin = [[UIWindow alloc] initWithWindowScene:scene];
+                gCACBXMapWin.windowLevel = kCACBXDetailWindowLevel + 40.0;   // 2240：高于详情 2200 / 面板 2100 / 气泡 2001
+                gCACBXMapWin.backgroundColor = [UIColor clearColor];
+                UIViewController *rvc = [[UIViewController alloc] init];
+                rvc.view.backgroundColor = [UIColor clearColor];
+                gCACBXMapWin.rootViewController = rvc;
+            }
+            gCACBXMapWin.frame = scene.coordinateSpace.bounds;
+            gCACBXMapWin.hidden = NO;
+            gCACBXMapWin.userInteractionEnabled = YES;
+            presenter = gCACBXMapWin.rootViewController;
+            usingMapWin = YES;
+        }
+    }
+    if (!presenter) { if (onFinish) onFinish(); return; }
 
     __block BOOL keepAlive = NO;
+    void (^finish)(void) = ^{
+        if (onFinish) onFinish();
+    };
+
     NSArray *rows = @[
         @[ @"高德地图", [NSString stringWithFormat:@"iosamap://path?sourceApplication=Assit&dname=%@&dev=0&t=0", dq] ],
         @[ @"百度地图", [NSString stringWithFormat:@"baidumap://map/geocoder?address=%@&src=ios.assit", q] ],
@@ -1177,37 +1193,52 @@ static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *h
                                                handler:^(UIAlertAction *act) {
             (void)act;
             NSString *urlStr = row[1];
-            if (urlStr.length == 0) { UIPasteboard.generalPasteboard.string = addr; return; }
+            if (urlStr.length == 0) {
+                UIPasteboard.generalPasteboard.string = addr;
+                dispatch_async(dispatch_get_main_queue(), ^{ finish(); });
+                return;
+            }
             NSURL *u = [NSURL URLWithString:urlStr];
-            if (!u) return;
+            if (!u) { finish(); return; }
             [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
-                if (ok) return;
+                if (ok) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ finish(); });
+                    return;
+                }
+                // 未安装对应地图：复制地址并弹提示（保持详情窗口，提示框同样挂在它的 rootVC 上）
                 UIPasteboard.generalPasteboard.string = addr;
                 keepAlive = YES;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                                    dispatch_get_main_queue(), ^{
+                        __weak UIViewController *wp = presenter;
                         UIAlertController *a = [UIAlertController
                             alertControllerWithTitle:@"未安装对应地图"
                                              message:[NSString stringWithFormat:@"已复制地址：%@", addr]
                                       preferredStyle:UIAlertControllerStyleAlert];
-                        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-                        [presenter presentViewController:a animated:YES completion:nil];
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                                       dispatch_get_main_queue(), ^{ keepAlive = NO; });
+                        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel
+                                                          handler:^(UIAlertAction *aa) {
+                            (void)aa;
+                            keepAlive = NO;
+                        }]];
+                        [wp presentViewController:a animated:YES completion:nil];
                     });
                 });
             }];
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel
+                                           handler:^(UIAlertAction *act) {
+        (void)act;
+        dispatch_async(dispatch_get_main_queue(), ^{ finish(); });
+    }]];
     sheet.popoverPresentationController.sourceView = presenter.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),
                                                                  CGRectGetMidY(presenter.view.bounds), 1, 1);
     [presenter presentViewController:sheet animated:YES completion:nil];
 
-    // 弹窗关闭后自动隐藏透明窗口，避免一直拦截触摸
-    if (gCACBXMapWin && presenter == gCACBXMapWin.rootViewController) {
+    // 独立窗口模式：弹窗关闭后自动隐藏透明窗口，避免一直拦截触摸
+    if (usingMapWin && gCACBXMapWin) {
         [gCACBXMapTimer invalidate];
         __weak UIViewController *wp = presenter;
         __block NSInteger idleTicks = 0;
@@ -1814,7 +1845,8 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
 + (void)dismissAnimated:(BOOL)animated {
     if (!gCACBXDetailWin) return;
     CACBXHolidayDetail *last = nil;
-    for (UIView *v in [gCACBXDetailWin.subviews copy]) {
+    UIView *droot = gCACBXDetailWin.rootViewController.view ?: gCACBXDetailWin;
+    for (UIView *v in [droot.subviews copy]) {
         if ([v isKindOfClass:[CACBXHolidayDetail class]]) last = (CACBXHolidayDetail *)v;
     }
     if (last) [last closeAnimated:animated];
@@ -1831,15 +1863,18 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     if (!dw) return;
 
     // 只清旧详情，绝不移除面板（面板由它自己的 × 关闭）
-    for (UIView *v in [dw.subviews copy]) {
+    // 0.9.387：卡片挂到详情窗口 rootVC.view 上（而不是 window 直属），
+    // 这样挂在 rootVC 上的地图 ActionSheet 一定在卡片之上，层级不会再错。
+    UIView *droot = dw.rootViewController.view ?: dw;
+    for (UIView *v in [droot.subviews copy]) {
         if ([v isKindOfClass:[CACBXHolidayDetail class]]) [v removeFromSuperview];
     }
 
-    CACBXHolidayDetail *d = [[CACBXHolidayDetail alloc] initWithFrame:dw.bounds];
+    CACBXHolidayDetail *d = [[CACBXHolidayDetail alloc] initWithFrame:droot.bounds];
     d->_item = item;
     [d build];
-    [dw addSubview:d];
-    [dw bringSubviewToFront:d];
+    [droot addSubview:d];
+    [droot bringSubviewToFront:d];
     d.alpha = 0.0;
     d->_card.transform = CGAffineTransformMakeScale(0.94, 0.94);
     [UIView animateWithDuration:0.20 delay:0
@@ -1878,7 +1913,7 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
 
     CGFloat w = self.bounds.size.width, hgt = self.bounds.size.height;
     CGFloat cardW = MIN(320.0, w - 48.0);
-    CGFloat cardH = MIN(hgt - 120.0, 580.0);
+    CGFloat cardH = MIN(hgt - 110.0, 640.0);
 
     _dim = [[UIControl alloc] initWithFrame:self.bounds];
     _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.34];
@@ -2003,12 +2038,12 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
                 NSInteger rem = (NSInteger)llround([s0 timeIntervalSinceDate:todayStart] / 86400.0);
                 kicker = @"距离开始还有";
                 big = [NSString stringWithFormat:@"%ld", (long)MAX(0, rem)];
-                unit = [NSString stringWithFormat:@"还有 %ld 天 · 共 %ld 天", (long)MAX(0, rem), (long)total];
+                unit = [NSString stringWithFormat:@"共 %ld 天", (long)total];
             } else if ([todayStart compare:e0] == NSOrderedDescending) {
                 NSInteger past = (NSInteger)llround([todayStart timeIntervalSinceDate:e0] / 86400.0);
                 kicker = @"已经结束";
                 big = [NSString stringWithFormat:@"%ld", (long)past];
-                unit = [NSString stringWithFormat:@"已结束 %ld 天", (long)past];
+                unit = [NSString stringWithFormat:@"共 %ld 天", (long)total];
             } else {
                 NSInteger rem = (NSInteger)llround([e0 timeIntervalSinceDate:todayStart] / 86400.0);
                 todayFlag = YES;
@@ -2019,7 +2054,7 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
                 } else {
                     kicker = @"距离结束还有";
                     big = [NSString stringWithFormat:@"%ld", (long)rem];
-                    unit = [NSString stringWithFormat:@"考试进行中 · 还剩 %ld 天 · 共 %ld 天", (long)rem, (long)total];
+                    unit = [NSString stringWithFormat:@"考试进行中 · 共 %ld 天", (long)total];
                 }
             }
         } else if (date) {
@@ -2140,9 +2175,11 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     NSString *dateStr = date ? [CACBXShowFmt() stringFromDate:date] : @"";
     if (isExam) {
         NSDate *ed = endDate;
-        if (ed && date) dateStr = [NSString stringWithFormat:@"%@ — %@",
-                           [CACBXShowFmt() stringFromDate:date],
-                           [CACBXShowFmt() stringFromDate:ed]];
+        if (ed && date) {
+            NSString *ds1 = [CACBXShowFmt() stringFromDate:date];
+            NSString *ds2 = [CACBXShowFmt() stringFromDate:ed];
+            dateStr = [ds1 isEqualToString:ds2] ? ds1 : [NSString stringWithFormat:@"%@ — %@", ds1, ds2];
+        }
     } else if ([h[@"yearly"] boolValue]) {
         dateStr = [dateStr stringByAppendingString:@" · 每年"];
     }
@@ -2152,9 +2189,9 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     dateLab.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.6];
     [host addSubview:dateLab];
 
-    // ---- 0.9.386：详情下半部分统一放进可滚动区，完整展示插件里配置的场次 / 导航 / 提醒 / 正文
+    // ---- 0.9.387：详情下半部分重排（考试场次卡片化 / 导航整行按钮 / 提醒胶囊 / 正文），可上下滚动
     CGFloat lowerTop = 224.0;
-    CGFloat lowerH = MAX(80.0, cardH - lowerTop - 44.0);
+    CGFloat lowerH = MAX(80.0, cardH - lowerTop - 40.0);
     UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectMake(0, lowerTop, cardW, lowerH)];
     sv.backgroundColor = [UIColor clearColor];
     sv.showsVerticalScrollIndicator = YES;
@@ -2167,14 +2204,17 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     __block CGFloat cy = 2.0;
     UIColor *bodyColor = ps.text ?: [UIColor whiteColor];
     UIColor *subColor  = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.68];
+    CGFloat boxFillA = bgImg ? 0.14 : 0.07;
+    UIColor *boxFill  = [bodyColor colorWithAlphaComponent:boxFillA];
+    UIColor *lineCol  = ps.sep ?: [UIColor colorWithWhite:1.0 alpha:0.12];
 
     void (^addCaption)(NSString *) = ^(NSString *t) {
         UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(18, cy, cw, 14)];
         l.text = t;
         l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
-        l.textColor = accent;
+        l.textColor = [accent colorWithAlphaComponent:0.95];
         [sv addSubview:l];
-        cy += 19.0;
+        cy += 18.0;
     };
     void (^addBodyLine)(NSString *, UIFont *, UIColor *) = ^(NSString *t, UIFont *f, UIColor *c) {
         NSMutableParagraphStyle *st = [[NSMutableParagraphStyle alloc] init];
@@ -2192,10 +2232,10 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
                                                                           NSForegroundColorAttributeName: c,
                                                                           NSParagraphStyleAttributeName: st }];
         [sv addSubview:l];
-        cy += hh + 4.0;
+        cy += hh + 3.0;
     };
 
-    // 考试场次：每场名称 + 开始~结束（日期 时间 – 日期 时间）
+    // ---- 考试场次：每场一张小卡片，「第 N 场」徽章 + 名称 + 独立一行时间
     NSArray *exams = [h[@"exams"] isKindOfClass:[NSArray class]] ? h[@"exams"] : nil;
     if (isExam && exams.count) {
         addCaption(@"考试场次");
@@ -2221,8 +2261,8 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
             NSString *edS = [e[@"end"] isKindOfClass:[NSString class]] ? e[@"end"] : @"";
             NSDate *en = edS.length ? [full dateFromString:edS] : nil;
             if (!en || [en compare:at] != NSOrderedDescending) en = [at dateByAddingTimeInterval:2 * 3600];
-            NSString *nm = ([e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length])
-                         ? e[@"name"] : [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(k + 1)];
+            NSString *nm = ([e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length]) ? e[@"name"] : @"";
+
             NSString *when = nil;
             if ([[md stringFromDate:at] isEqualToString:[md stringFromDate:en]]) {
                 when = [NSString stringWithFormat:@"%@ %@ – %@", [md stringFromDate:at],
@@ -2231,47 +2271,114 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
                 when = [NSString stringWithFormat:@"%@ %@ – %@ %@", [md stringFromDate:at], [hm stringFromDate:at],
                                                                     [md stringFromDate:en], [hm stringFromDate:en]];
             }
-            addBodyLine([NSString stringWithFormat:@"%@  ·  %@", nm, when],
-                        [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold], bodyColor);
+
+            CGFloat pad = 8.0;
+            CGFloat badgeW = 44.0, badgeH = 19.0, gap = 7.0;
+            CGFloat tx = 18.0 + pad + badgeW + gap;
+            CGFloat tw = cw - pad * 2 - badgeW - gap;
+            BOOL hasName = nm.length > 0;
+            CGFloat boxH = hasName ? (pad + badgeH + 4.0 + 16.0 + pad) : (pad + badgeH + pad);
+
+            UIView *box = [[UIView alloc] initWithFrame:CGRectMake(18.0, cy, cw, boxH)];
+            box.backgroundColor = boxFill;
+            box.layer.cornerRadius = 12.0;
+            box.layer.cornerCurve = kCACornerCurveContinuous;
+            box.layer.borderWidth = 0.5;
+            box.layer.borderColor = [lineCol colorWithAlphaComponent:0.12].CGColor;
+            [sv addSubview:box];
+
+            UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(pad, pad, badgeW, badgeH)];
+            badge.text = [NSString stringWithFormat:@"第 %lu 场", (unsigned long)(k + 1)];
+            badge.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+            badge.textColor = accent;
+            badge.backgroundColor = [accent colorWithAlphaComponent:0.18];
+            badge.textAlignment = NSTextAlignmentCenter;
+            badge.layer.cornerRadius = 6.0;
+            badge.layer.cornerCurve = kCACornerCurveContinuous;
+            badge.clipsToBounds = YES;
+            [box addSubview:badge];
+
+            if (hasName) {
+                UILabel *nmLab = [[UILabel alloc] initWithFrame:CGRectMake(tx - 18.0, pad, tw, 19.0)];
+                nmLab.text = nm;
+                nmLab.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+                nmLab.textColor = bodyColor;
+                nmLab.lineBreakMode = NSLineBreakByTruncatingTail;
+                [box addSubview:nmLab];
+
+                UILabel *whenLab = [[UILabel alloc] initWithFrame:CGRectMake(tx - 18.0, pad + badgeH + 4.0, tw, 16.0)];
+                whenLab.text = when;
+                whenLab.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+                whenLab.textColor = subColor;
+                whenLab.lineBreakMode = NSLineBreakByTruncatingTail;
+                whenLab.minimumScaleFactor = 0.8;
+                whenLab.adjustsFontSizeToFitWidth = YES;
+                [box addSubview:whenLab];
+            } else {
+                UILabel *whenLab = [[UILabel alloc] initWithFrame:CGRectMake(tx - 18.0, pad + (badgeH - 16.0) / 2.0, tw, 16.0)];
+                whenLab.text = when;
+                whenLab.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+                whenLab.textColor = subColor;
+                whenLab.lineBreakMode = NSLineBreakByTruncatingTail;
+                whenLab.minimumScaleFactor = 0.8;
+                whenLab.adjustsFontSizeToFitWidth = YES;
+                [box addSubview:whenLab];
+            }
+            cy += boxH + 7.0;
         }
-        cy += 6.0;
+        cy += 1.0;
     }
 
-    // 导航地址 + 一键导航按钮（放在滚动区里也确保置顶不被遮挡）
+    // ---- 导航地址：地址独立成块，下方整行「地图导航」按钮，好点且不被挤
     NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
     UIButton *navBtn = nil;
     if (addr.length) {
         addCaption(@"导航地址");
-        UIFont *af = [UIFont systemFontOfSize:12.5];
-        CGRect abr = [addr boundingRectWithSize:CGSizeMake(cw - 90.0, CGFLOAT_MAX)
-                                        options:NSStringDrawingUsesLineFragmentOrigin
-                                     attributes:@{ NSFontAttributeName: af }
-                                        context:nil];
-        CGFloat ah = MAX(30.0, ceil(abr.size.height));
+        CGFloat pad = 8.0;
+        UIFont *af = [UIFont systemFontOfSize:12];
+        NSString *addrLine = [NSString stringWithFormat:@"📍 %@", addr];
+        CGRect abr = [addrLine boundingRectWithSize:CGSizeMake(cw - pad * 2, CGFLOAT_MAX)
+                                            options:NSStringDrawingUsesLineFragmentOrigin
+                                         attributes:@{ NSFontAttributeName: af }
+                                            context:nil];
+        CGFloat ah = MAX(17.0, ceil(abr.size.height));
+        CGFloat nh = 34.0;
+        CGFloat boxH = pad + ah + 6.0 + nh + pad;
+
+        UIView *navBox = [[UIView alloc] initWithFrame:CGRectMake(18.0, cy, cw, boxH)];
+        navBox.backgroundColor = boxFill;
+        navBox.layer.cornerRadius = 12.0;
+        navBox.layer.cornerCurve = kCACornerCurveContinuous;
+        navBox.layer.borderWidth = 0.5;
+        navBox.layer.borderColor = [lineCol colorWithAlphaComponent:0.12].CGColor;
+        [sv addSubview:navBox];
+
+        UILabel *al = [[UILabel alloc] initWithFrame:CGRectMake(pad, pad, cw - pad * 2, ah)];
+        al.text = addrLine;
+        al.font = af;
+        al.textColor = bodyColor;
+        al.numberOfLines = 0;
+        [navBox addSubview:al];
+
         UIButton *nav = [UIButton buttonWithType:UIButtonTypeSystem];
-        nav.frame = CGRectMake(18, cy + MAX(0.0, (ah - 30.0) / 2.0), 78, 30);
+        nav.frame = CGRectMake(pad, pad + ah + 6.0, cw - pad * 2, nh);
         [nav setImage:[UIImage systemImageNamed:@"location.fill"] forState:UIControlStateNormal];
-        [nav setTitle:@" 导航" forState:UIControlStateNormal];
-        nav.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        [nav setTitle:@" 地图导航" forState:UIControlStateNormal];
+        [nav setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         nav.tintColor = [UIColor whiteColor];
+        nav.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
         nav.backgroundColor = [UIColor systemBlueColor];
-        nav.layer.cornerRadius = 15.0;
+        nav.layer.cornerRadius = 10.0;
         nav.layer.cornerCurve = kCACornerCurveContinuous;
         nav.userInteractionEnabled = YES;
+        nav.exclusiveTouch = YES;
         [nav addTarget:self action:@selector(navTapped) forControlEvents:UIControlEventTouchUpInside];
-        [sv addSubview:nav];
+        [navBox addSubview:nav];
         navBtn = nav;
-
-        UILabel *al = [[UILabel alloc] initWithFrame:CGRectMake(18 + 86.0, cy + 2.0, cw - 86.0, ah)];
-        al.text = addr;
-        al.font = af;
-        al.textColor = subColor;
-        al.numberOfLines = 0;
-        [sv addSubview:al];
-        cy += ah + 10.0;
+        cy += boxH + 8.0;
     }
 
-    // 提醒：到点提醒时间 / 区间内每天提醒 / 闹钟持续响铃
+    // ---- 提醒：到点提醒时间 / 区间内每天提醒 / 闹钟持续响铃（黄色胶囊）
     BOOL remindOn = [h[@"remind"] boolValue];
     BOOL everyDay = isExam && [h[@"rangeEveryDay"] boolValue];
     BOOL remindAlarmOn = CACBXAlarmOn(h);
@@ -2284,28 +2391,40 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
                 if ([v isKindOfClass:[NSString class]] && [(NSString *)v length]) [tms addObject:v];
             }
             NSString *line = tms.count
-                ? [NSString stringWithFormat:@"到点提醒  %@", [tms componentsJoinedByString:@" / "]]
-                : @"到点提醒";
+                ? [NSString stringWithFormat:@"⏰ 到点提醒  %@", [tms componentsJoinedByString:@" / "]]
+                : @"⏰ 到点提醒";
             addBodyLine(line, [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium], bodyColor);
         }
         if (everyDay) {
-            addBodyLine(@"区间内每天提醒", [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium], bodyColor);
+            addBodyLine(@"📅 区间内每天提醒", [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium], bodyColor);
         }
         if (remindAlarmOn) {
-            addBodyLine(@"🔔 闹钟持续响铃", [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold],
-                        [UIColor systemYellowColor]);
+            NSString *at = @"🔔 闹钟持续响铃";
+            UIFont *af2 = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+            CGFloat w = MIN(cw, ceil([at sizeWithAttributes:@{ NSFontAttributeName: af2 }].width) + 28.0);
+            UILabel *chip = [[UILabel alloc] initWithFrame:CGRectMake(18.0, cy + 1.0, w, 22.0)];
+            chip.text = at;
+            chip.font = af2;
+            chip.textColor = [UIColor systemYellowColor];
+            chip.backgroundColor = [[UIColor systemYellowColor] colorWithAlphaComponent:0.16];
+            chip.textAlignment = NSTextAlignmentCenter;
+            chip.layer.cornerRadius = 11.0;
+            chip.layer.cornerCurve = kCACornerCurveContinuous;
+            chip.clipsToBounds = YES;
+            [sv addSubview:chip];
+            cy += 25.0;
         }
-        cy += 6.0;
+        cy += 4.0;
     }
 
     if (cy > 8.0) {
         UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, cy, cw, 0.5)];
-        sep.backgroundColor = ps.sep ?: [UIColor colorWithWhite:1.0 alpha:0.12];
+        sep.backgroundColor = lineCol;
         [sv addSubview:sep];
-        cy += 9.0;
+        cy += 8.0;
     }
 
-    // 标题正文（完整展示，超出可上下滚动）
+    // ---- 标题正文（完整展示，超出可上下滚动）
     NSString *note = [h[@"note"] isKindOfClass:[NSString class]] ? h[@"note"] : @"";
     if (note.length == 0) {
         addBodyLine(@"没有正文，可在设置里点「编辑」补充", [UIFont systemFontOfSize:13], subColor);
@@ -2313,11 +2432,11 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
         addCaption(@"标题正文");
         addBodyLine(note, [UIFont systemFontOfSize:13.5], bodyColor);
     }
-    sv.contentSize = CGSizeMake(cardW, cy + 12.0);
-    if (navBtn) [sv bringSubviewToFront:navBtn];
+    sv.contentSize = CGSizeMake(cardW, cy + 14.0);
+    if (navBtn) [navBtn.superview bringSubviewToFront:navBtn];
 
     // ---- 底部：类型提示
-    UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(18, cardH - 40, cardW - 36, 14)];
+    UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(18, cardH - 34, cardW - 36, 14)];
     foot.text = [NSString stringWithFormat:@"%@ · 可在设置中修改或删除", type.length ? type : @"纪念日"];
     foot.font = [UIFont systemFontOfSize:10.5];
     foot.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.35];
@@ -2350,10 +2469,13 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
     NSString *title = [h[@"name"] isKindOfClass:[NSString class]] ? h[@"name"] : @"";
     if (addr.length == 0) return;
     CACBXLog(@"详情导航点击 addr=%@", addr);
-    // 先收详情，避免高亮窗口挡住地图选择 ActionSheet；
-    // CACBXOpenMap 会自己用最高层级的独立窗口承载弹窗（面板 2100 / 详情 2200 都比普通窗口高）。
-    [self closeAnimated:NO];
-    CACBXOpenMap(addr, title, nil);
+    // 0.9.387：不再先关详情再弹窗（那样弹窗挂在普通窗口上会被 2200 详情 / 2100 面板盖住）。
+    // 改为直接挂在详情窗口（2200，独立全屏窗口）自己的 rootVC 上弹出 ActionSheet，
+    // 弹窗必然压在卡片之上；选完地图 / 取消 / 复制地址后再收起详情。
+    __weak typeof(self) ws = self;
+    CACBXOpenMap(addr, title, nil, ^{
+        [ws closeAnimated:NO];
+    });
 }
 
 - (void)close { [self closeAnimated:YES]; }
@@ -2367,7 +2489,8 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
         //   所以 subviews.count==0 永远不成立 → 窗口不隐藏 → 全屏透明窗口拦截所有触摸
         //   （主屏幕点不动、面板 × 关不掉、点条目无反应）。改为检查是否还有别的详情视图。
         BOOL hasOtherDetail = NO;
-        for (UIView *v in gCACBXDetailWin.subviews) {
+        UIView *droot = gCACBXDetailWin.rootViewController.view ?: gCACBXDetailWin;
+        for (UIView *v in droot.subviews) {
             if ([v isKindOfClass:[CACBXHolidayDetail class]]) { hasOtherDetail = YES; break; }
         }
         if (gCACBXDetailWin && !hasOtherDetail) {
