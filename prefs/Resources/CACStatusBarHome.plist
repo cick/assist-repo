@@ -101,14 +101,8 @@
 			<string>纪念日开关</string>
 		</dict>
 		<dict>
-			<key>Type</key>
-			<string>PSLinkCell</string>
 			<key>cell</key>
 			<string>PSLinkCell</string>
-			<key>detail</key>
-			<string>CACHolidayListController</string>
-			<key>isController</key>
-			<true/>
 			<key>label</key>
 			<string>纪念日卡片</string>
 		</dict>
@@ -222,10 +216,6 @@
 			<string>red</string>
 			<key>height</key>
 			<integer>96</integer>
-			<key>detail</key>
-			<string>CACHolidayListController</string>
-			<key>isController</key>
-			<true/>
 			<key>label</key>
 			<string>纪念日卡片</string>
 		</dict>

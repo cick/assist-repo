@@ -4235,6 +4235,8 @@ static void CACDIAlert(UIViewController *host, NSString *title, NSString *msg) {
 
 #pragma mark - 状态栏和图标（v0.9.119 聚合页）
 
+extern void CACHolidayPresentManager(UIViewController *from);
+
 @interface CACStatusBarHome : CACBaseListController
 @end
 
@@ -4315,6 +4317,13 @@ static void CACDIAlert(UIViewController *host, NSString *title, NSString *msg) {
     if ([label isKindOfClass:[NSString class]] && [label isEqualToString:@"快捷时间胶囊"]) {
         @try { [tableView deselectRowAtIndexPath:indexPath animated:YES]; } @catch (NSException *e) {}
         [self cacOpenDateInfoPage];
+        return;
+    }
+    if ([label isKindOfClass:[NSString class]] && [label isEqualToString:@"纪念日卡片"]) {
+        @try { [tableView deselectRowAtIndexPath:indexPath animated:YES]; } @catch (NSException *e) {}
+        // 0.9.383：不再 push PSListController 壳页（其空 specifiers 会触发
+        // prepareSpecifiersMetadata 异常导致设置闪退），直接以 sheet 弹出管理页。
+        CACHolidayPresentManager(self);
         return;
     }
     @try { [super tableView:tableView didSelectRowAtIndexPath:indexPath]; } @catch (NSException *e) {}
