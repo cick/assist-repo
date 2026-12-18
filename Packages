@@ -93,8 +93,6 @@ SHA256: cce2720c438415338988145bd75285bffaac867867c2d08b49b7abfad384d90d
 
 Package: com.dev.callassiststatusbar
 Name: 顶栏时间Assit
-Version: 0.9.381
-Architecture: iphoneos-arm64
 Maintainer: AssitDev <dev@example.com>
 Section: Tweaks
 Depends: mobilesubstrate, preferenceloader
@@ -122,13 +120,16 @@ Description: 仿「电话助手」状态栏与图标模块的越狱插件，仅�
  .
  ━━━━━━━━  声明  ━━━━━━━━
  本插件为逆向学习产物，请于 24 小时内自行删除，请勿用于商业用途。
+Architecture: iphoneos-arm64
+Version: 0.9.382
+Installed-Size: 12360
 Icon: https://cick.github.io/assist-repo/icons/com.dev.callassiststatusbar.png
 Depiction: https://cick.github.io/assist-repo/depictions/com.dev.callassiststatusbar.html
 SileoDepiction: https://cick.github.io/assist-repo/depictions/com.dev.callassiststatusbar.sileo.json
-Filename: debs/com.dev.callassiststatusbar_0.9.381_iphoneos-arm64.deb
-Size: 3715836
-MD5sum: 8b1208172dfb86c00c537c8f2dba69e4
-SHA256: bdff4fb1a7e6d36cbfde532b46ff457d8fc26cc74200b0c80c260904dbe4d6ce
+Filename: debs/com.dev.callassiststatusbar_0.9.382_iphoneos-arm64.deb
+Size: 1990304
+MD5sum: ebdac3f0de84696b1e469bc073f4f938
+SHA256: b8ab359d1e1ea1ef8c8d2a2abc4cd993466cd30314dc49cdb3f978ca91654438
 
 Package: com.dev.dingtalkassistant
 Name: 钉钉助手

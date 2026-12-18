@@ -682,7 +682,8 @@ static BOOL CACIBGIsVideo(NSString *path) {
             // ① 统一偏好域（胶囊入口例外：它读写 com.zhuifeng.dateinfo 域，不能被覆盖）
             NSString *spLabel = [sp propertyForKey:@"label"];
             BOOL isCapsuleEntry = ([spLabel isKindOfClass:[NSString class]] &&
-                                   [spLabel isEqualToString:@"快捷时间胶囊"]);
+                                   ([spLabel isEqualToString:@"快捷时间胶囊"] ||
+                                    [spLabel isEqualToString:@"纪念日开关"]));
             if (!isCapsuleEntry) {
                 [sp setProperty:CACPrefsDomain forKey:@"defaults"];
             }
