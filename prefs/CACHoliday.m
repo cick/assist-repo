@@ -31,6 +31,7 @@ static NSString *const kCACHSTypeBirth = @"生日";
 static NSString *const kCACHSTypeMemo  = @"纪念日";
 static NSString *const kCACHSTypeExam  = @"考试";
 static NSString *const kCACHSTypeOther = @"其他";
+static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"其他" };
 
 #pragma mark - 颜色 / 标签
 
@@ -322,6 +323,17 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
     ];
 }
 
+static NSString *CACHSTypeIcon(NSInteger idx);
+
+static NSString *CACHSTemplateSymbol(NSDictionary *tpl) {
+    NSString *tag = tpl[@"tag"] ?: @"";
+    if ([tag isEqualToString:@"旅行"]) return @"tram.fill";
+    if ([tag isEqualToString:@"毕业"]) return @"graduationcap.fill";
+    if ([tag isEqualToString:@"生日"]) return @"gift.fill";
+    if ([tag isEqualToString:@"考试"]) return @"pencil.and.ruler.fill";
+    return CACHSTypeIcon([tpl[@"type"] integerValue]);
+}
+
 #pragma mark - 常用模板底部弹层
 
 @interface CACHSTemplateSheet : UIView
@@ -371,16 +383,25 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
         _sheet.layer.shadowOffset = CGSizeMake(0, -4);
         [self addSubview:_sheet];
 
-        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(18, 16, 260, 28)];
+        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(20, 18, 260, 30)];
         title.text = @"期待，从今天开始！";
-        title.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+        title.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
         title.textColor = [UIColor labelColor];
         [_sheet addSubview:title];
 
+        UILabel *subtitle = [[UILabel alloc] initWithFrame:CGRectMake(20, 50, 300, 20)];
+        subtitle.text = @"选一个常用模板，日期与提醒仍可继续修改";
+        subtitle.font = [UIFont systemFontOfSize:12.5];
+        subtitle.textColor = [UIColor secondaryLabelColor];
+        [_sheet addSubview:subtitle];
+
         UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-        close.frame = CGRectMake(CGRectGetWidth([UIScreen mainScreen].bounds) - 52, 14, 34, 34);
-        [close setTitle:@"✕" forState:UIControlStateNormal];
-        close.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        close.frame = CGRectMake(CGRectGetWidth([UIScreen mainScreen].bounds) - 58, 18, 36, 36);
+        [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
+        close.tintColor = [UIColor secondaryLabelColor];
+        close.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        close.layer.cornerRadius = 18;
+        close.layer.cornerCurve = kCACornerCurveContinuous;
         [close addTarget:self action:@selector(dismissAnimated) forControlEvents:UIControlEventTouchUpInside];
         close.accessibilityIdentifier = @"templateClose";
         [_sheet addSubview:close];
@@ -402,9 +423,9 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
     self.frame = host.bounds;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _dim.frame = self.bounds;
-    _sheetH = MIN(430.0, MAX(280.0, H - 120.0));
+    _sheetH = MIN(540.0, MAX(360.0, H - 90.0));
     _sheet.frame = CGRectMake(0, H, W, _sheetH);
-    _scroll.frame = CGRectMake(0, 58, W, _sheetH - 74);
+    _scroll.frame = CGRectMake(0, 86, W, _sheetH - 102);
 
     [self buildChipsWithWidth:W];
     [host addSubview:self];
@@ -418,47 +439,107 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
     for (UIButton *b in _chips) [b removeFromSuperview];
     [_chips removeAllObjects];
 
-    CGFloat gap = 8.0;
+    CGFloat gap = 10.0;
     CGFloat chipW = (W - 32.0 - gap * 2.0) / 3.0;
-    CGFloat chipH = 40.0;
+    CGFloat chipH = 76.0;
     NSArray *tpls = CACHSQuickTemplates();
     for (NSInteger i = 0; i < (NSInteger)tpls.count; i++) {
         NSInteger row = i / 3;
         NSInteger col = i % 3;
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(16 + col * (chipW + gap), 6 + row * (chipH + 9), chipW, chipH);
+        b.frame = CGRectMake(16 + col * (chipW + gap), 8 + row * (chipH + gap), chipW, chipH);
         b.tag = i;
-        b.layer.cornerRadius = 18;
+        b.layer.cornerRadius = 16;
         b.layer.cornerCurve = kCACornerCurveContinuous;
-        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-        b.titleLabel.adjustsFontSizeToFitWidth = YES;
-        b.titleLabel.minimumScaleFactor = 0.82;
-        [b setTitle:[NSString stringWithFormat:@"👀 %@", tpls[i][@"name"]] forState:UIControlStateNormal];
-        [b setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
+        b.layer.borderWidth = 1.0;
         [b addTarget:self action:@selector(pickTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+        UIImageView *icon = [[UIImageView alloc] init];
+        icon.tag = 2000;
+        icon.image = [UIImage systemImageNamed:CACHSTemplateSymbol(tpls[i])];
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        icon.tintColor = [UIColor systemIndigoColor];
+        icon.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:icon];
+
+        UILabel *name = [[UILabel alloc] init];
+        name.tag = 2001;
+        name.text = tpls[i][@"name"];
+        name.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+        name.textColor = [UIColor labelColor];
+        name.textAlignment = NSTextAlignmentCenter;
+        name.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:name];
+
+        UILabel *type = [[UILabel alloc] init];
+        type.tag = 2002;
+        type.text = kCACHSTypes[[tpls[i][@"type"] integerValue]];
+        type.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+        type.textColor = [UIColor secondaryLabelColor];
+        type.textAlignment = NSTextAlignmentCenter;
+        type.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:type];
+
+        UILabel *check = [[UILabel alloc] init];
+        check.tag = 2003;
+        check.text = @"✓";
+        check.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+        check.textColor = [UIColor blackColor];
+        check.textAlignment = NSTextAlignmentCenter;
+        check.backgroundColor = [UIColor whiteColor];
+        check.layer.cornerRadius = 9;
+        check.layer.cornerCurve = kCACornerCurveContinuous;
+        check.translatesAutoresizingMaskIntoConstraints = NO;
+        check.hidden = YES;
+        [b addSubview:check];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [icon.topAnchor constraintEqualToAnchor:b.topAnchor constant:10],
+            [icon.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [icon.widthAnchor constraintEqualToConstant:22],
+            [icon.heightAnchor constraintEqualToConstant:22],
+            [name.topAnchor constraintEqualToAnchor:icon.bottomAnchor constant:5],
+            [name.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:4],
+            [name.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-4],
+            [type.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:1],
+            [type.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:4],
+            [type.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-4],
+            [check.topAnchor constraintEqualToAnchor:b.topAnchor constant:6],
+            [check.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-6],
+            [check.widthAnchor constraintEqualToConstant:18],
+            [check.heightAnchor constraintEqualToConstant:18],
+        ]];
         [_scroll addSubview:b];
         [_chips addObject:b];
     }
     NSInteger rows = (tpls.count + 2) / 3;
-    _scroll.contentSize = CGSizeMake(W, rows * (chipH + 9) + 12);
+    _scroll.contentSize = CGSizeMake(W, rows * (chipH + gap) + 16);
     [self refreshChipStates];
 }
 
 - (void)refreshChipStates {
     for (UIButton *b in _chips) {
         BOOL on = (b.tag == _selectedIndex);
-        b.backgroundColor = on ? [UIColor colorWithRed:1.0 green:0.84 blue:0.10 alpha:1.0]
-                               : [UIColor colorWithRed:0.91 green:0.91 blue:0.99 alpha:1.0];
-        b.layer.borderWidth = on ? 2.5 : 0.0;
-        b.layer.borderColor = on ? [UIColor labelColor].CGColor : [UIColor clearColor].CGColor;
-        b.titleLabel.font = on ? [UIFont systemFontOfSize:13 weight:UIFontWeightBold]
-                               : [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-        b.transform = on ? CGAffineTransformMakeScale(1.04, 1.04) : CGAffineTransformIdentity;
+        b.backgroundColor = on ? [UIColor systemYellowColor]
+                               : [[UIColor systemIndigoColor] colorWithAlphaComponent:0.08];
+        b.layer.borderWidth = on ? 2.0 : 0.5;
+        b.layer.borderColor = on ? [UIColor labelColor].CGColor : [UIColor separatorColor].CGColor;
+        b.transform = on ? CGAffineTransformMakeScale(1.03, 1.03) : CGAffineTransformIdentity;
         b.accessibilityIdentifier = on ? @"selected" : @"";
         b.layer.shadowColor = on ? [UIColor blackColor].CGColor : [UIColor clearColor].CGColor;
-        b.layer.shadowOpacity = on ? 0.16 : 0.0;
-        b.layer.shadowRadius = on ? 5.0 : 0.0;
-        b.layer.shadowOffset = CGSizeMake(0, 2);
+        b.layer.shadowOpacity = on ? 0.14 : 0.0;
+        b.layer.shadowRadius = on ? 6.0 : 0.0;
+        b.layer.shadowOffset = CGSizeMake(0, 3);
+        UIImageView *icon = (UIImageView *)[b viewWithTag:2000];
+        UILabel *name = (UILabel *)[b viewWithTag:2001];
+        UILabel *type = (UILabel *)[b viewWithTag:2002];
+        UILabel *check = (UILabel *)[b viewWithTag:2003];
+        icon.tintColor = on ? [UIColor blackColor] : [UIColor systemIndigoColor];
+        name.textColor = on ? [UIColor blackColor] : [UIColor labelColor];
+        name.font = on ? [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold]
+                       : [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+        type.textColor = on ? [[UIColor blackColor] colorWithAlphaComponent:0.62] : [UIColor secondaryLabelColor];
+        check.hidden = !on;
     }
 }
 
@@ -490,7 +571,7 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
 
 @end
 
-@interface CACHolidayForm : UIViewController <UITextViewDelegate>
+@interface CACHolidayForm : UIViewController <UITextViewDelegate, UITextFieldDelegate>
 @property (nonatomic) NSInteger index;          // -1 = 新建
 @property (nonatomic, copy) void (^onDone)(void);
 @property (nonatomic, strong) CACHSTemplateSheet *templateSheet;
@@ -536,14 +617,41 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
     UIButton *_templateButton;
     CACHSTemplateSheet *_templateSheet;
     NSInteger _selectedTemplateIndex;
+    // 0.9.381：改版表单（实时预览 + 分区标题 + 胶囊类型选择）
+    NSMutableArray<UIButton *> *_typeButtons;
+    UIView *_previewCard;
+    UIImageView *_previewIcon;
+    UILabel *_previewTag;
+    UILabel *_previewName;
+    UILabel *_previewDate;
+    UILabel *_previewDays;
+    UIButton *_bottomSave;
 }
 
-static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"其他" };
+static CGFloat CACHSColorLuminance(UIColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return 0.5;
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+static NSString *CACHSTypeIcon(NSInteger idx) {
+    switch (idx) {
+        case 0: return @"gift.fill";
+        case 1: return @"heart.fill";
+        case 2: return @"graduationcap.fill";
+        default: return @"sparkles";
+    }
+}
+
+static UIColor *CACHSPreviewTextColor(UIColor *background) {
+    return CACHSColorLuminance(background) > 0.62 ? [UIColor colorWithWhite:0.10 alpha:1.0]
+                                                   : [UIColor whiteColor];
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
-    self.title = self.index >= 0 ? @"修改纪念日" : @"添加纪念日";
+    self.title = self.index >= 0 ? @"编辑纪念日" : @"新建纪念日";
 
     NSMutableArray *list = CACHSLoad();
     NSDictionary *cur = (self.index >= 0 && self.index < (NSInteger)list.count) ? list[self.index] : nil;
@@ -581,15 +689,18 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     [sv addSubview:stack];
 
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.trailingAnchor constant:-20],
-        [stack.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:20],
-        [stack.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-40],
-        [stack.widthAnchor constraintEqualToAnchor:sv.frameLayoutGuide.widthAnchor constant:-40],
+        [stack.leadingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.leadingAnchor constant:18],
+        [stack.trailingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.trailingAnchor constant:-18],
+        [stack.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:16],
+        [stack.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-36],
+        [stack.widthAnchor constraintEqualToAnchor:sv.frameLayoutGuide.widthAnchor constant:-36],
     ]];
 
+    // ---- 实时预览：让添加过程直接看到卡片最终气质
+    [stack addArrangedSubview:[self previewCard]];
+
     // ---- 类型（0.9.377：放到最前面）
-    [stack addArrangedSubview:[self label:@"类型"]];
+    [stack addArrangedSubview:[self sectionHeader:@"基本信息" subtitle:@"选一个类型，再给这个日子起个名字"]];
     _typeSeg = [[UISegmentedControl alloc] initWithItems:@[@"生日", @"纪念日", @"考试", @"其他"]];
     _typeSeg.selectedSegmentIndex = 1;
     if (cur) {
@@ -600,13 +711,15 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     }
     _typeSeg.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     [_typeSeg addTarget:self action:@selector(typeChanged) forControlEvents:UIControlEventValueChanged];
-    [_typeSeg.heightAnchor constraintEqualToConstant:38].active = YES;
-    [stack addArrangedSubview:_typeSeg];
+    // 真实数据仍由 _typeSeg 持有，界面使用更明显的四枚胶囊按钮。
+    [stack addArrangedSubview:[self typeSelector]];
 
     // ---- 标题名称 + 常用模板（0.9.380：参考纪念日 App 的「常用」入口）
     [stack addArrangedSubview:[self label:@"标题名称"]];
     NSString *initialName = cur[@"name"] ?: @"";
     _nameField = [self field:initialName placeholder:@"例如：妈妈生日、考研初试"];
+    _nameField.delegate = self;
+    [_nameField addTarget:self action:@selector(nameChanged) forControlEvents:UIControlEventEditingChanged];
 
     _selectedTemplateIndex = -1;
     NSArray *templates = CACHSQuickTemplates();
@@ -619,14 +732,22 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
 
     _templateButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_templateButton setTitle:@"常用" forState:UIControlStateNormal];
+    [_templateButton setImage:[UIImage systemImageNamed:@"sparkles"] forState:UIControlStateNormal];
     [_templateButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    _templateButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _templateButton.backgroundColor = [UIColor blackColor];
-    _templateButton.layer.cornerRadius = 12.0;
+    _templateButton.tintColor = [UIColor whiteColor];
+    _templateButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    _templateButton.backgroundColor = [UIColor systemIndigoColor];
+    _templateButton.layer.cornerRadius = 14.0;
     _templateButton.layer.cornerCurve = kCACornerCurveContinuous;
+    _templateButton.layer.shadowColor = [UIColor systemIndigoColor].CGColor;
+    _templateButton.layer.shadowOpacity = 0.22;
+    _templateButton.layer.shadowRadius = 8;
+    _templateButton.layer.shadowOffset = CGSizeMake(0, 4);
+    _templateButton.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 8);
+    _templateButton.imageEdgeInsets = UIEdgeInsetsMake(0, -4, 0, 0);
     [_templateButton addTarget:self action:@selector(openTemplateSheet) forControlEvents:UIControlEventTouchUpInside];
-    [_templateButton.widthAnchor constraintEqualToConstant:64].active = YES;
-    [_templateButton.heightAnchor constraintEqualToConstant:46].active = YES;
+    [_templateButton.widthAnchor constraintEqualToConstant:78].active = YES;
+    [_templateButton.heightAnchor constraintEqualToConstant:50].active = YES;
 
     UIStackView *nameRow = [[UIStackView alloc] init];
     nameRow.axis = UILayoutConstraintAxisHorizontal;
@@ -637,22 +758,18 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     [stack addArrangedSubview:nameRow];
 
     // ---- 标签（彩带）
-    UILabel *tagHead = [self label:@"标签（显示在卡片上）"];
-    [stack addArrangedSubview:tagHead];
+    [stack addArrangedSubview:[self inlineHeader:@"标签（显示在卡片上）"
+                                      actionTitle:@"管理标签"
+                                            action:@selector(openTagManager)]];
     _tagScroll = [[UIScrollView alloc] init];
     _tagScroll.showsHorizontalScrollIndicator = NO;
     _tagScroll.alwaysBounceHorizontal = YES;
-    [_tagScroll.heightAnchor constraintEqualToConstant:34].active = YES;
+    _tagScroll.contentInset = UIEdgeInsetsMake(4, 2, 4, 2);
+    [_tagScroll.heightAnchor constraintEqualToConstant:46].active = YES;
     [stack addArrangedSubview:_tagScroll];
 
-    UIButton *manage = [UIButton buttonWithType:UIButtonTypeSystem];
-    [manage setTitle:@"管理标签（新增 / 改色 / 删除）" forState:UIControlStateNormal];
-    manage.titleLabel.font = [UIFont systemFontOfSize:13];
-    manage.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    [manage addTarget:self action:@selector(openTagManager) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:manage];
-
     // ---- 日期（普通类型：年-月-日，wheel）
+    [stack addArrangedSubview:[self sectionHeader:@"日期与提醒" subtitle:@"设置这一天，或为考试添加多个时间点"]];
     _dateRow = [[UIView alloc] init];
     UILabel *dateHead = [self label:@"日期"];
     dateHead.translatesAutoresizingMaskIntoConstraints = NO;
@@ -666,6 +783,7 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     _picker.layer.cornerCurve = kCACornerCurveContinuous;
     NSDate *d = [CACHSDayFmt() dateFromString:cur[@"date"] ?: @""];
     _picker.date = d ?: [NSDate date];
+    [_picker addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
     _picker.translatesAutoresizingMaskIntoConstraints = NO;
     [_dateRow addSubview:_picker];
     [NSLayoutConstraint activateConstraints:@[
@@ -694,6 +812,7 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     NSString *dt0 = [cur[@"dateTime"] isKindOfClass:[NSString class]] ? cur[@"dateTime"] : nil;
     _dateTimePicker.date = [self dateFromFull:dt0 ?: [NSString stringWithFormat:@"%@ 09:00",
                              cur[@"date"] ?: [CACHSDayFmt() stringFromDate:[NSDate date]]]];
+    [_dateTimePicker addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
     _dateTimePicker.translatesAutoresizingMaskIntoConstraints = NO;
     [_dateTimeRow addSubview:_dateTimePicker];
     [NSLayoutConstraint activateConstraints:@[
@@ -745,6 +864,7 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     _endPicker.preferredDatePickerStyle = UIDatePickerStyleCompact;
     _endPicker.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
     _endPicker.date = ed ?: _picker.date;
+    [_endPicker addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
     _endRow = [self rowWithTitle:@"结束日期" control:_endPicker];
     [stack addArrangedSubview:_endRow];
 
@@ -804,10 +924,12 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     [stack addArrangedSubview:[self tip:@"「考试」类型可设结束日期，区间内每天按提醒时间提醒。\n开启「闹钟」会持续响铃，直到点「停止响铃」。"]];
 
     // ---- 主题
+    [stack addArrangedSubview:[self sectionHeader:@"卡片外观" subtitle:@"主题、标签与透明度会同步到详情卡片"]];
     [stack addArrangedSubview:[self label:@"详情卡片主题"]];
     UIScrollView *themeScroll = [[UIScrollView alloc] init];
     themeScroll.showsHorizontalScrollIndicator = NO;
-    [themeScroll.heightAnchor constraintEqualToConstant:62].active = YES;
+    themeScroll.contentInset = UIEdgeInsetsMake(4, 2, 4, 2);
+    [themeScroll.heightAnchor constraintEqualToConstant:70].active = YES;
     [stack addArrangedSubview:themeScroll];
 
     _themeButtons = [NSMutableArray array];
@@ -842,6 +964,21 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
         [b addTarget:self action:@selector(themeTapped:) forControlEvents:UIControlEventTouchUpInside];
         [wrap addSubview:b];
 
+        UILabel *check = [[UILabel alloc] init];
+        check.tag = 1000;
+        check.text = @"✓";
+        check.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        check.textAlignment = NSTextAlignmentCenter;
+        check.textColor = CACHSColorLuminance(CACHSThemeSwatch(i)) > 0.62 ? [UIColor blackColor] : [UIColor whiteColor];
+        check.userInteractionEnabled = NO;
+        check.hidden = YES;
+        check.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:check];
+        [NSLayoutConstraint activateConstraints:@[
+            [check.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [check.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+        ]];
+
         UILabel *l = [[UILabel alloc] init];
         l.text = CACHSThemeNames()[i];
         l.font = [UIFont systemFontOfSize:9.5];
@@ -868,9 +1005,12 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     UILabel *opLab = [self label:@"卡片透明度"];
     opLab.translatesAutoresizingMaskIntoConstraints = NO;
     _opacityValue = [[UILabel alloc] init];
-    _opacityValue.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
-    _opacityValue.textColor = [UIColor secondaryLabelColor];
-    _opacityValue.textAlignment = NSTextAlignmentRight;
+    _opacityValue.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightBold];
+    _opacityValue.textColor = [UIColor systemIndigoColor];
+    _opacityValue.textAlignment = NSTextAlignmentCenter;
+    _opacityValue.backgroundColor = [[UIColor systemIndigoColor] colorWithAlphaComponent:0.12];
+    _opacityValue.layer.cornerRadius = 10;
+    _opacityValue.layer.cornerCurve = kCACornerCurveContinuous;
     _opacityValue.translatesAutoresizingMaskIntoConstraints = NO;
     [opHead addSubview:opLab];
     [opHead addSubview:_opacityValue];
@@ -879,7 +1019,9 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
         [opLab.centerYAnchor constraintEqualToAnchor:opHead.centerYAnchor],
         [_opacityValue.trailingAnchor constraintEqualToAnchor:opHead.trailingAnchor],
         [_opacityValue.centerYAnchor constraintEqualToAnchor:opHead.centerYAnchor],
-        [opHead.heightAnchor constraintEqualToConstant:20],
+        [_opacityValue.widthAnchor constraintEqualToConstant:52],
+        [_opacityValue.heightAnchor constraintEqualToConstant:24],
+        [opHead.heightAnchor constraintEqualToConstant:24],
     ]];
     [stack addArrangedSubview:opHead];
 
@@ -891,6 +1033,7 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     [stack addArrangedSubview:_opacitySlider];
 
     // ---- 备注
+    [stack addArrangedSubview:[self sectionHeader:@"备注与重复" subtitle:@"补充细节，决定这个日子是否每年出现"]];
     [stack addArrangedSubview:[self label:@"备注（详情里完整显示）"]];
     _noteView = [[UITextView alloc] init];
     _noteView.text = [cur[@"note"] isKindOfClass:[NSString class]] ? cur[@"note"] : @"";
@@ -919,10 +1062,26 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     // ---- 每年
     _yearlySwitch = [[UISwitch alloc] init];
     _yearlySwitch.on = cur ? [cur[@"yearly"] boolValue] : YES;
+    [_yearlySwitch addTarget:self action:@selector(dateChanged) forControlEvents:UIControlEventValueChanged];
     UIView *yrow = [self rowWithTitle:@"每年重复" control:_yearlySwitch];
     [stack addArrangedSubview:yrow];
 
     [stack addArrangedSubview:[self tip:@"关掉「每年重复」后，到期就不会再倒数。"]];
+
+    _bottomSave = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_bottomSave setTitle:(cur ? @"保存修改" : @"保存纪念日") forState:UIControlStateNormal];
+    [_bottomSave setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _bottomSave.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    _bottomSave.backgroundColor = [UIColor systemIndigoColor];
+    _bottomSave.layer.cornerRadius = 16.0;
+    _bottomSave.layer.cornerCurve = kCACornerCurveContinuous;
+    _bottomSave.layer.shadowColor = [UIColor systemIndigoColor].CGColor;
+    _bottomSave.layer.shadowOpacity = 0.22;
+    _bottomSave.layer.shadowRadius = 10;
+    _bottomSave.layer.shadowOffset = CGSizeMake(0, 5);
+    [_bottomSave addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
+    [_bottomSave.heightAnchor constraintEqualToConstant:52].active = YES;
+    [stack addArrangedSubview:_bottomSave];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(endEdit)];
     tap.cancelsTouchesInView = NO;
@@ -935,6 +1094,285 @@ static NSString *const kCACHSTypes[] = { @"生日", @"纪念日", @"考试", @"�
     [self remindChanged];
     [self opacityChanged];
     [self refreshThemeSelection];
+    [self refreshTypePills];
+    [self updatePreview];
+}
+
+#pragma mark - 0.9.381 改版表单组件
+
+- (UIView *)previewCard {
+    UIView *card = [[UIView alloc] init];
+    _previewCard = card;
+    card.backgroundColor = [UIColor colorWithWhite:0.16 alpha:1.0];
+    card.layer.cornerRadius = 22.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = YES;
+    card.layer.shadowColor = [UIColor blackColor].CGColor;
+    card.layer.shadowOpacity = 0.12;
+    card.layer.shadowRadius = 14;
+    card.layer.shadowOffset = CGSizeMake(0, 7);
+    [card.heightAnchor constraintEqualToConstant:164].active = YES;
+
+    UIView *orb = [[UIView alloc] init];
+    orb.backgroundColor = [UIColor whiteColor];
+    orb.alpha = 0.10;
+    orb.layer.cornerRadius = 58;
+    orb.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:orb];
+
+    _previewIcon = [[UIImageView alloc] init];
+    _previewIcon.contentMode = UIViewContentModeScaleAspectFit;
+    _previewIcon.tintColor = [UIColor whiteColor];
+    _previewIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:_previewIcon];
+
+    _previewTag = [[UILabel alloc] init];
+    _previewTag.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+    _previewTag.textAlignment = NSTextAlignmentCenter;
+    _previewTag.layer.cornerRadius = 10;
+    _previewTag.layer.cornerCurve = kCACornerCurveContinuous;
+    _previewTag.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:_previewTag];
+
+    _previewName = [[UILabel alloc] init];
+    _previewName.font = [UIFont systemFontOfSize:23 weight:UIFontWeightBold];
+    _previewName.textColor = [UIColor whiteColor];
+    _previewName.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:_previewName];
+
+    _previewDate = [[UILabel alloc] init];
+    _previewDate.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    _previewDate.textColor = [UIColor whiteColor];
+    _previewDate.alpha = 0.78;
+    _previewDate.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:_previewDate];
+
+    _previewDays = [[UILabel alloc] init];
+    _previewDays.font = [UIFont systemFontOfSize:25 weight:UIFontWeightHeavy];
+    _previewDays.textAlignment = NSTextAlignmentRight;
+    _previewDays.textColor = [UIColor whiteColor];
+    _previewDays.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:_previewDays];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [orb.topAnchor constraintEqualToAnchor:card.topAnchor constant:-34],
+        [orb.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [orb.widthAnchor constraintEqualToConstant:150],
+        [orb.heightAnchor constraintEqualToConstant:150],
+        [_previewIcon.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [_previewIcon.topAnchor constraintEqualToAnchor:card.topAnchor constant:18],
+        [_previewIcon.widthAnchor constraintEqualToConstant:32],
+        [_previewIcon.heightAnchor constraintEqualToConstant:32],
+        [_previewTag.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [_previewTag.topAnchor constraintEqualToAnchor:card.topAnchor constant:18],
+        [_previewTag.heightAnchor constraintEqualToConstant:24],
+        [_previewTag.widthAnchor constraintGreaterThanOrEqualToConstant:48],
+        [_previewName.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [_previewName.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [_previewName.topAnchor constraintEqualToAnchor:card.topAnchor constant:62],
+        [_previewDate.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [_previewDate.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-112],
+        [_previewDate.topAnchor constraintEqualToAnchor:card.topAnchor constant:100],
+        [_previewDays.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [_previewDays.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20],
+        [_previewDays.widthAnchor constraintEqualToConstant:96],
+        [_previewDays.heightAnchor constraintEqualToConstant:34],
+    ]];
+    return card;
+}
+
+- (UIView *)sectionHeader:(NSString *)title subtitle:(NSString *)subtitle {
+    UIView *v = [[UIView alloc] init];
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    [v.heightAnchor constraintEqualToConstant:52].active = YES;
+
+    UIView *bar = [[UIView alloc] init];
+    bar.backgroundColor = [UIColor systemIndigoColor];
+    bar.layer.cornerRadius = 2.5;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [v addSubview:bar];
+
+    UILabel *t = [[UILabel alloc] init];
+    t.text = title;
+    t.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
+    t.textColor = [UIColor labelColor];
+    t.translatesAutoresizingMaskIntoConstraints = NO;
+    [v addSubview:t];
+
+    UILabel *s = [[UILabel alloc] init];
+    s.text = subtitle;
+    s.font = [UIFont systemFontOfSize:12];
+    s.textColor = [UIColor secondaryLabelColor];
+    s.translatesAutoresizingMaskIntoConstraints = NO;
+    [v addSubview:s];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [bar.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
+        [bar.topAnchor constraintEqualToAnchor:v.topAnchor constant:5],
+        [bar.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-5],
+        [bar.widthAnchor constraintEqualToConstant:5],
+        [t.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:14],
+        [t.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+        [t.topAnchor constraintEqualToAnchor:v.topAnchor constant:2],
+        [s.leadingAnchor constraintEqualToAnchor:t.leadingAnchor],
+        [s.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+        [s.topAnchor constraintEqualToAnchor:t.bottomAnchor constant:2],
+    ]];
+    return v;
+}
+
+- (UIView *)inlineHeader:(NSString *)title actionTitle:(NSString *)actionTitle action:(SEL)action {
+    UIView *v = [[UIView alloc] init];
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    [v.heightAnchor constraintEqualToConstant:34].active = YES;
+
+    UILabel *l = [[UILabel alloc] init];
+    l.text = title;
+    l.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+    l.textColor = [UIColor secondaryLabelColor];
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    [v addSubview:l];
+
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:actionTitle forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    b.tintColor = [UIColor systemIndigoColor];
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [v addSubview:b];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [l.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:2],
+        [l.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+        [b.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+        [b.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+        [b.leadingAnchor constraintGreaterThanOrEqualToAnchor:l.trailingAnchor constant:8],
+    ]];
+    return v;
+}
+
+- (UIView *)typeSelector {
+    UIView *wrap = [[UIView alloc] init];
+    wrap.translatesAutoresizingMaskIntoConstraints = NO;
+    [wrap.heightAnchor constraintEqualToConstant:72].active = YES;
+
+    UIStackView *row = [[UIStackView alloc] init];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.spacing = 8;
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [wrap addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:wrap.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:wrap.bottomAnchor],
+    ]];
+
+    _typeButtons = [NSMutableArray array];
+    for (NSInteger i = 0; i < 4; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.tag = i;
+        b.layer.cornerRadius = 16;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        b.layer.borderWidth = 1;
+        b.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addTarget:self action:@selector(typePillTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+        UIImageView *icon = [[UIImageView alloc] init];
+        icon.image = [UIImage systemImageNamed:CACHSTypeIcon(i)];
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        icon.tintColor = [UIColor systemIndigoColor];
+        icon.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:icon];
+
+        UILabel *lab = [[UILabel alloc] init];
+        lab.text = kCACHSTypes[i];
+        lab.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        lab.textColor = [UIColor labelColor];
+        lab.textAlignment = NSTextAlignmentCenter;
+        lab.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:lab];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [icon.topAnchor constraintEqualToAnchor:b.topAnchor constant:12],
+            [icon.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [icon.widthAnchor constraintEqualToConstant:22],
+            [icon.heightAnchor constraintEqualToConstant:22],
+            [lab.topAnchor constraintEqualToAnchor:icon.bottomAnchor constant:5],
+            [lab.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:2],
+            [lab.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-2],
+        ]];
+        [row addArrangedSubview:b];
+        [_typeButtons addObject:b];
+    }
+    return wrap;
+}
+
+- (void)refreshTypePills {
+    for (UIButton *b in _typeButtons) {
+        BOOL on = (b.tag == _typeSeg.selectedSegmentIndex);
+        b.backgroundColor = on ? [UIColor systemIndigoColor] : [UIColor secondarySystemGroupedBackgroundColor];
+        b.layer.borderColor = (on ? [UIColor systemIndigoColor].CGColor : [UIColor separatorColor].CGColor);
+        b.layer.shadowColor = on ? [UIColor systemIndigoColor].CGColor : [UIColor clearColor].CGColor;
+        b.layer.shadowOpacity = on ? 0.18 : 0.0;
+        b.layer.shadowRadius = on ? 7.0 : 0.0;
+        b.layer.shadowOffset = CGSizeMake(0, 3);
+        b.transform = on ? CGAffineTransformMakeScale(1.03, 1.03) : CGAffineTransformIdentity;
+        for (UIView *v in b.subviews) {
+            if ([v isKindOfClass:[UIImageView class]]) ((UIImageView *)v).tintColor = on ? [UIColor whiteColor] : [UIColor systemIndigoColor];
+            if ([v isKindOfClass:[UILabel class]]) ((UILabel *)v).textColor = on ? [UIColor whiteColor] : [UIColor labelColor];
+        }
+    }
+}
+
+- (void)typePillTapped:(UIButton *)b {
+    _typeSeg.selectedSegmentIndex = b.tag;
+    [self typeChanged];
+}
+
+- (void)nameChanged { [self updatePreview]; }
+- (void)dateChanged { [self updatePreview]; }
+
+- (void)updatePreview {
+    if (!_previewCard || !_typeSeg) return;
+    NSInteger typeIdx = _typeSeg.selectedSegmentIndex;
+    BOOL exam = (typeIdx == 2);
+    UIColor *bg = CACHSThemeSwatch(_selectedTheme);
+    UIColor *text = CACHSPreviewTextColor(bg);
+    _previewCard.backgroundColor = bg;
+    _previewName.textColor = text;
+    _previewDate.textColor = [text colorWithAlphaComponent:0.78];
+    _previewDays.textColor = text;
+    _previewIcon.tintColor = text;
+    _previewIcon.image = [UIImage systemImageNamed:CACHSTypeIcon(typeIdx)];
+
+    NSString *tag = _selectedTag.length ? _selectedTag : kCACHSTypes[typeIdx];
+    UIColor *tagColor = CACHSColorForTag(tag);
+    _previewTag.text = tag;
+    _previewTag.backgroundColor = tagColor;
+    _previewTag.textColor = CACHSColorLuminance(tagColor) > 0.62 ? [UIColor blackColor] : [UIColor whiteColor];
+
+    NSString *name = [_nameField.text stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    _previewName.text = name.length ? name : @"新的纪念日";
+
+    NSDate *pd = exam ? _dateTimePicker.date : _picker.date;
+    NSDateFormatter *show = [[NSDateFormatter alloc] init];
+    show.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    show.dateFormat = exam ? @"yyyy年M月d日 HH:mm" : @"yyyy年M月d日";
+    _previewDate.text = pd ? [show stringFromDate:pd] : @"选择日期";
+
+    NSMutableDictionary *tmp = [@{ @"name": _previewName.text,
+                                   @"type": kCACHSTypes[typeIdx],
+                                   @"tag": tag,
+                                   @"date": pd ? [CACHSDayFmt() stringFromDate:pd] : @"",
+                                   @"yearly": @(_yearlySwitch.isOn) } mutableCopy];
+    if (exam && _endPicker) tmp[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:_endPicker.date];
+    NSInteger days = CACHSDays(tmp);
+    if (days == NSIntegerMax) _previewDays.text = @"—";
+    else if (days <= 0) _previewDays.text = @"就是今天";
+    else _previewDays.text = [NSString stringWithFormat:@"%ld 天", (long)days];
 }
 
 #pragma mark - 0.9.377 考试精确时间 / 多场次
@@ -1198,7 +1636,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     for (NSString *name in _tagNames) {
         CGSize sz = CACHSRibbonSize(name);
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(x, 2, sz.width, sz.height + 6);
+        b.frame = CGRectMake(x, 7, sz.width + 8, sz.height + 8);
         b.tag = [_tagNames indexOfObject:name];
         b.accessibilityIdentifier = name;
         b.layer.cornerRadius = 7.0;
@@ -1232,9 +1670,9 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         [b addTarget:self action:@selector(tagTapped:) forControlEvents:UIControlEventTouchUpInside];
         [_tagScroll addSubview:b];
         [_tagButtons addObject:b];
-        x += sz.width + 8.0;
+        x += sz.width + 16.0;
     }
-    _tagScroll.contentSize = CGSizeMake(x, 34);
+    _tagScroll.contentSize = CGSizeMake(x, 46);
     [self refreshTagSelection];
 }
 
@@ -1254,6 +1692,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         UILabel *check = (UILabel *)[b viewWithTag:999];
         check.hidden = !on;
     }
+    [self updatePreview];
 }
 
 - (void)tagTapped:(UIButton *)b {
@@ -1319,8 +1758,12 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     for (UIButton *b in _themeButtons) {
         BOOL on = (b.tag == _selectedTheme);
         b.layer.borderWidth = on ? 3.0 : 1.0;
-        b.layer.borderColor = (on ? [UIColor systemBlueColor] : [UIColor separatorColor]).CGColor;
+        b.layer.borderColor = (on ? [UIColor systemIndigoColor] : [UIColor separatorColor]).CGColor;
+        b.transform = on ? CGAffineTransformMakeScale(1.06, 1.06) : CGAffineTransformIdentity;
+        UILabel *check = (UILabel *)[b viewWithTag:1000];
+        check.hidden = !on;
     }
+    [self updatePreview];
 }
 
 - (void)opacityChanged {
@@ -1455,6 +1898,8 @@ static NSString *CACHSMeridiemString(NSDate *d) {
             [self refreshTagSelection];
         }
     }
+    [self refreshTypePills];
+    [self updatePreview];
 }
 
 - (void)remindChanged {
@@ -1466,9 +1911,9 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 #pragma mark 小工具
 
 - (UILabel *)label:(NSString *)text {
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 100, 20)];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 100, 22)];
     l.text = text;
-    l.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+    l.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     l.textColor = [UIColor secondaryLabelColor];
     return l;
 }
@@ -1483,25 +1928,30 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 }
 
 - (UITextField *)field:(NSString *)value placeholder:(NSString *)ph {
-    UITextField *f = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 100, 46)];
+    UITextField *f = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 100, 50)];
     f.text = value;
     f.placeholder = ph;
-    f.font = [UIFont systemFontOfSize:16];
+    f.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    f.textColor = [UIColor labelColor];
     f.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    f.layer.cornerRadius = 12.0;
+    f.layer.cornerRadius = 14.0;
     f.layer.cornerCurve = kCACornerCurveContinuous;
-    f.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 46)];
+    f.layer.borderWidth = 0.5;
+    f.layer.borderColor = [UIColor separatorColor].CGColor;
+    f.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 50)];
     f.leftViewMode = UITextFieldViewModeAlways;
     f.clearButtonMode = UITextFieldViewModeWhileEditing;
-    [f.heightAnchor constraintEqualToConstant:46].active = YES;
+    [f.heightAnchor constraintEqualToConstant:50].active = YES;
     return f;
 }
 
 - (UIView *)rowWithTitle:(NSString *)title control:(UIView *)control {
-    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 46)];
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 50)];
     row.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    row.layer.cornerRadius = 12.0;
+    row.layer.cornerRadius = 14.0;
     row.layer.cornerCurve = kCACornerCurveContinuous;
+    row.layer.borderWidth = 0.5;
+    row.layer.borderColor = [UIColor separatorColor].CGColor;
 
     UILabel *l = [[UILabel alloc] init];
     l.text = title;
@@ -1517,7 +1967,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         [control.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-14],
         [control.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
         [control.leadingAnchor constraintGreaterThanOrEqualToAnchor:l.trailingAnchor constant:8],
-        [row.heightAnchor constraintEqualToConstant:46],
+        [row.heightAnchor constraintEqualToConstant:50],
     ]];
     return row;
 }
@@ -1829,6 +2279,9 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
 
 @end
 
+@interface CACHolidayPopupSettingsController : PSListController
+@end
+
 @interface CACHolidayManager : UITableViewController
 @property (nonatomic, copy) void (^onClose)(void);
 @end
@@ -1889,21 +2342,36 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
     [self.navigationController pushViewController:f animated:YES];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    if (section == 1) return 1;
     return _items.count + (_items.count == 0 ? 1 : 0);
 }
 
 - (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section == 1) return 58.0;
     return _items.count ? 82.0 : 60.0;
 }
 
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)section {
+    if (section == 1) return @"弹窗主题、背景、稍后提醒时长与备注显示设置已收纳到这里。";
     return _items.count ? @"左滑可「修改」或「删除」。改动即时生效，气泡下次打开就能看到。" : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section == 1) {
+        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                                    reuseIdentifier:nil];
+        c.textLabel.text = @"纪念日弹窗";
+        c.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        c.detailTextLabel.text = @"主题 · 背景 · 稍后提醒 · 备注显示";
+        c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        c.imageView.image = [UIImage systemImageNamed:@"rectangle.inset.filled.and.person.filled"];
+        c.imageView.tintColor = [UIColor systemIndigoColor];
+        return c;
+    }
     if (_items.count == 0) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                                     reuseIdentifier:nil];
@@ -1947,13 +2415,18 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 1) {
+        CACHolidayPopupSettingsController *p = [[CACHolidayPopupSettingsController alloc] init];
+        [self.navigationController pushViewController:p animated:YES];
+        return;
+    }
     if (_items.count == 0) return;
     [self editRow:ip.row];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
 trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
-    if (_items.count == 0) return nil;
+    if (ip.section != 0 || _items.count == 0) return nil;
 
     UIContextualAction *edit =
         [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
@@ -1983,6 +2456,88 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
         [UISwipeActionsConfiguration configurationWithActions:@[del, edit]];
     cfg.performsFirstActionWithFullSwipe = NO;
     return cfg;
+}
+
+@end
+
+#pragma mark - 纪念日弹窗设置（从快捷时间胶囊收纳）
+
+@implementation CACHolidayPopupSettingsController
+
+static PSSpecifier *CACHSPopupList(id target, NSString *label, NSString *key,
+                                   id def, NSArray *titles, NSArray *values) {
+    PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
+                                                     target:target
+                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        get:@selector(readPreferenceValue:)
+                                                     detail:NSClassFromString(@"PSListItemsController")
+                                                       cell:2
+                                                        edit:nil];
+    [sp setProperty:key forKey:@"key"];
+    [sp setProperty:kCACHoliDomain forKey:@"defaults"];
+    [sp setProperty:def forKey:@"default"];
+    [sp setProperty:titles forKey:@"validTitles"];
+    [sp setProperty:values forKey:@"validValues"];
+    [sp setProperty:titles forKey:@"Titles"];
+    [sp setProperty:values forKey:@"Values"];
+    [sp setProperty:kCACHoliNotify forKey:@"PostNotification"];
+    return sp;
+}
+
+static PSSpecifier *CACHSPopupText(id target, NSString *label, NSString *key,
+                                   NSString *def, NSString *footer) {
+    PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
+                                                     target:target
+                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        get:@selector(readPreferenceValue:)
+                                                     detail:nil
+                                                       cell:4
+                                                        edit:nil];
+    [sp setProperty:key forKey:@"key"];
+    [sp setProperty:kCACHoliDomain forKey:@"defaults"];
+    [sp setProperty:def forKey:@"default"];
+    [sp setProperty:kCACHoliNotify forKey:@"PostNotification"];
+    [sp setProperty:footer forKey:@"footerText"];
+    [sp setProperty:@"UITextAutocapitalizationTypeNone" forKey:@"AutocapitalizationType"];
+    [sp setProperty:@"UITextAutocorrectionTypeNo" forKey:@"AutocorrectionType"];
+    return sp;
+}
+
+static PSSpecifier *CACHSPopupSwitch(id target, NSString *label, NSString *key, BOOL def) {
+    PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
+                                                     target:target
+                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        get:@selector(readPreferenceValue:)
+                                                     detail:nil
+                                                       cell:6
+                                                        edit:nil];
+    [sp setProperty:key forKey:@"key"];
+    [sp setProperty:kCACHoliDomain forKey:@"defaults"];
+    [sp setProperty:@(def) forKey:@"default"];
+    [sp setProperty:kCACHoliNotify forKey:@"PostNotification"];
+    return sp;
+}
+
+- (NSArray *)specifiers {
+    self.title = @"纪念日弹窗";
+    NSArray *items = @[
+        [PSSpecifier groupSpecifierWithName:@"主题与背景"],
+        CACHSPopupList(self, @"弹窗主题（独立于卡片详情）", @"CACPopupTheme", @-1,
+                       @[@"跟随类型颜色", @"深色", @"浅色", @"午夜蓝", @"霓虹", @"纸质", @"森林", @"樱花", @"液态"],
+                       @[@-1, @0, @1, @2, @3, @4, @5, @6, @7]),
+        CACHSPopupList(self, @"弹窗背景", @"CACPopupBgMode", @0,
+                       @[@"主题默认底色", @"自定义底色", @"自定义背景图"], @[@0, @1, @2]),
+        CACHSPopupList(self, @"弹窗默认底色", @"CACPopupBgColor", @"#101828",
+                       @[@"深空灰", @"午夜蓝", @"樱花粉", @"纸质米白", @"森林绿", @"霓虹黑", @"纯黑", @"纯白"],
+                       @[@"#101828", @"#1B2F52", @"#FFF0F5", @"#FBF7EF", @"#14342A", @"#0E1319", @"#000000", @"#FFFFFF"]),
+        CACHSPopupText(self, @"背景图路径", @"CACPopupBgImage", @"",
+                       @"选择「自定义背景图」后填图片绝对路径，例如 /var/mobile/Media/DCIM/100APPLE/IMG_0001.JPG。留空则回退到主题底色。"),
+        [PSSpecifier groupSpecifierWithName:@"提醒与展示"],
+        CACHSPopupList(self, @"稍后提醒时长", @"CACSnoozeMinutes", @10,
+                       @[@"5 分钟", @"10 分钟", @"30 分钟"], @[@5, @10, @30]),
+        CACHSPopupSwitch(self, @"弹窗显示备注", @"CACPopupShowNote", YES),
+    ];
+    return items;
 }
 
 @end
