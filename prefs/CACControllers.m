@@ -1290,9 +1290,11 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm createDirectoryAtPath:CACRecordDir withIntermediateDirectories:YES attributes:nil error:NULL];
     [fm setAttributes:@{ NSFilePosixPermissions : @0777 } ofItemAtPath:CACRecordDir error:NULL];
-    // 0.9.384：Filza 官方支持 filza://view/<path>；定位到最新的录音文件
-    // （Filza 会打开所在目录并高亮该文件），没有文件时再打开目录本身。
-    NSString *targetPath = CACRecordDir;
+
+    // 0.9.385：修复点击没反应 —— 最新录音文件名里带中文，旧代码
+    // [NSURL URLWithString:@"filza://view/.../主号-来电-...m4a"] 返回 nil，
+    // 于是 if (u) 不成立，静默什么都不做。这里必须做 percent 编码；
+    // 并依次尝试「最新文件 → 目录 → 解析符号链接后的真实路径」，全失败才弹窗。
     NSString *newest = nil;
     NSDate *bestDate = nil;
     NSArray *names = [fm contentsOfDirectoryAtPath:CACRecordDir error:NULL] ?: @[];
@@ -1306,25 +1308,52 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
             bestDate = m; newest = full;
         }
     }
-    if (newest.length) targetPath = newest;
-    NSURL *u = [NSURL URLWithString:[@"filza://view" stringByAppendingString:targetPath]];
+    NSString *realDir = [CACRecordDir stringByResolvingSymlinksInPath] ?: CACRecordDir;
+    NSString *realNewest = newest.length ? [newest stringByResolvingSymlinksInPath] : nil;
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    if (newest.length) [paths addObject:newest];
+    [paths addObject:CACRecordDir];
+    if (realNewest.length && ![paths containsObject:realNewest]) [paths addObject:realNewest];
+    if (realDir.length && ![paths containsObject:realDir]) [paths addObject:realDir];
+
+    NSCharacterSet *allow = [NSCharacterSet URLPathAllowedCharacterSet];
+    NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    for (NSString *p in paths) {
+        NSString *enc = [p stringByAddingPercentEncodingWithAllowedCharacters:allow];
+        if (!enc.length) continue;
+        NSURL *u = [NSURL URLWithString:[@"filza://view" stringByAppendingString:enc]];
+        if (u && ![urls containsObject:u]) [urls addObject:u];
+    }
+    if (urls.count == 0) { [self cacToast:@"录音目录不可用"]; return; }
+
     __weak typeof(self) ws = self;
-    @try {
-        if (u) {
-            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL success) {
-                if (success) return;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    UIPasteboard.generalPasteboard.string = CACRecordDir;
-                    UIAlertController *a = [UIAlertController
-                        alertControllerWithTitle:@"打不开 Filza"
-                                         message:[NSString stringWithFormat:@"请先安装 Filza，或手动前往录音目录（路径已复制）：\n%@", CACRecordDir]
-                                  preferredStyle:UIAlertControllerStyleAlert];
-                    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-                    [ws presentViewController:a animated:YES completion:nil];
-                });
-            }];
+    __block NSInteger attempt = 0;
+    __block void (^tryNext)(void) = nil;
+    tryNext = ^{
+        if (attempt >= (NSInteger)urls.count) {
+            tryNext = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIPasteboard.generalPasteboard.string = CACRecordDir;
+                UIAlertController *a = [UIAlertController
+                    alertControllerWithTitle:@"打不开 Filza"
+                                     message:[NSString stringWithFormat:@"请确认已安装 Filza；录音目录已复制到剪贴板：\n%@", CACRecordDir]
+                              preferredStyle:UIAlertControllerStyleAlert];
+                [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [ws presentViewController:a animated:YES completion:nil];
+            });
+            return;
         }
-    } @catch (NSException *e) {}
+        NSURL *u = urls[(NSUInteger)attempt++];
+        @try {
+            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL success) {
+                if (success) { tryNext = nil; return; }
+                dispatch_async(dispatch_get_main_queue(), ^{ if (tryNext) tryNext(); });
+            }];
+        } @catch (NSException *e) {
+            if (tryNext) tryNext();
+        }
+    };
+    dispatch_async(dispatch_get_main_queue(), ^{ if (tryNext) tryNext(); });
 }
 
 - (void)recShareAll:(PSSpecifier *)specifier {
@@ -4111,27 +4140,30 @@ static PSSpecifier *CACDIIntroSwitch(id target, NSString *label, NSString *key,
     return sp;
 }
 
-static PSSpecifier *CACDIIntroList(id target, NSString *label, NSString *key,
-                                   NSArray *titles, NSArray *values) {
+/// 0.9.385：通用选项按钮（替代 PSListItemsController，避免它在第三方 bundle 里
+/// prepareSpecifiersMetadata 转发崩溃）；点击后 push 自带的单选列表。
+static PSSpecifier *CACDIIntroChoice(id target, NSString *label, NSString *key,
+                                     NSArray *titles, NSArray *values, NSString *footer) {
     PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
                                                      target:target
-                                                        set:@selector(setPreferenceValue:specifier:)
+                                                        set:nil
                                                         get:@selector(readPreferenceValue:)
-                                                     detail:NSClassFromString(@"PSListItemsController")
-                                                       cell:2   // PSLinkListCell
+                                                     detail:nil
+                                                       cell:13   // PSButtonCell
                                                         edit:nil];
     [sp setProperty:key forKey:@"key"];
     [sp setProperty:@"com.zhuifeng.dateinfo" forKey:@"defaults"];
-    [sp setProperty:values.firstObject forKey:@"default"];
+    [sp setProperty:@(0) forKey:@"default"];
+    [sp setProperty:titles forKey:@"cacTitles"];
+    [sp setProperty:values forKey:@"cacValues"];
+    [sp setProperty:@"pickOption" forKey:@"action"];
     [sp setProperty:@"com.zhuifeng.dateinfo/Changed" forKey:@"PostNotification"];
-    [sp setProperty:titles forKey:@"validTitles"];
-    [sp setProperty:values forKey:@"validValues"];
-    [sp setProperty:titles forKey:@"Titles"];
-    [sp setProperty:values forKey:@"Values"];
+    if (footer.length) [sp setProperty:footer forKey:@"footerText"];
     return sp;
 }
 
-/// 0.9.379：文本输入 cell（个性名称）
+/// 0.9.379：文本输入 cell（个性名称）。注意 PSEditTextCell 是 8，不是 4
+/// （4 是 PSTitleValueCell，只能看不能改，这就是之前个性名称无法修改的原因）。
 static PSSpecifier *CACDIIntroText(id target, NSString *label, NSString *key,
                                    NSString *placeholder, NSString *footer) {
     PSSpecifier *sp = [PSSpecifier preferenceSpecifierNamed:label
@@ -4139,7 +4171,7 @@ static PSSpecifier *CACDIIntroText(id target, NSString *label, NSString *key,
                                                         set:@selector(setPreferenceValue:specifier:)
                                                         get:@selector(readPreferenceValue:)
                                                      detail:nil
-                                                       cell:4   // PSEditTextCell
+                                                       cell:8   // PSEditTextCell
                                                         edit:nil];
     [sp setProperty:key forKey:@"key"];
     [sp setProperty:@"com.zhuifeng.dateinfo" forKey:@"defaults"];
@@ -4149,6 +4181,180 @@ static PSSpecifier *CACDIIntroText(id target, NSString *label, NSString *key,
     if (footer.length) [sp setProperty:footer forKey:@"footerText"];
     return sp;
 }
+
+/// 0.9.385：自带单选列表（充电动画 / 触发方式等），读写 com.zhuifeng.dateinfo
+@interface CACDIPickController : UITableViewController
+@property (nonatomic, copy) NSString *prefKey;
+@property (nonatomic, copy) NSString *pageTitle;
+@property (nonatomic, copy) NSArray<NSString *> *titles;
+@property (nonatomic, copy) NSArray *values;
+@property (nonatomic, copy) NSString *footerNote;
+@end
+
+@implementation CACDIPickController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = self.pageTitle.length ? self.pageTitle : @"选择";
+    self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.tableView.rowHeight = 50.0;
+    if (self.footerNote.length) {
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, 60)];
+        l.text = self.footerNote;
+        l.numberOfLines = 0;
+        l.font = [UIFont systemFontOfSize:12];
+        l.textColor = [UIColor secondaryLabelColor];
+        l.textAlignment = NSTextAlignmentCenter;
+        l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        self.tableView.tableFooterView = l;
+    }
+}
+
+- (NSArray *)activeValues {
+    if (self.values.count == self.titles.count) return self.values;
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSUInteger i = 0; i < self.titles.count; i++) [a addObject:@(i)];
+    return a;
+}
+
+- (id)currentValue {
+    CFPreferencesAppSynchronize(CFSTR("com.zhuifeng.dateinfo"));
+    id v = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)self.prefKey,
+                                                           CFSTR("com.zhuifeng.dateinfo"));
+    return v;
+}
+
+- (NSInteger)rowForCurrentValue {
+    id cur = [self currentValue];
+    if (!cur) return NSNotFound;
+    NSArray *vals = [self activeValues];
+    for (NSUInteger i = 0; i < vals.count; i++) {
+        id v = vals[i];
+        if ([v respondsToSelector:@selector(integerValue)] && [cur respondsToSelector:@selector(integerValue)]) {
+            if ([v integerValue] == [cur integerValue]) return (NSInteger)i;
+        }
+        if ([v isKindOfClass:[NSString class]] && [cur isKindOfClass:[NSString class]] &&
+            [(NSString *)v isEqualToString:(NSString *)cur]) return (NSInteger)i;
+    }
+    return NSNotFound;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.titles.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *cid = @"cacdipick";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cid];
+    cell.textLabel.text = indexPath.row < (NSInteger)self.titles.count ? self.titles[indexPath.row] : @"";
+    cell.textLabel.font = [UIFont systemFontOfSize:16];
+    cell.textLabel.textColor = [UIColor labelColor];
+    cell.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    NSInteger cur = [self rowForCurrentValue];
+    cell.accessoryType = (cur == indexPath.row) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.tintColor = [UIColor systemIndigoColor];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSArray *vals = [self activeValues];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)vals.count) return;
+    id val = vals[indexPath.row];
+    @try {
+        CFPreferencesSetAppValue((__bridge CFStringRef)self.prefKey,
+                                 (__bridge CFPropertyListRef)(val ?: @0),
+                                 CFSTR("com.zhuifeng.dateinfo"));
+        CFPreferencesAppSynchronize(CFSTR("com.zhuifeng.dateinfo"));
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.zhuifeng.dateinfo/Changed"), NULL, NULL, true);
+    } @catch (NSException *e) {}
+    [self.navigationController popViewControllerAnimated:YES];
+}
+@end
+
+/// 0.9.385：注入条目的统一读写目标。第三方 DIRootListController 没有可靠的
+/// read/setPreferenceValue 实现（文本、选项都写不进去），这里自己读写 dateinfo 域。
+@interface CACDIPrefTarget : NSObject
+@property (nonatomic, weak) UIViewController *host;
+@property (nonatomic, weak) PSSpecifier *lastChoiceSpec;
++ (instancetype)shared;
+- (id)readPreferenceValue:(PSSpecifier *)specifier;
+- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier;
+- (void)pickOption;
+- (void)pickOption:(PSSpecifier *)specifier;
+@end
+
+@implementation CACDIPrefTarget
++ (instancetype)shared {
+    static CACDIPrefTarget *t = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ t = [[CACDIPrefTarget alloc] init]; });
+    return t;
+}
+- (id)readPreferenceValue:(PSSpecifier *)specifier {
+    // 记住最近一次被读取的「选项」条目：Preferences 某些版本调 action 时不带 specifier 参数
+    if ([[specifier propertyForKey:@"cacTitles"] isKindOfClass:[NSArray class]])
+        self.lastChoiceSpec = specifier;
+    NSString *key = [specifier propertyForKey:@"key"];
+    if (![key isKindOfClass:[NSString class]] || key.length == 0) return nil;
+    CFPreferencesAppSynchronize(CFSTR("com.zhuifeng.dateinfo"));
+    id v = (__bridge_transfer id)CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                           CFSTR("com.zhuifeng.dateinfo"));
+    if (v == nil) v = [specifier propertyForKey:@"default"];
+    return v ?: @0;
+}
+- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
+    NSString *key = [specifier propertyForKey:@"key"];
+    if (![key isKindOfClass:[NSString class]] || key.length == 0) return;
+    if (value == nil) value = @"";
+    @try {
+        CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                                 (__bridge CFPropertyListRef)value,
+                                 CFSTR("com.zhuifeng.dateinfo"));
+        CFPreferencesAppSynchronize(CFSTR("com.zhuifeng.dateinfo"));
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.zhuifeng.dateinfo/Changed"), NULL, NULL, true);
+    } @catch (NSException *e) {}
+}
+- (void)pickOption { [self pickOption:self.lastChoiceSpec]; }
+- (void)pickOption:(PSSpecifier *)specifier {
+    if (![specifier isKindOfClass:[PSSpecifier class]]) specifier = self.lastChoiceSpec;
+    if (![specifier isKindOfClass:[PSSpecifier class]]) return;
+    NSString *key = [specifier propertyForKey:@"key"];
+    NSArray *titles = [specifier propertyForKey:@"cacTitles"];
+    NSArray *values = [specifier propertyForKey:@"cacValues"];
+    if (![titles isKindOfClass:[NSArray class]] || titles.count == 0) return;
+    CACDIPickController *vc = [[CACDIPickController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    vc.prefKey = key;
+    NSString *label = [specifier propertyForKey:@"label"];
+    if (![label isKindOfClass:[NSString class]] || label.length == 0) {
+        @try { label = [specifier valueForKey:@"name"]; } @catch (NSException *e) { label = nil; }
+    }
+    vc.pageTitle = label;
+    vc.titles = titles;
+    vc.values = [values isKindOfClass:[NSArray class]] ? values : nil;
+    vc.footerNote = [specifier propertyForKey:@"footerText"];
+    UIViewController *from = self.host;
+    if (!from) {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                if (w.isKeyWindow) { from = w.rootViewController; break; }
+            }
+            if (from) break;
+        }
+    }
+    UINavigationController *nav = from.navigationController;
+    if (nav) { [nav pushViewController:vc animated:YES]; return; }
+    if (from) {
+        UINavigationController *wrap = [[UINavigationController alloc] initWithRootViewController:vc];
+        [from presentViewController:wrap animated:YES completion:nil];
+    }
+}
+@end
 
 static Class CACDateInfoHostClass(void) {
     static Class host = Nil;
@@ -4215,28 +4421,33 @@ static Class CACDateInfoHostClass(void) {
                         }
                     }
 
+                    CACDIPrefTarget *tgt = [CACDIPrefTarget shared];
+                    tgt.host = (UIViewController *)_self;
                     NSArray *groupItems = @[
                         [PSSpecifier groupSpecifierWithName:@"上岛显示"],
-                        CACDIIntroSwitch(_self, @"胶囊气泡上岛（居中）", @"CACBubbleIslandEnabled", NO,
+                        CACDIIntroSwitch(tgt, @"胶囊气泡上岛（居中）", @"CACBubbleIslandEnabled", NO,
                                          @"开启后气泡居中显示在灵动岛下方，箭头指向岛中心。"),
-                        CACDIIntroList(_self, @"触发方式", @"CACBubbleTapMode",
-                                       @[@"单击显示", @"双击显示"], @[@0, @1]),
+                        CACDIIntroChoice(tgt, @"触发方式", @"CACBubbleTapMode",
+                                         @[@"单击显示", @"双击显示"], @[@0, @1],
+                                         @"选择气泡是单击显示还是双击显示。"),
                         // 0.9.379 个性名称：开关 + 输入，显示在时间卡片顶部
                         [PSSpecifier groupSpecifierWithName:@"个性名称"],
-                        CACDIIntroSwitch(_self, @"显示个性名称", @"CACNicknameEnabled", NO,
-                                         @"开启后在时间卡片顶部展示你填写的个性名称。"),
-                        CACDIIntroText(_self, @"个性名称", @"CACNicknameText",
-                                       @"例如：航哥的时光", @"填写后请打开「显示个性名称」开关。"),
+                        CACDIIntroSwitch(tgt, @"显示个性名称", @"CACNicknameEnabled", NO,
+                                         @"开启后在时间卡片顶部展示你填写的个性名称；关闭后顶部自动收起，其他内容向上排列。"),
+                        CACDIIntroText(tgt, @"个性名称", @"CACNicknameText",
+                                       @"例如：航哥的时光", @"点一下直接修改文字；填写后请打开「显示个性名称」开关。"),
                         // 0.9.380 充电信息：只在充电时显示，曲线换成小动画
                         [PSSpecifier groupSpecifierWithName:@"充电信息"],
-                        CACDIIntroSwitch(_self, @"显示充电信息", @"CACChargeInfoEnabled", YES,
+                        CACDIIntroSwitch(tgt, @"显示充电信息", @"CACChargeInfoEnabled", YES,
                                          @"仅在正在充电时显示：充电中（功率/电流）、预计充满时间与充电动画。"),
-                        CACDIIntroList(_self, @"充电动画", @"CACChargeAnimStyle",
-                                       @[@"闪电跳动", @"电池充能", @"流光穿梭"], @[@0, @1, @2]),
-                        // 0.9.379 万年历：点时间弹月历
+                        CACDIIntroChoice(tgt, @"充电动画", @"CACChargeAnimStyle",
+                                         @[@"闪电跳动", @"电池充能", @"流光穿梭", @"能量波纹", @"星光闪烁", @"彩虹脉冲"],
+                                         @[@0, @1, @2, @3, @4, @5],
+                                         @"点这里可以选择 6 种充电动画效果。"),
+                        // 0.9.379 万年历：点时间弹完整万年历
                         [PSSpecifier groupSpecifierWithName:@"万年历"],
-                        CACDIIntroSwitch(_self, @"点击时间弹万年历", @"CACCalendarEnabled", YES,
-                                         @"开启后点击时间卡片上的日期或时间，弹出公历+农历万年历。"),
+                        CACDIIntroSwitch(tgt, @"点击时间弹万年历", @"CACCalendarEnabled", YES,
+                                         @"开启后点击时间卡片上的日期或时间，弹出完整版万年历（公历/农历/黄历宜忌）。"),
                     ];
                     if (ins == NSNotFound) ins = clean.count;
                     [clean insertObjects:groupItems
@@ -4620,7 +4831,10 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
     for (NSString *d in CACRecordDirs()) {
         NSArray *all = [fm contentsOfDirectoryAtPath:d error:NULL] ?: @[];
         for (NSString *f in all) {
-            if ([[f pathExtension].lowercaseString isEqualToString:@"m4a"] && ![names containsObject:f])
+            // 0.9.385：与「查看录音文件 / 分享」保持一致，m4a/mp3/wav 都列出
+            NSString *ext = [f pathExtension].lowercaseString;
+            if (([ext isEqualToString:@"m4a"] || [ext isEqualToString:@"mp3"] ||
+                 [ext isEqualToString:@"wav"]) && ![names containsObject:f])
                 [names addObject:f];
         }
     }
@@ -5200,6 +5414,33 @@ static void CACRecListDone(CFNotificationCenterRef c, void *obs, CFStringRef nam
 @implementation CACCallRecord
 - (NSString *)cacPlistName { return @"CACCallRecord"; }
 - (void)recTabSortOrder { [self recTabSortOrder:nil]; }
+
+/// 0.9.385：PSButtonCell 的 action 在部分 Preferences 版本里没有派发，
+/// 这里在 didSelect 里直接兜底，保证「转到 Filza 目录 / 查看录音文件 / 分享」一定能点。
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    PSSpecifier *sp = nil;
+    @try { sp = [self specifierAtIndexPath:ip]; } @catch (NSException *e) { sp = nil; }
+    NSString *act = nil;
+    @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) { act = nil; }
+    if ([act isKindOfClass:[NSString class]] && act.length) {
+        if ([act isEqualToString:@"recOpenFilza"]) {
+            [tv deselectRowAtIndexPath:ip animated:YES];
+            [self recOpenFilza:sp];
+            return;
+        }
+        if ([act isEqualToString:@"recOpenFolder"]) {
+            [tv deselectRowAtIndexPath:ip animated:YES];
+            [self recOpenFolder:sp];
+            return;
+        }
+        if ([act isEqualToString:@"recShareAll"]) {
+            [tv deselectRowAtIndexPath:ip animated:YES];
+            [self recShareAll:sp];
+            return;
+        }
+    }
+    [super tableView:tv didSelectRowAtIndexPath:ip];
+}
 
 /// ★ v0.9.146：从纯文字弹窗升级为可播放 / 删除的录音列表
 - (void)recOpenFolder:(PSSpecifier *)specifier {

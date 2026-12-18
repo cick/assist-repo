@@ -315,6 +315,29 @@ static NSDateFormatter *CACHSDayFmt(void) {
     return f;
 }
 
+/// 考试区间滚动：每年重复时把起止日期一起滚到今年/明年，避免只滚开始日。
+static void CACHSRollExamRange(NSDate *d, NSDate *rangeEnd, BOOL yearly,
+                               NSDate **outS, NSDate **outE) {
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSDate *s0 = [cal startOfDayForDate:d];
+    NSDate *e0 = [cal startOfDayForDate:rangeEnd];
+    if (yearly && s0 && e0) {
+        NSDateComponents *sc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:s0];
+        NSDateComponents *ec = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:e0];
+        NSInteger baseY = sc.year;
+        for (NSInteger add = 0; add < 100; add++) {
+            sc.year = baseY + add;
+            ec.year = baseY + add;
+            NSDate *ss = [cal dateFromComponents:sc];
+            NSDate *ee = [cal dateFromComponents:ec];
+            if (ss && ee && [ee compare:today] != NSOrderedAscending) { s0 = ss; e0 = ee; break; }
+        }
+    }
+    if (outS) *outS = s0;
+    if (outE) *outE = e0;
+}
+
 static NSInteger CACHSDays(NSDictionary *h) {
     NSDate *d = [CACHSDayFmt() dateFromString:h[@"date"] ?: @""];
     if (!d) return NSIntegerMax;
@@ -323,17 +346,26 @@ static NSInteger CACHSDays(NSDictionary *h) {
     NSString *type = [h[@"type"] isKindOfClass:[NSString class]] ? h[@"type"] : @"";
     NSString *re = [h[@"rangeEnd"] isKindOfClass:[NSString class]] ? h[@"rangeEnd"] : nil;
     NSDate *rangeEnd = re.length ? [CACHSDayFmt() dateFromString:re] : nil;
-    if ([type isEqualToString:@"考试"] && rangeEnd) {
-        NSDate *s0 = [cal startOfDayForDate:d];
-        NSDate *e0 = [cal startOfDayForDate:rangeEnd];
-        if ([today compare:s0] != NSOrderedAscending && [today compare:e0] != NSOrderedDescending) {
-            return 0;                       // 考试进行中
+    BOOL yearly = [h[@"yearly"] boolValue];
+
+    if ([type isEqualToString:kCACHSTypeExam] && rangeEnd) {
+        NSDate *s0 = nil, *e0 = nil;
+        CACHSRollExamRange(d, rangeEnd, yearly, &s0, &e0);
+        if (s0 && [today compare:s0] == NSOrderedAscending) {
+            return (NSInteger)([s0 timeIntervalSinceDate:today] / 86400.0 + 0.5);
+        }
+        if (e0 && [today compare:e0] != NSOrderedDescending) {
+            return 0;                       // 考试进行中（含开始/结束当天）
+        }
+        if (e0) {
+            NSInteger passed = (NSInteger)([today timeIntervalSinceDate:e0] / 86400.0 + 0.5);
+            return -(passed > 0 ? passed : 1);
         }
     }
 
     NSDateComponents *c = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay)
                                  fromDate:d];
-    if ([h[@"yearly"] boolValue]) {
+    if (yearly) {
         NSInteger y = [cal component:NSCalendarUnitYear fromDate:today];
         c.year = y;
         NSDate *cand = [cal dateFromComponents:c];
@@ -344,6 +376,10 @@ static NSInteger CACHSDays(NSDictionary *h) {
         d = cand;
     }
     NSDate *dd = [cal startOfDayForDate:d];
+    if ([dd compare:today] == NSOrderedAscending) {
+        NSInteger passed = (NSInteger)([today timeIntervalSinceDate:dd] / 86400.0 + 0.5);
+        return -(passed > 0 ? passed : 1);
+    }
     return (NSInteger)([dd timeIntervalSinceDate:today] / 86400.0 + 0.5);
 }
 
@@ -363,9 +399,14 @@ static NSString *CACHSSubtitle(NSDictionary *h) {
 
     NSInteger days = CACHSDays(h);
     NSString *tail = nil;
+    BOOL exam = [h[@"type"] isKindOfClass:[NSString class]] &&
+                [h[@"type"] isEqualToString:kCACHSTypeExam];
     if (days == NSIntegerMax) tail = @"日期无效";
-    else if (days <= 0) tail = @"就是今天";
-    else tail = [NSString stringWithFormat:@"%ld 天后", (long)days];
+    else if (days == 0) tail = @"就是今天";
+    else if (days < 0) {
+        tail = exam ? [NSString stringWithFormat:@"已结束 %ld 天", (long)-days]
+                    : [NSString stringWithFormat:@"已过去 %ld 天", (long)-days];
+    } else tail = [NSString stringWithFormat:@"%ld 天后", (long)days];
 
     NSString *note = [h[@"note"] isKindOfClass:[NSString class]] ? h[@"note"] : @"";
     if (note.length) return [NSString stringWithFormat:@"%@ · %@ · %@", ds, tail, note];
@@ -832,19 +873,11 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave
                                                       target:self
                                                       action:@selector(save)];
-    if (cur) {
-        self.navigationItem.leftBarButtonItem =
-            [[UIBarButtonItem alloc] initWithTitle:@"删除"
-                                             style:UIBarButtonItemStylePlain
-                                            target:self
-                                            action:@selector(remove)];
-        self.navigationItem.leftBarButtonItem.tintColor = [UIColor systemRedColor];
-    } else {
-        self.navigationItem.leftBarButtonItem =
-            [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
-                                                          target:self
-                                                          action:@selector(cancel)];
-    }
+    // 0.9.385：编辑页左上角统一为「取消」；删除只走列表左滑，避免误删。
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+                                                      target:self
+                                                      action:@selector(cancel)];
 
     UIScrollView *sv = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     _scroll = sv;
@@ -1646,7 +1679,8 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     if (exam && _endPicker) tmp[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:_endPicker.date];
     NSInteger days = CACHSDays(tmp);
     if (days == NSIntegerMax) _previewDays.text = @"—";
-    else if (days <= 0) _previewDays.text = @"就是今天";
+    else if (days == 0) _previewDays.text = @"就是今天";
+    else if (days < 0) _previewDays.text = [NSString stringWithFormat:@"已过 %ld 天", (long)-days];
     else _previewDays.text = [NSString stringWithFormat:@"%ld 天", (long)days];
 }
 
@@ -2164,7 +2198,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     _dateRow.hidden = exam;              // 考试用「考试时间」精确选择器
     _dateTimeRow.hidden = !exam;
     _examSection.hidden = !exam;
-    _yearlySwitch.enabled = !exam;       // 考试不按每年重复
+    _yearlySwitch.enabled = YES;         // 0.9.385：考试也可以设置每年重复
 
     // 新建时，切到考试自动把标签也切到「考试」
     if (self.index < 0) {
@@ -2317,7 +2351,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         if ([endD compare:baseD] == NSOrderedAscending) endD = baseD;
         d[@"rangeEnd"] = [CACHSDayFmt() stringFromDate:endD];
         d[@"rangeEveryDay"] = @(_rangeSwitch.isOn);
-        d[@"yearly"] = @NO;
+        // 0.9.385：保留「每年重复」开关的值，不再强制关闭
     }
 
     NSString *note = [_noteView.text stringByTrimmingCharactersInSet:
@@ -2534,8 +2568,10 @@ static void CACHSCountdown(NSDictionary *h, NSString **outKicker, NSString **out
     NSDate *end = re.length ? [CACHSDayFmt() dateFromString:re] : nil;
 
     if (d && [type isEqualToString:kCACHSTypeExam] && end) {
-        NSDate *s0 = [cal startOfDayForDate:d];
-        NSDate *e0 = [cal startOfDayForDate:end];
+        NSDate *s0 = nil, *e0 = nil;
+        CACHSRollExamRange(d, end, [h[@"yearly"] boolValue], &s0, &e0);
+        if (!s0) s0 = [cal startOfDayForDate:d];
+        if (!e0) e0 = [cal startOfDayForDate:end];
         NSInteger total = (NSInteger)llround([e0 timeIntervalSinceDate:s0] / 86400.0) + 1;
         if (total < 1) total = 1;
         if ([today compare:s0] == NSOrderedAscending) {
