@@ -2460,6 +2460,18 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
 
 @end
 
+#pragma mark - 0.9.383：从设置页直接弹出纪念日管理（绕开 PSListController 壳页）
+
+void CACHolidayPresentManager(UIViewController *from) {
+    if (!from) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CACHolidayManager *m = [[CACHolidayManager alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:m];
+        nav.modalPresentationStyle = UIModalPresentationPageSheet;
+        [from presentViewController:nav animated:YES completion:nil];
+    });
+}
+
 #pragma mark - 纪念日弹窗设置（从快捷时间胶囊收纳）
 
 @implementation CACHolidayPopupSettingsController
@@ -2557,8 +2569,11 @@ static PSSpecifier *CACHSPopupSwitch(id target, NSString *label, NSString *key, 
 }
 
 - (NSArray *)specifiers {
-    // 壳体页面：不放任何 cell（真正的界面在 modal 里）
-    return @[];
+    // 壳体页面：不放任何可点 cell，但必须返回合法 PSSpecifier，
+    // 返回空数组会让 PSListController 的 prepareSpecifiersMetadata 抛异常闪退。
+    PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"纪念日 / 考试"];
+    [g setProperty:@"管理页会自动弹出，关闭后返回设置。" forKey:@"footerText"];
+    return @[g];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
