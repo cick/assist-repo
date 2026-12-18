@@ -121,15 +121,15 @@ Description: 仿「电话助手」状态栏与图标模块的越狱插件，仅�
  ━━━━━━━━  声明  ━━━━━━━━
  本插件为逆向学习产物，请于 24 小时内自行删除，请勿用于商业用途。
 Architecture: iphoneos-arm64
-Version: 0.9.384
-Installed-Size: 12492
+Version: 0.9.385
+Installed-Size: 12544
 Icon: https://cick.github.io/assist-repo/icons/com.dev.callassiststatusbar.png
 Depiction: https://cick.github.io/assist-repo/depictions/com.dev.callassiststatusbar.html
 SileoDepiction: https://cick.github.io/assist-repo/depictions/com.dev.callassiststatusbar.sileo.json
-Filename: debs/com.dev.callassiststatusbar_0.9.384_iphoneos-arm64.deb
-Size: 2023676
-MD5sum: 57eac28f78568128b99b3bae25ad763d
-SHA256: e65484f3fba07d5fd4799d0ebef0fd8d62dbd4e25224d39876e2b417eb3ed310
+Filename: debs/com.dev.callassiststatusbar_0.9.385_iphoneos-arm64.deb
+Size: 2036344
+MD5sum: bd89b3d8c62057a1667b346d516ddd9e
+SHA256: 62089b3caa25cb214a74d4f1952e310356f898e03f30c88187e599c39ec204a5
 
 Package: com.dev.dingtalkassistant
 Name: 钉钉助手

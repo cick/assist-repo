@@ -32,6 +32,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -55,6 +56,10 @@ static BOOL gCACBXInstalled = NO;
 static NSInteger gCACBXDumpCount = 0;
 static __weak UIView *gCACBXBubble = nil;
 static __weak UIWindow *gCACBXHostWindow = nil;   // ★ 0.9.362：气泡收起后仍能弹面板
+static UIWindowLevel const kCACBXPanelWindowLevel  = 2100.0;
+static UIWindowLevel const kCACBXDetailWindowLevel = 2200.0;
+static UIWindow          *gCACBXDetailWin = nil;
+static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail 取 windowScene
 
 #pragma mark - 基础设施
 
@@ -172,10 +177,10 @@ static NSString *CACBXOilProvince(void) {
 #pragma mark - 0.9.379 新开关
 /// 充电信息总开关；0.9.380 起只在正在充电时显示，曲线改为充电动画
 static BOOL CACBXChargeOn(void)   { return CACBXBoolPref(@"CACChargeInfoEnabled", YES); }
-/// 0.9.380：充电动画样式 0=闪电跳动 1=电池充能 2=流光穿梭
+/// 0.9.385：充电动画样式 0=闪电跳动 1=电池充能 2=流光穿梭 3=能量波纹 4=星光闪烁 5=彩虹脉冲
 static NSInteger CACBXChargeAnimStyle(void) {
     NSInteger s = (NSInteger)CACBXFloatPref(@"CACChargeAnimStyle", 0.0);
-    return (s >= 0 && s <= 2) ? s : 0;
+    return (s >= 0 && s <= 5) ? s : 0;
 }
 /// 个性名称：开关 + 文本，开启后在时间行上方展示
 static BOOL CACBXNicknameOn(void){ return CACBXBoolPref(@"CACNicknameEnabled", NO); }
@@ -396,40 +401,183 @@ static UIView *CACBXChargeBoltView(CGFloat size, UIColor *color) {
         return;
     }
 
-    // style == 2：三点流光
-    UIView *track = [[UIView alloc] initWithFrame:CGRectMake(2, (H - 9) / 2.0, 50, 9)];
-    track.layer.borderWidth = 1.0;
-    track.layer.borderColor = [main colorWithAlphaComponent:0.55].CGColor;
-    track.layer.cornerRadius = 4.5;
-    track.backgroundColor = [main colorWithAlphaComponent:0.08];
-    [self addSubview:track];
+    if (_style == 2) {
+        // style == 2：三点流光
+        UIView *track = [[UIView alloc] initWithFrame:CGRectMake(2, (H - 9) / 2.0, 50, 9)];
+        track.layer.borderWidth = 1.0;
+        track.layer.borderColor = [main colorWithAlphaComponent:0.55].CGColor;
+        track.layer.cornerRadius = 4.5;
+        track.backgroundColor = [main colorWithAlphaComponent:0.08];
+        [self addSubview:track];
 
-    for (NSInteger i = 0; i < 3; i++) {
-        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(4, (H - 6) / 2.0, 6, 6)];
-        dot.backgroundColor = (i == 1 && colored) ? [UIColor systemBlueColor] : main;
-        dot.layer.cornerRadius = 3.0;
-        [self insertSubview:dot aboveSubview:track];
+        for (NSInteger i = 0; i < 3; i++) {
+            UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(4, (H - 6) / 2.0, 6, 6)];
+            dot.backgroundColor = (i == 1 && colored) ? [UIColor systemBlueColor] : main;
+            dot.layer.cornerRadius = 3.0;
+            [self insertSubview:dot aboveSubview:track];
 
-        CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
-        move.values = @[@5.0f, @19.0f, @34.0f, @46.0f, @34.0f, @19.0f, @5.0f];
-        move.duration = 1.8;
-        move.repeatCount = HUGE_VALF;
-        move.beginTime = CACurrentMediaTime() + i * 0.22;
-        move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [dot.layer addAnimation:move forKey:@"cacFlowX"];
+            CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
+            move.values = @[@5.0f, @19.0f, @34.0f, @46.0f, @34.0f, @19.0f, @5.0f];
+            move.duration = 1.8;
+            move.repeatCount = HUGE_VALF;
+            move.beginTime = CACurrentMediaTime() + i * 0.22;
+            move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [dot.layer addAnimation:move forKey:@"cacFlowX"];
 
-        CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        glow.fromValue = @0.35f;
-        glow.toValue = @1.0f;
-        glow.duration = 0.9;
-        glow.autoreverses = YES;
-        glow.repeatCount = HUGE_VALF;
-        [dot.layer addAnimation:glow forKey:@"cacFlowGlow"];
+            CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            glow.fromValue = @0.35f;
+            glow.toValue = @1.0f;
+            glow.duration = 0.9;
+            glow.autoreverses = YES;
+            glow.repeatCount = HUGE_VALF;
+            [dot.layer addAnimation:glow forKey:@"cacFlowGlow"];
+        }
+
+        UIView *bolt = CACBXChargeBoltView(17, warm);
+        bolt.frame = CGRectMake(58, (H - 17) / 2.0, 17, 17);
+        [self addSubview:bolt];
+        return;
     }
 
+    if (_style == 3) {
+        // style == 3：能量波纹 —— 中心闪电 + 三圈向外扩散的波纹
+        CGFloat cx = 20.0;
+        CGFloat cy = H / 2.0;
+        UIColor *waveColor = colored ? [UIColor systemTealColor] : [UIColor secondaryLabelColor];
+        for (NSInteger i = 0; i < 3; i++) {
+            UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(cx - 8, cy - 8, 16, 16)];
+            ring.backgroundColor = [UIColor clearColor];
+            ring.layer.borderWidth = 1.4;
+            ring.layer.borderColor = waveColor.CGColor;
+            ring.layer.cornerRadius = 8.0;
+            [self addSubview:ring];
+
+            CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            scale.fromValue = @0.45f;
+            scale.toValue = @2.35f;
+            scale.duration = 2.1;
+            scale.repeatCount = HUGE_VALF;
+            scale.beginTime = CACurrentMediaTime() + i * 0.7;
+            scale.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [ring.layer addAnimation:scale forKey:@"cacWaveScale"];
+
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @0.85f;
+            fade.toValue = @0.0f;
+            fade.duration = 2.1;
+            fade.repeatCount = HUGE_VALF;
+            fade.beginTime = CACurrentMediaTime() + i * 0.7;
+            fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [ring.layer addAnimation:fade forKey:@"cacWaveFade"];
+        }
+        UIView *bolt = CACBXChargeBoltView(16, warm);
+        bolt.frame = CGRectMake(cx - 8, cy - 8, 16, 16);
+        [self addSubview:bolt];
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.fromValue = @0.82f;
+        pulse.toValue = @1.12f;
+        pulse.duration = 0.7;
+        pulse.autoreverses = YES;
+        pulse.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:pulse forKey:@"cacWaveBolt"];
+
+        UIView *bolt2 = CACBXChargeBoltView(15, main);
+        bolt2.frame = CGRectMake(50, cy - 7.5, 15, 15);
+        [self addSubview:bolt2];
+        CABasicAnimation *blink = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        blink.fromValue = @0.35f;
+        blink.toValue = @1.0f;
+        blink.duration = 0.8;
+        blink.autoreverses = YES;
+        blink.repeatCount = HUGE_VALF;
+        [bolt2.layer addAnimation:blink forKey:@"cacWaveBolt2"];
+        return;
+    }
+
+    if (_style == 4) {
+        // style == 4：星光闪烁 —— 多颗星芒错落闪烁
+        NSArray *xs = @[@6.0, @20.0, @35.0, @50.0, @63.0];
+        NSArray *ys = @[@0.30, @0.68, @0.28, @0.66, @0.36];
+        NSArray *sizes = @[@12.0, @10.0, @14.0, @10.0, @12.0];
+        NSArray *colors = colored ? @[[UIColor systemYellowColor], [UIColor systemOrangeColor],
+                                      [UIColor systemYellowColor], [UIColor systemPinkColor],
+                                      [UIColor systemYellowColor]]
+                                  : @[[UIColor secondaryLabelColor]];
+        for (NSInteger i = 0; i < xs.count; i++) {
+            CGFloat sz = [sizes[i] doubleValue];
+            UILabel *star = [[UILabel alloc] initWithFrame:CGRectMake([xs[i] doubleValue], H * [ys[i] doubleValue] - sz / 2.0, sz, sz)];
+            star.text = @"✦";
+            star.font = [UIFont systemFontOfSize:sz - 1];
+            star.textAlignment = NSTextAlignmentCenter;
+            star.textColor = colors[i % colors.count];
+            [self addSubview:star];
+
+            CAKeyframeAnimation *tw = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+            tw.values = @[@0.35f, @1.18f, @0.55f, @0.9f, @0.35f];
+            tw.keyTimes = @[@0.0f, @0.25f, @0.5f, @0.75f, @1.0f];
+            tw.duration = 1.7 + (i % 3) * 0.25;
+            tw.repeatCount = HUGE_VALF;
+            tw.beginTime = CACurrentMediaTime() + i * 0.23;
+            [star.layer addAnimation:tw forKey:@"cacStarTwinkle"];
+
+            CABasicAnimation *rot = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            rot.fromValue = @(-0.35f);
+            rot.toValue = @(0.35f);
+            rot.duration = 1.1 + (i % 2) * 0.3;
+            rot.autoreverses = YES;
+            rot.repeatCount = HUGE_VALF;
+            [star.layer addAnimation:rot forKey:@"cacStarRotate"];
+        }
+        UIView *bolt = CACBXChargeBoltView(13, warm);
+        bolt.frame = CGRectMake(33, (H - 13) / 2.0, 13, 13);
+        [self addSubview:bolt];
+        return;
+    }
+
+    // style == 5：彩虹脉冲 —— 彩虹渐变条 + 高光扫过
+    CAGradientLayer *rainbow = [CAGradientLayer layer];
+    rainbow.frame = CGRectMake(2, (H - 10) / 2.0, 54, 10);
+    rainbow.cornerRadius = 5.0;
+    rainbow.startPoint = CGPointMake(0, 0.5);
+    rainbow.endPoint = CGPointMake(1, 0.5);
+    rainbow.colors = colored
+        ? @[(id)[UIColor systemRedColor].CGColor, (id)[UIColor systemOrangeColor].CGColor,
+            (id)[UIColor systemYellowColor].CGColor, (id)[UIColor systemGreenColor].CGColor,
+            (id)[UIColor systemTealColor].CGColor, (id)[UIColor systemBlueColor].CGColor,
+            (id)[UIColor systemPurpleColor].CGColor]
+        : @[(id)[UIColor secondaryLabelColor].CGColor, (id)[UIColor tertiaryLabelColor].CGColor,
+            (id)[UIColor secondaryLabelColor].CGColor];
+    [self.layer addSublayer:rainbow];
+    CABasicAnimation *breathe = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    breathe.fromValue = @0.45f;
+    breathe.toValue = @1.0f;
+    breathe.duration = 0.95;
+    breathe.autoreverses = YES;
+    breathe.repeatCount = HUGE_VALF;
+    [rainbow addAnimation:breathe forKey:@"cacRainbowBreathe"];
+
+    UIView *shine = [[UIView alloc] initWithFrame:CGRectMake(0, (H - 10) / 2.0, 12, 10)];
+    shine.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
+    shine.layer.cornerRadius = 5.0;
+    [self addSubview:shine];
+    CAKeyframeAnimation *sweep = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
+    sweep.values = @[@2.0f, @56.0f, @56.0f, @2.0f];
+    sweep.keyTimes = @[@0.0f, @0.45f, @0.55f, @1.0f];
+    sweep.duration = 1.9;
+    sweep.repeatCount = HUGE_VALF;
+    sweep.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [shine.layer addAnimation:sweep forKey:@"cacRainbowSweep"];
+
     UIView *bolt = CACBXChargeBoltView(17, warm);
-    bolt.frame = CGRectMake(58, (H - 17) / 2.0, 17, 17);
+    bolt.frame = CGRectMake(60, (H - 17) / 2.0, 17, 17);
     [self addSubview:bolt];
+    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    pulse.fromValue = @0.85f;
+    pulse.toValue = @1.15f;
+    pulse.duration = 0.62;
+    pulse.autoreverses = YES;
+    pulse.repeatCount = HUGE_VALF;
+    [bolt.layer addAnimation:pulse forKey:@"cacRainbowBolt"];
 }
 @end
 
@@ -971,6 +1119,9 @@ static UIImage *CACBXBGImage(NSInteger idx) {
     return img;
 }
 
+static UIWindow *gCACBXMapWin = nil;
+static NSTimer  *gCACBXMapTimer = nil;
+
 static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *host) {
     NSString *addr = [address stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (addr.length == 0) return;
@@ -982,6 +1133,39 @@ static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *h
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择导航地图"
                                                                    message:addr
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+    // 关键（0.9.385）：面板窗口 2100 / 详情窗口 2200 都比普通 key window 高，且面板视图是直接加在窗口上的
+    //   （zPosition=100000）；在 key window 或面板 rootVC 上弹 ActionSheet 会被面板/气泡盖住 → 看不见也点不到。
+    //   统一用层级最高的独立窗口承载地图选择弹窗。
+    UIWindowScene *scene = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if ([sc isKindOfClass:[UIWindowScene class]] &&
+            sc.activationState == UISceneActivationStateForegroundActive) {
+            scene = (UIWindowScene *)sc;
+            break;
+        }
+    }
+    if (!scene) scene = gCACBXPanelWin.windowScene;
+    if (!scene && host) scene = host.view.window.windowScene;
+    UIViewController *presenter = nil;
+    if (scene) {
+        if (!gCACBXMapWin || gCACBXMapWin.windowScene != scene) {
+            gCACBXMapWin = [[UIWindow alloc] initWithWindowScene:scene];
+            gCACBXMapWin.windowLevel = kCACBXDetailWindowLevel + 20.0;   // 2220：压过详情 2200 / 面板 2100 / 气泡 2001
+            gCACBXMapWin.backgroundColor = [UIColor clearColor];
+            UIViewController *rvc = [[UIViewController alloc] init];
+            rvc.view.backgroundColor = [UIColor clearColor];
+            gCACBXMapWin.rootViewController = rvc;
+        }
+        gCACBXMapWin.frame = scene.coordinateSpace.bounds;
+        gCACBXMapWin.hidden = NO;
+        gCACBXMapWin.userInteractionEnabled = YES;
+        presenter = gCACBXMapWin.rootViewController;
+    } else {
+        presenter = host;
+    }
+    if (!presenter) return;
+
+    __block BOOL keepAlive = NO;
     NSArray *rows = @[
         @[ @"高德地图", [NSString stringWithFormat:@"iosamap://path?sourceApplication=Assit&dname=%@&dev=0&t=0", dq] ],
         @[ @"百度地图", [NSString stringWithFormat:@"baidumap://map/geocoder?address=%@&src=ios.assit", q] ],
@@ -999,36 +1183,48 @@ static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *h
             [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
                 if (ok) return;
                 UIPasteboard.generalPasteboard.string = addr;
+                keepAlive = YES;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    UIAlertController *a = [UIAlertController
-                        alertControllerWithTitle:@"未安装对应地图"
-                                         message:[NSString stringWithFormat:@"已复制地址：%@", addr]
-                                  preferredStyle:UIAlertControllerStyleAlert];
-                    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-                    [host presentViewController:a animated:YES completion:nil];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{
+                        UIAlertController *a = [UIAlertController
+                            alertControllerWithTitle:@"未安装对应地图"
+                                             message:[NSString stringWithFormat:@"已复制地址：%@", addr]
+                                      preferredStyle:UIAlertControllerStyleAlert];
+                        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                        [presenter presentViewController:a animated:YES completion:nil];
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{ keepAlive = NO; });
+                    });
                 });
             }];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    // 胶囊里没有 PresentationController 的宿主 VC 时用可见窗口根控制器
-    UIViewController *presenter = host;
-    if (!presenter) {
-        UIWindow *key = nil;
-        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
-            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-                if (w.isKeyWindow) { key = w; break; }
-            }
-            if (key) break;
-        }
-        presenter = key.rootViewController;
-    }
-    if (!presenter) return;
     sheet.popoverPresentationController.sourceView = presenter.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),
                                                                  CGRectGetMidY(presenter.view.bounds), 1, 1);
     [presenter presentViewController:sheet animated:YES completion:nil];
+
+    // 弹窗关闭后自动隐藏透明窗口，避免一直拦截触摸
+    if (gCACBXMapWin && presenter == gCACBXMapWin.rootViewController) {
+        [gCACBXMapTimer invalidate];
+        __weak UIViewController *wp = presenter;
+        __block NSInteger idleTicks = 0;
+        gCACBXMapTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
+            if (wp.presentedViewController == nil && !keepAlive) {
+                idleTicks++;
+                if (idleTicks >= 2) {
+                    [t invalidate];
+                    gCACBXMapWin.hidden = YES;
+                    gCACBXMapWin.userInteractionEnabled = NO;
+                    gCACBXMapTimer = nil;
+                }
+            } else {
+                idleTicks = 0;
+            }
+        }];
+    }
 }
 
 static NSString *CACBXTagOf(NSDictionary *h) {
@@ -1080,6 +1276,28 @@ static NSDate *CACBXStartOfDay(NSDate *d) {
 
 /// 解析节日日期并按「每年重复」滚到下一次，返回天数（已排序用）
 /// ★ 考试且设了 rangeEnd：区间内 → 0（就是今天，红字）；区间前 → 到开始日天数
+static void CACBXRollExamRange(NSDate *d, NSDate *rangeEnd, BOOL yearly,
+                               NSDate **outS, NSDate **outE) {
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSDate *s0 = [cal startOfDayForDate:d];
+    NSDate *e0 = [cal startOfDayForDate:rangeEnd];
+    if (yearly && s0 && e0) {
+        NSDateComponents *sc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:s0];
+        NSDateComponents *ec = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:e0];
+        NSInteger baseY = sc.year;
+        for (NSInteger add = 0; add < 100; add++) {
+            sc.year = baseY + add;
+            ec.year = baseY + add;
+            NSDate *ss = [cal dateFromComponents:sc];
+            NSDate *ee = [cal dateFromComponents:ec];
+            if (ss && ee && [ee compare:today] != NSOrderedAscending) { s0 = ss; e0 = ee; break; }
+        }
+    }
+    if (outS) *outS = s0;
+    if (outE) *outE = e0;
+}
+
 static NSInteger CACBXHolidayDays(NSDictionary *h, NSDate **outDate) {
     NSString *s = h[@"date"];
     NSDate *d = [CACBXDayFmt() dateFromString:s ?: @""];
@@ -1095,11 +1313,20 @@ static NSInteger CACBXHolidayDays(NSDictionary *h, NSDate **outDate) {
     NSString *re = [h[@"rangeEnd"] isKindOfClass:[NSString class]] ? h[@"rangeEnd"] : nil;
     NSDate *rangeEnd = re.length ? [CACBXDayFmt() dateFromString:re] : nil;
     if ([type isEqualToString:@"考试"] && rangeEnd) {
-        NSDate *s0 = CACBXStartOfDay(d);
-        NSDate *e0 = CACBXStartOfDay(rangeEnd);
-        if ([today compare:s0] != NSOrderedAscending && [today compare:e0] != NSOrderedDescending) {
+        NSDate *s0 = nil, *e0 = nil;
+        CACBXRollExamRange(d, rangeEnd, yearly, &s0, &e0);
+        if (s0 && [today compare:s0] == NSOrderedAscending) {
+            if (outDate) *outDate = s0;
+            return (NSInteger)([s0 timeIntervalSinceDate:today] / 86400.0 + 0.5);
+        }
+        if (e0 && [today compare:e0] != NSOrderedDescending) {
             if (outDate) *outDate = today;
             return 0;                       // 考试进行中 = 今天
+        }
+        if (e0) {
+            if (outDate) *outDate = e0;
+            NSInteger passed = (NSInteger)([today timeIntervalSinceDate:e0] / 86400.0 + 0.5);
+            return -(passed > 0 ? passed : 1);
         }
     }
 
@@ -1114,14 +1341,14 @@ static NSInteger CACBXHolidayDays(NSDictionary *h, NSDate **outDate) {
             cand = [cal dateFromComponents:c];
         }
         d = cand;
-    } else if ([d compare:today] == NSOrderedAscending) {
-        if (outDate) *outDate = d;
+    }
+    NSDate *dd = CACBXStartOfDay(d);
+    if ([dd compare:today] == NSOrderedAscending) {
+        if (outDate) *outDate = dd;
         // ★ 0.9.363：返回真实的「已过天数」（负数），正计时条目要用到。
-        NSInteger passed = (NSInteger)([today timeIntervalSinceDate:CACBXStartOfDay(d)] / 86400.0 + 0.5);
+        NSInteger passed = (NSInteger)([today timeIntervalSinceDate:dd] / 86400.0 + 0.5);
         return -(passed > 0 ? passed : 1);
     }
-
-    NSDate *dd = CACBXStartOfDay(d);
     NSInteger days = (NSInteger)([dd timeIntervalSinceDate:today] / 86400.0 + 0.5);
     if (outDate) *outDate = dd;
     return days;
@@ -1543,10 +1770,6 @@ static void CACBXDecorateCardBackground(UIView *host, CACBXPanelStyle ps) {
 /// 之前面板 level=1000000 且详情复用它，远超系统/截屏能正常合成的层级，
 /// 真机出现「详情卡片被桌面图标穿透盖住」。现在收敛到合理区间：
 ///   详情 2200  >  面板 2100  >  气泡 DIOverlayWindow 2001  >  桌面图标(0)
-static UIWindowLevel const kCACBXPanelWindowLevel  = 2100.0;
-static UIWindowLevel const kCACBXDetailWindowLevel = 2200.0;
-static UIWindow          *gCACBXDetailWin = nil;
-static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail 取 windowScene
 
 @interface CACBXHolidayDetail : UIView
 + (void)presentEntry:(NSDictionary *)item inWindow:(UIWindow *)win;
@@ -1960,27 +2183,30 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     }
 
     // ---- 0.9.384 导航地址 + 一键导航
+    UIButton *navBtn = nil;
     NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
     if (addr.length) {
         CGFloat ny = afterDate + 5.0;
         UIButton *nav = [UIButton buttonWithType:UIButtonTypeSystem];
-        nav.frame = CGRectMake(18, ny, 78, 28);
+        nav.frame = CGRectMake(18, ny, 78, 30);
         [nav setImage:[UIImage systemImageNamed:@"location.fill"] forState:UIControlStateNormal];
         [nav setTitle:@" 导航" forState:UIControlStateNormal];
         nav.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         nav.tintColor = [UIColor whiteColor];
         nav.backgroundColor = [UIColor systemBlueColor];
-        nav.layer.cornerRadius = 14;
+        nav.layer.cornerRadius = 15;
         nav.layer.cornerCurve = kCACornerCurveContinuous;
+        nav.userInteractionEnabled = YES;
         [nav addTarget:self action:@selector(navTapped) forControlEvents:UIControlEventTouchUpInside];
         [host addSubview:nav];
-        UILabel *addrLab = [[UILabel alloc] initWithFrame:CGRectMake(18 + 86, ny, cardW - 18 - 86 - 18, 28)];
+        navBtn = nav;
+        UILabel *addrLab = [[UILabel alloc] initWithFrame:CGRectMake(18 + 86, ny, cardW - 18 - 86 - 18, 30)];
         addrLab.text = [NSString stringWithFormat:@"📍 %@", addr];
         addrLab.font = [UIFont systemFontOfSize:11.5];
         addrLab.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.65];
         addrLab.lineBreakMode = NSLineBreakByTruncatingTail;
         [host addSubview:addrLab];
-        afterDate = ny + 36.0;
+        afterDate = ny + 38.0;
     }
 
     UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, afterDate, cardW - 36, 0.5)];
@@ -2018,6 +2244,9 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     foot.font = [UIFont systemFontOfSize:10.5];
     foot.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.35];
     [host addSubview:foot];
+
+    // 0.9.385：导航按钮始终置于最上层，避免被后加的备注/底部提示遮挡
+    if (navBtn) [host bringSubviewToFront:navBtn];
 }
 
 + (void)renderPreviewToPath:(NSString *)path {
@@ -2045,10 +2274,11 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
     NSString *title = [h[@"name"] isKindOfClass:[NSString class]] ? h[@"name"] : @"";
     if (addr.length == 0) return;
-    // 先收详情，避免高亮窗口挡住地图选择 ActionSheet
+    CACBXLog(@"详情导航点击 addr=%@", addr);
+    // 先收详情，避免高亮窗口挡住地图选择 ActionSheet；
+    // CACBXOpenMap 会自己用最高层级的独立窗口承载弹窗（面板 2100 / 详情 2200 都比普通窗口高）。
     [self closeAnimated:NO];
-    UIViewController *p = (gCACBXPanelWin && !gCACBXPanelWin.hidden) ? gCACBXPanelWin.rootViewController : nil;
-    CACBXOpenMap(addr, title, p);
+    CACBXOpenMap(addr, title, nil);
 }
 
 - (void)close { [self closeAnimated:YES]; }
@@ -2202,7 +2432,7 @@ static NSString *CACBXFestival(NSDate *date) {
     return gf ?: lf;
 }
 
-@interface CACBXCalendarView : UIView
+@interface CACBXCalendarView : UIView <WKNavigationDelegate>
 @property (nonatomic, strong) NSDate *shownMonth;
 @property (nonatomic, strong) NSDate *selectedDate;
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -2230,7 +2460,7 @@ static NSString *CACBXFestival(NSDate *date) {
 
 - (void)buildShell {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((w - 320) / 2, (h - 452) / 2, 320, 452)];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((w - 320) / 2, (h - 500) / 2, 320, 500)];
     card.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.96];
     card.layer.cornerRadius = 20;
     card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -2303,12 +2533,24 @@ static NSString *CACBXFestival(NSDate *date) {
     [more addTarget:self action:@selector(moreTapped) forControlEvents:UIControlEventTouchUpInside];
     [info addSubview:more];
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 422, 288, 16)];
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 474, 288, 16)];
     hint.text = @"点日期查看当日信息 · 左右箭头切换月份";
     hint.font = [UIFont systemFontOfSize:10.5];
     hint.textColor = [UIColor colorWithWhite:1.0 alpha:0.4];
     hint.textAlignment = NSTextAlignmentCenter;
     [card addSubview:hint];
+
+    // 0.9.385：网页版完整万年历入口（黄历宜忌 / 农历 / 节气 / 吉神凶煞 等完整功能）
+    UIButton *web = [UIButton buttonWithType:UIButtonTypeSystem];
+    web.frame = CGRectMake(16, 422, 288, 42);
+    [web setTitle:@"🌐 网页版完整万年历（黄历宜忌）›" forState:UIControlStateNormal];
+    web.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [web setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    web.backgroundColor = [UIColor systemRedColor];
+    web.layer.cornerRadius = 12;
+    web.layer.cornerCurve = kCACornerCurveContinuous;
+    [web addTarget:self action:@selector(openWebCalendar) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:web];
 }
 
 - (void)renderGrid {
@@ -2543,6 +2785,138 @@ static NSString *CACBXFestival(NSDate *date) {
 }
 
 - (void)closeCal { [CACBXCalendarView dismiss]; }
+
+#pragma mark - 0.9.385 网页版完整万年历（内置 WKWebView）
+
+- (NSString *)webCalendarURLString {
+    NSDate *d = _selectedDate ?: [NSDate date];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:d];
+    return [NSString stringWithFormat:@"https://wannianrili.bmcx.com/%04ld-%02ld-%02ld__wannianrili/",
+            (long)dc.year, (long)dc.month, (long)dc.day];
+}
+
+- (void)openWebCalendar {
+    UIView *old = [self viewWithTag:7799];
+    if (old) { [old removeFromSuperview]; return; }
+    NSURL *url = [NSURL URLWithString:[self webCalendarURLString]];
+    if (!url) return;
+
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    UIView *ov = [[UIView alloc] initWithFrame:self.bounds];
+    ov.tag = 7799;
+    ov.backgroundColor = [UIColor colorWithWhite:0.06 alpha:1.0];
+    ov.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self addSubview:ov];
+
+    CGFloat top = self.safeAreaInsets.top;
+    if (top < 20.0) top = 44.0;
+    CGFloat barH = top + 44.0;
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, barH)];
+    bar.backgroundColor = [UIColor colorWithWhite:0.10 alpha:1.0];
+    [ov addSubview:bar];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, barH - 0.5, W, 0.5)];
+    line.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    [bar addSubview:line];
+
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    back.frame = CGRectMake(8, top, 70, 44);
+    [back setTitle:@"‹ 返回" forState:UIControlStateNormal];
+    back.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    [back setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [back addTarget:self action:@selector(closeWebCalendar) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:back];
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(78, top, W - 156, 44)];
+    title.text = @"完整万年历";
+    title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    title.textColor = [UIColor whiteColor];
+    title.textAlignment = NSTextAlignmentCenter;
+    [bar addSubview:title];
+
+    UIButton *refresh = [UIButton buttonWithType:UIButtonTypeSystem];
+    refresh.frame = CGRectMake(W - 134, top, 58, 44);
+    [refresh setTitle:@"刷新" forState:UIControlStateNormal];
+    refresh.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    [refresh setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [refresh addTarget:self action:@selector(refreshWebCalendar) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:refresh];
+
+    UIButton *safari = [UIButton buttonWithType:UIButtonTypeSystem];
+    safari.frame = CGRectMake(W - 72, top, 64, 44);
+    [safari setTitle:@"Safari" forState:UIControlStateNormal];
+    safari.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    [safari setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
+    [safari addTarget:self action:@selector(safariWebCalendar) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:safari];
+
+    WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    cfg.defaultWebpagePreferences.allowsContentJavaScript = YES;
+    WKWebView *wv = [[WKWebView alloc] initWithFrame:CGRectMake(0, barH, W, H - barH) configuration:cfg];
+    wv.tag = 7801;
+    wv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    wv.navigationDelegate = self;
+    wv.allowsBackForwardNavigationGestures = YES;
+    wv.opaque = NO;
+    wv.backgroundColor = [UIColor colorWithWhite:0.06 alpha:1.0];
+    wv.scrollView.backgroundColor = [UIColor colorWithWhite:0.06 alpha:1.0];
+    [ov addSubview:wv];
+
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc]
+                                     initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    spin.tag = 7800;
+    spin.color = [UIColor whiteColor];
+    spin.center = CGPointMake(W / 2.0, barH + (H - barH) / 2.0);
+    spin.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                            UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [spin startAnimating];
+    [ov addSubview:spin];
+
+    CACBXLog(@"打开网页万年历 %@", url.absoluteString);
+    [wv loadRequest:[NSURLRequest requestWithURL:url]];
+}
+
+- (void)closeWebCalendar {
+    UIView *ov = [self viewWithTag:7799];
+    if (!ov) return;
+    [ov removeFromSuperview];
+}
+
+- (void)refreshWebCalendar {
+    UIView *ov = [self viewWithTag:7799];
+    WKWebView *wv = (WKWebView *)[ov viewWithTag:7801];
+    if (![wv isKindOfClass:[WKWebView class]]) return;
+    UIActivityIndicatorView *spin = (UIActivityIndicatorView *)[ov viewWithTag:7800];
+    [spin startAnimating];
+    if (wv.URL) [wv reload];
+    else [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[self webCalendarURLString]]]];
+}
+
+- (void)safariWebCalendar {
+    NSURL *url = [NSURL URLWithString:[self webCalendarURLString]];
+    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    (void)webView; (void)navigation;
+    UIView *ov = [self viewWithTag:7799];
+    UIActivityIndicatorView *spin = (UIActivityIndicatorView *)[ov viewWithTag:7800];
+    [spin stopAnimating];
+}
+
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    (void)webView; (void)navigation; (void)error;
+    UIView *ov = [self viewWithTag:7799];
+    UIActivityIndicatorView *spin = (UIActivityIndicatorView *)[ov viewWithTag:7800];
+    [spin stopAnimating];
+}
+
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    (void)webView; (void)navigation; (void)error;
+    UIView *ov = [self viewWithTag:7799];
+    UIActivityIndicatorView *spin = (UIActivityIndicatorView *)[ov viewWithTag:7800];
+    [spin stopAnimating];
+}
 
 + (void)present {
     UIWindowScene *scene = nil;
@@ -2791,7 +3165,8 @@ static BOOL               gCACBXPanelOwnWin = NO;
         NSDictionary *h = item[@"h"];
         NSInteger days = [item[@"days"] integerValue];
         CGFloat rowH = [rowHs[i] doubleValue];
-        BOOL today = (days <= 0);
+        BOOL today = (days == 0);
+        BOOL past  = (days < 0);
 
         UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, y, cardW, rowH)];
         row.userInteractionEnabled = YES;
@@ -2898,8 +3273,9 @@ static BOOL               gCACBXPanelOwnWin = NO;
         UILabel *num = [[UILabel alloc] initWithFrame:CGRectMake(cardW - 86, 14, 70, 24)];
         num.textAlignment = NSTextAlignmentRight;
         num.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
-        num.textColor = today ? [UIColor systemRedColor] : tagColor;
-        num.text = today ? @"今天" : [NSString stringWithFormat:@"%ld", (long)days];
+        num.textColor = today ? [UIColor systemRedColor]
+                             : (past ? (ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.55]) : tagColor);
+        num.text = today ? @"今天" : [NSString stringWithFormat:@"%ld", (long)(past ? -days : days)];
         [row addSubview:num];
 
         if (!today) {
@@ -2907,7 +3283,7 @@ static BOOL               gCACBXPanelOwnWin = NO;
             unit.textAlignment = NSTextAlignmentRight;
             unit.font = [UIFont systemFontOfSize:10.5];
             unit.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.45];
-            unit.text = @"天后";
+            unit.text = past ? @"天前" : @"天后";
             [row addSubview:unit];
         }
 
@@ -4212,30 +4588,45 @@ static void CACBXApplyLayout(UIView *bubble) {
     // 节日行文字随偏好变化（设置里加/删节日后立刻反映；当天变红）
     CACBXRefreshHolidayRow(st);
 
-    // ---- 0.9.379 个性名称：时间卡片最顶部，把原生日期/时间行整体下移一行腾位置
+    // ---- 0.9.385 个性名称：顶部整块（日期/时间/节日胶囊/天气）统一下移 16pt，
+    //   名称放在原来日期那一行，不再挤在 y=1 被气泡顶部圆角/箭头裁掉。
+    //   关闭时整块回到原位，其他行自动上移（高度也少 16pt）。
     BOOL nickOn = !st.nicknameRow.hidden;
-    if (nickOn) {
-        st.nicknameRow.frame = CGRectMake(12, 1, 178, kCACBXRowH - 1);
-        CACBXMarkSet(st, st.nicknameRow);
+    CGFloat nickShift = nickOn ? (CGFloat)kCACBXRowH : 0.0;
+    CGFloat dateBaseY = 2.0;
+    {
         UIView *dl = CACBXValue(bubble, @"dateLabel");
-        UIView *tl = CACBXValue(bubble, @"timeLabel");
-        for (UIView *top in @[dl ?: [UIView new], tl ?: [UIView new]]) {
-            CACBXSyncBase(st, top);
-            NSNumber *ap = [st.applied objectForKey:top];
-            CGFloat baseY = top.frame.origin.y - (ap ? ap.doubleValue : 0.0);
-            CGFloat want = (baseY < sepY - 0.6) ? (CGFloat)kCACBXRowH : 0.0;
-            if (fabs(top.frame.origin.y - (baseY + want)) > 0.01) {
-                CGRect f = top.frame; f.origin.y = baseY + want; top.frame = f;
-            }
-            [st.applied setObject:@(want) forKey:top];
-            CACBXMarkSet(st, top);
+        if ([dl isKindOfClass:[UIView class]]) {
+            CACBXSyncBase(st, dl);
+            NSNumber *ap = [st.applied objectForKey:dl];
+            dateBaseY = dl.frame.origin.y - (ap ? ap.doubleValue : 0.0);
         }
+        for (UIView *s in [container.subviews copy]) {
+            if (s == st.nicknameRow || s == st.sunRow || s == st.dressRow ||
+                s == st.deviceRow || s == st.holidayRow || s == st.sepRow ||
+                s == st.oilTitleRow || s == st.oilPriceRow ||
+                s == st.chargePowerRow || s == st.chargeRemainRow || s == st.chargeCurveRow) continue;
+            CACBXSyncBase(st, s);
+            NSNumber *ap = [st.applied objectForKey:s];
+            CGFloat baseY = s.frame.origin.y - (ap ? ap.doubleValue : 0.0);
+            if (!(baseY < sepY - 0.6)) continue;      // 只处理分隔线以上的原生顶部块
+            CGFloat want = nickShift;
+            if (fabs(s.frame.origin.y - (baseY + want)) > 0.01) {
+                CGRect f = s.frame; f.origin.y = baseY + want; s.frame = f;
+            }
+            [st.applied setObject:@(want) forKey:s];
+            CACBXMarkSet(st, s);
+        }
+    }
+    if (nickOn) {
+        st.nicknameRow.frame = CGRectMake(12, dateBaseY, 178, kCACBXRowH - 1);
+        CACBXMarkSet(st, st.nicknameRow);
     }
 
     // ---- 顶部行块（三天预报上方）：日出日落 → 穿衣
     //   ★ 雨情行（weatherTrendLabel）不在这里排：原版会把它放进
     //     「天气块底 → 分隔线」之间那条空隙里，位置刚好在日出日落行上面。
-    CGFloat y = sepY - 4;
+    CGFloat y = sepY - 4 + nickShift;
     if (!st.sunRow.hidden) {
         st.sunRow.frame = CGRectMake(12, y, 178, kCACBXRowH - 1);
         CACBXMarkSet(st, st.sunRow);
@@ -4264,6 +4655,7 @@ static void CACBXApplyLayout(UIView *bubble) {
         CACBXSyncBase(st, s);
         NSNumber *ap = [st.applied objectForKey:s];
         CGFloat baseY = s.frame.origin.y - (ap ? ap.doubleValue : 0.0);
+        if (baseY < sepY - 0.6) continue;          // 顶部块已按昵称偏移处理
         CGFloat want  = 0;
 
         if (baseY >= sepY - 0.6) {

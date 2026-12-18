@@ -82,7 +82,7 @@ CallAssistStatusBar_FILES = src/Tweak.x \
                             src/CACBubbleExtra.m \
                             src/CACHolidayAlarm.m
 
-CallAssistStatusBar_FRAMEWORKS = UIKit CoreGraphics Foundation IOKit CoreLocation Contacts CoreTelephony AVFoundation AudioToolbox
+CallAssistStatusBar_FRAMEWORKS = UIKit CoreGraphics Foundation IOKit CoreLocation Contacts CoreTelephony AVFoundation AudioToolbox WebKit
 CallAssistStatusBar_LIBRARIES = sqlite3
 CallAssistStatusBar_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-nullability-completeness -Wno-undeclared-selector -DCAC_VERSION='"$(CAC_VERSION)"'
 
