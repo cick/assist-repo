@@ -1289,9 +1289,41 @@ static BOOL CACTrashFileViaDaemon(NSString *path) {
     (void)specifier;
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm createDirectoryAtPath:CACRecordDir withIntermediateDirectories:YES attributes:nil error:NULL];
-    NSURL *u = [NSURL URLWithString:[@"filza://" stringByAppendingString:CACRecordDir]];
+    [fm setAttributes:@{ NSFilePosixPermissions : @0777 } ofItemAtPath:CACRecordDir error:NULL];
+    // 0.9.384：Filza 官方支持 filza://view/<path>；定位到最新的录音文件
+    // （Filza 会打开所在目录并高亮该文件），没有文件时再打开目录本身。
+    NSString *targetPath = CACRecordDir;
+    NSString *newest = nil;
+    NSDate *bestDate = nil;
+    NSArray *names = [fm contentsOfDirectoryAtPath:CACRecordDir error:NULL] ?: @[];
+    for (NSString *n in names) {
+        if ([n hasPrefix:@"."]) continue;
+        NSString *full = [CACRecordDir stringByAppendingPathComponent:n];
+        NSDictionary *attr = [fm attributesOfItemAtPath:full error:NULL];
+        if (![attr[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+        NSDate *m = attr[NSFileModificationDate];
+        if (!bestDate || (m && [m compare:bestDate] == NSOrderedDescending)) {
+            bestDate = m; newest = full;
+        }
+    }
+    if (newest.length) targetPath = newest;
+    NSURL *u = [NSURL URLWithString:[@"filza://view" stringByAppendingString:targetPath]];
+    __weak typeof(self) ws = self;
     @try {
-        if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+        if (u) {
+            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL success) {
+                if (success) return;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIPasteboard.generalPasteboard.string = CACRecordDir;
+                    UIAlertController *a = [UIAlertController
+                        alertControllerWithTitle:@"打不开 Filza"
+                                         message:[NSString stringWithFormat:@"请先安装 Filza，或手动前往录音目录（路径已复制）：\n%@", CACRecordDir]
+                                  preferredStyle:UIAlertControllerStyleAlert];
+                    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                    [ws presentViewController:a animated:YES completion:nil];
+                });
+            }];
+        }
     } @catch (NSException *e) {}
 }
 
@@ -4210,7 +4242,9 @@ static Class CACDateInfoHostClass(void) {
                     [clean insertObjects:groupItems
                                atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(ins, groupItems.count)]];
 
-                    // 0.9.380：纪念日模块已从快捷时间胶囊移出，放到「状态栏和图标」页独立展示。
+                    // 0.9.384：过滤后的数组必须写回 _specifiers，否则表格仍按第三方
+                    // 原始 plist 渲染，纪念日两个菜单看起来「没移除」。
+                    @try { [_self setValue:clean forKey:@"specifiers"]; } @catch (NSException *e2) {}
                     CACDILog(@"已注入上岛/触发/充电/万年历条目 count=%lu", (unsigned long)clean.count);
                     sLastLoaded = loaded;
                     sInjected = clean;
