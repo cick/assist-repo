@@ -914,6 +914,123 @@ static UIColor *CACBXColorFromHex(NSString *hex, UIColor *fallback) {
                            alpha:1.0];
 }
 
+#pragma mark - 0.9.384 背景预设 / 闹钟 / 导航
+
+static BOOL CACBXAlarmOn(NSDictionary *h) {
+    return [h[@"remind"] boolValue] && [h[@"alarm"] boolValue];
+}
+
+static NSArray<NSArray<NSString *> *> *CACBXBGHexes(void) {
+    return @[ @[],
+              @[ @"FF6B6B", @"FF9E7A", @"FFC371" ],
+              @[ @"2E3192", @"1BFFFF", @"4FACFE" ],
+              @[ @"0F2027", @"2C5364", @"34A853" ],
+              @[ @"FF5F8F", @"FF99AC", @"FFC2D1" ],
+              @[ @"1A1B4B", @"5B2E91", @"C33764" ],
+              @[ @"FF512F", @"DD2476", @"FF8A00" ],
+              @[ @"00C9A7", @"4B6CB7", @"182848" ],
+              @[ @"F6D365", @"FDA085", @"F8B195" ] ];
+}
+
+static UIImage *CACBXBGImage(NSInteger idx) {
+    NSArray *hex = (idx >= 1 && idx < (NSInteger)CACBXBGHexes().count) ? CACBXBGHexes()[idx] : nil;
+    if (!hex.count) return nil;
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; });
+    NSString *key = [NSString stringWithFormat:@"bxbg-%ld", (long)idx];
+    UIImage *cached = [cache objectForKey:key];
+    if (cached) return cached;
+    CGSize sz = CGSizeMake(480, 260);
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = 2.0;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:sz format:fmt];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        NSArray *colors = @[ CACBXColorFromHex(hex[0], [UIColor blackColor]),
+                             CACBXColorFromHex(hex[1], [UIColor blackColor]),
+                             CACBXColorFromHex(hex.count > 2 ? hex[2] : hex[1], [UIColor blackColor]) ];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *cf = @[ (__bridge id)[colors[0] CGColor],
+                         (__bridge id)[colors[1] CGColor],
+                         (__bridge id)[colors[2] CGColor] ];
+        CGGradientRef grad = CGGradientCreateWithColors(space, (__bridge CFArrayRef)cf, NULL);
+        CGContextDrawLinearGradient(c, grad, CGPointMake(0, 0), CGPointMake(sz.width, sz.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(space);
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.16].CGColor);
+        CGContextFillEllipseInRect(c, CGRectMake(sz.width * 0.56, -40, 220, 220));
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.09].CGColor);
+        CGContextFillEllipseInRect(c, CGRectMake(-50, sz.height * 0.50, 190, 190));
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0.0 alpha:0.12].CGColor);
+        CGContextFillEllipseInRect(c, CGRectMake(sz.width * 0.35, sz.height * 0.55, 160, 160));
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0.0 alpha:0.18].CGColor);
+        CGContextFillRect(c, CGRectMake(0, sz.height * 0.62, sz.width, sz.height * 0.38));
+    }];
+    if (img) [cache setObject:img forKey:key];
+    return img;
+}
+
+static void CACBXOpenMap(NSString *address, NSString *title, UIViewController *host) {
+    NSString *addr = [address stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (addr.length == 0) return;
+    NSString *q = [addr stringByAddingPercentEncodingWithAllowedCharacters:
+                   [NSCharacterSet URLQueryAllowedCharacterSet]] ?: addr;
+    NSString *dest = title.length ? [title stringByAppendingFormat:@" %@", addr] : addr;
+    NSString *dq = [dest stringByAddingPercentEncodingWithAllowedCharacters:
+                    [NSCharacterSet URLQueryAllowedCharacterSet]] ?: q;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择导航地图"
+                                                                   message:addr
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *rows = @[
+        @[ @"高德地图", [NSString stringWithFormat:@"iosamap://path?sourceApplication=Assit&dname=%@&dev=0&t=0", dq] ],
+        @[ @"百度地图", [NSString stringWithFormat:@"baidumap://map/geocoder?address=%@&src=ios.assit", q] ],
+        @[ @"苹果地图", [NSString stringWithFormat:@"http://maps.apple.com/?q=%@", q] ],
+        @[ @"其他地图（复制地址）", @"" ],
+    ];
+    for (NSArray *row in rows) {
+        [sheet addAction:[UIAlertAction actionWithTitle:row[0] style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction *act) {
+            (void)act;
+            NSString *urlStr = row[1];
+            if (urlStr.length == 0) { UIPasteboard.generalPasteboard.string = addr; return; }
+            NSURL *u = [NSURL URLWithString:urlStr];
+            if (!u) return;
+            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
+                if (ok) return;
+                UIPasteboard.generalPasteboard.string = addr;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIAlertController *a = [UIAlertController
+                        alertControllerWithTitle:@"未安装对应地图"
+                                         message:[NSString stringWithFormat:@"已复制地址：%@", addr]
+                                  preferredStyle:UIAlertControllerStyleAlert];
+                    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                    [host presentViewController:a animated:YES completion:nil];
+                });
+            }];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    // 胶囊里没有 PresentationController 的宿主 VC 时用可见窗口根控制器
+    UIViewController *presenter = host;
+    if (!presenter) {
+        UIWindow *key = nil;
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                if (w.isKeyWindow) { key = w; break; }
+            }
+            if (key) break;
+        }
+        presenter = key.rootViewController;
+    }
+    if (!presenter) return;
+    sheet.popoverPresentationController.sourceView = presenter.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),
+                                                                 CGRectGetMidY(presenter.view.bounds), 1, 1);
+    [presenter presentViewController:sheet animated:YES completion:nil];
+}
+
 static NSString *CACBXTagOf(NSDictionary *h) {
     NSString *tag = [h[@"tag"] isKindOfClass:[NSString class]] ? h[@"tag"] : nil;
     if (tag.length) return tag;
@@ -1538,7 +1655,7 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
 
     CGFloat w = self.bounds.size.width, hgt = self.bounds.size.height;
     CGFloat cardW = MIN(320.0, w - 48.0);
-    CGFloat cardH = MIN(hgt - 150.0, 430.0);
+    CGFloat cardH = MIN(hgt - 120.0, 480.0);
 
     _dim = [[UIControl alloc] initWithFrame:self.bounds];
     _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.34];
@@ -1570,6 +1687,28 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
                  ? ((UIVisualEffectView *)card).contentView : card;
     CACBXDecorateCardBackground(host, ps);
 
+    // 0.9.384：预设背景图（编辑页选择后同步到胶囊详情）
+    NSInteger bgPreset = [h[@"bgPreset"] integerValue];
+    UIImage *bgImg = bgPreset > 0 ? CACBXBGImage(bgPreset) : nil;
+    if (bgImg) {
+        card.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.94];
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:host.bounds];
+        iv.image = bgImg;
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        iv.clipsToBounds = YES;
+        iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        iv.alpha = 0.92;
+        [host insertSubview:iv atIndex:0];
+        UIView *shade = [[UIView alloc] initWithFrame:host.bounds];
+        shade.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.18];
+        shade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [host insertSubview:shade aboveSubview:iv];
+        ps.text = [UIColor whiteColor];
+        ps.sub  = [UIColor colorWithWhite:1.0 alpha:0.78];
+        ps.weak = [UIColor colorWithWhite:1.0 alpha:0.62];
+        ps.sep  = [UIColor colorWithWhite:1.0 alpha:0.20];
+    }
+
     // ---- 顶部：彩带标签 + 关闭
     UIImage *rib = CACBXRibbonImage(tag, tagColor);
     UIImageView *ribView = [[UIImageView alloc] initWithImage:rib];
@@ -1582,6 +1721,21 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     typeLab.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
     typeLab.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.5];
     [host addSubview:typeLab];
+
+    // 0.9.384：闹钟提醒角标
+    BOOL alarmOn = CACBXAlarmOn(h);
+    if (alarmOn) {
+        UILabel *bell = [[UILabel alloc] initWithFrame:CGRectMake(cardW - 44 - 78, 18, 70, 22)];
+        bell.text = @"🔔 闹钟";
+        bell.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+        bell.textColor = [UIColor systemYellowColor];
+        bell.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.28];
+        bell.layer.cornerRadius = 11;
+        bell.layer.cornerCurve = kCACornerCurveContinuous;
+        bell.clipsToBounds = YES;
+        bell.textAlignment = NSTextAlignmentCenter;
+        [host addSubview:bell];
+    }
 
     UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
     x.frame = CGRectMake(cardW - 44, 12, 32, 32);
@@ -1611,42 +1765,115 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     name.lineBreakMode = NSLineBreakByTruncatingTail;
     [host addSubview:name];
 
-    // ---- 大数字
+    // ---- 大数字（0.9.384：改成真正的倒计时文案，不再显示「今天是第 N 天」）
     NSString *kicker = nil, *big = nil, *unit = nil;
-    if (isExam) {
-        NSDate *sd = date;
-        NSDate *ed = endDate;
-        NSInteger total = 1, idx = 1;
-        if (sd && ed) {
-            total = (NSInteger)llround([ed timeIntervalSinceDate:sd] / 86400.0) + 1;
+    BOOL todayFlag = NO;
+    {
+        NSCalendar *cal = [NSCalendar currentCalendar];
+        NSDate *todayStart = [cal startOfDayForDate:[NSDate date]];
+        if (isExam && date && endDate) {
+            NSDate *s0 = [cal startOfDayForDate:date];
+            NSDate *e0 = [cal startOfDayForDate:endDate];
+            NSInteger total = (NSInteger)llround([e0 timeIntervalSinceDate:s0] / 86400.0) + 1;
             if (total < 1) total = 1;
-            idx = (NSInteger)llround([sd timeIntervalSinceNow] / 86400.0);   // 负数 = 已开始
-            idx = (idx <= 0) ? (1 - idx) : 1;
-            if (idx < 1) idx = 1;
-            if (idx > total) idx = total;
+            if ([todayStart compare:s0] == NSOrderedAscending) {
+                NSInteger rem = (NSInteger)llround([s0 timeIntervalSinceDate:todayStart] / 86400.0);
+                kicker = @"距离开始还有";
+                big = [NSString stringWithFormat:@"%ld", (long)MAX(0, rem)];
+                unit = [NSString stringWithFormat:@"还有 %ld 天 · 共 %ld 天", (long)MAX(0, rem), (long)total];
+            } else if ([todayStart compare:e0] == NSOrderedDescending) {
+                NSInteger past = (NSInteger)llround([todayStart timeIntervalSinceDate:e0] / 86400.0);
+                kicker = @"已经结束";
+                big = [NSString stringWithFormat:@"%ld", (long)past];
+                unit = [NSString stringWithFormat:@"已结束 %ld 天", (long)past];
+            } else {
+                NSInteger rem = (NSInteger)llround([e0 timeIntervalSinceDate:todayStart] / 86400.0);
+                todayFlag = YES;
+                if (rem <= 0) {
+                    kicker = @"今天";
+                    big = @"最后一天";
+                    unit = [NSString stringWithFormat:@"考试进行中 · 共 %ld 天", (long)total];
+                } else {
+                    kicker = @"距离结束还有";
+                    big = [NSString stringWithFormat:@"%ld", (long)rem];
+                    unit = [NSString stringWithFormat:@"考试进行中 · 还剩 %ld 天 · 共 %ld 天", (long)rem, (long)total];
+                }
+            }
+        } else if (date) {
+            if (days < 0) {
+                kicker = @"已经过去";
+                big = [NSString stringWithFormat:@"%ld", (long)-days];
+                unit = [NSString stringWithFormat:@"已过去 %ld 天", (long)-days];
+            } else if (days == 0) {
+                todayFlag = YES;
+                kicker = @"就是";
+                big = @"今天";
+                NSInteger years = [[NSCalendar currentCalendar] components:NSCalendarUnitYear
+                                                                  fromDate:date toDate:[NSDate date]
+                                                                   options:0].year;
+                unit = years > 0 ? [NSString stringWithFormat:@"第 %ld 周年", (long)years] : @"就是今天";
+            } else {
+                // 精确到时间：填了时间/日期时间就额外算小时
+                NSDate *target = [cal startOfDayForDate:date];
+                NSString *dt = [h[@"dateTime"] isKindOfClass:[NSString class]] ? h[@"dateTime"] : nil;
+                NSString *tm = [h[@"time"] isKindOfClass:[NSString class]] ? h[@"time"] : nil;
+                if ([h[@"yearly"] boolValue]) {
+                    NSDateComponents *c = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:date];
+                    c.year = [cal component:NSCalendarUnitYear fromDate:todayStart];
+                    NSDate *cand = [cal dateFromComponents:c];
+                    if ([cand compare:todayStart] == NSOrderedAscending) {
+                        c.year += 1;
+                        cand = [cal dateFromComponents:c];
+                    }
+                    target = [cal startOfDayForDate:cand];
+                }
+                NSDateFormatter *hf = [[NSDateFormatter alloc] init];
+                hf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+                hf.dateFormat = @"HH:mm";
+                NSDate *timed = nil;
+                if (dt.length >= 16) {
+                    NSDateFormatter *ff = [[NSDateFormatter alloc] init];
+                    ff.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+                    ff.dateFormat = @"yyyy-MM-dd HH:mm";
+                    timed = [ff dateFromString:dt];
+                    if (timed && [h[@"yearly"] boolValue]) {
+                        NSDateComponents *c = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay|NSCalendarUnitHour|NSCalendarUnitMinute) fromDate:timed];
+                        c.year = [cal component:NSCalendarUnitYear fromDate:target];
+                        timed = [cal dateFromComponents:c];
+                        if ([timed compare:[NSDate date]] == NSOrderedAscending) {
+                            c.year += 1;
+                            timed = [cal dateFromComponents:c];
+                        }
+                    }
+                } else if (tm.length) {
+                    NSDate *t = [hf dateFromString:tm];
+                    if (t) {
+                        NSDateComponents *tc = [cal components:(NSCalendarUnitHour|NSCalendarUnitMinute) fromDate:t];
+                        NSDateComponents *dc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:target];
+                        dc.hour = tc.hour; dc.minute = tc.minute;
+                        timed = [cal dateFromComponents:dc];
+                    }
+                }
+                NSTimeInterval iv = timed ? [timed timeIntervalSinceNow] : [target timeIntervalSinceNow];
+                if (iv > 0) {
+                    NSInteger dd = (NSInteger)(iv / 86400.0);
+                    NSInteger hh = (NSInteger)((iv - dd * 86400.0) / 3600.0);
+                    if (dd <= 0 && hh <= 0) { dd = 1; hh = 0; }
+                    kicker = @"距离还有";
+                    big = [NSString stringWithFormat:@"%ld", (long)MAX(0, dd)];
+                    unit = hh > 0 ? [NSString stringWithFormat:@"还有 %ld 天 %ld 小时", (long)MAX(0, dd), (long)hh]
+                                  : [NSString stringWithFormat:@"还有 %ld 天", (long)MAX(0, dd)];
+                } else {
+                    kicker = @"距离还有";
+                    big = [NSString stringWithFormat:@"%ld", (long)days];
+                    unit = [NSString stringWithFormat:@"还有 %ld 天", (long)days];
+                }
+            }
+        } else {
+            kicker = @"日期";
+            big = @"—";
+            unit = @"未设置";
         }
-        kicker = @"今天是第";
-        big    = [NSString stringWithFormat:@"%ld", (long)idx];
-        unit   = [NSString stringWithFormat:@"/ 共 %ld 天 · 还剩 %ld 天",
-                  (long)total, (long)MAX(0, total - idx)];
-    } else if (days < 0) {
-        kicker = @"已经";
-        big    = [NSString stringWithFormat:@"%ld", (long)-days];
-        unit   = [NSString stringWithFormat:@"DAY +%ld", (long)-days];
-    } else if (days == 0) {
-        kicker = @"就是";
-        big    = @"今天";
-        NSInteger years = 0;
-        if (date) {
-            years = [[NSCalendar currentCalendar] components:NSCalendarUnitYear
-                                                    fromDate:date toDate:[NSDate date]
-                                                     options:0].year;
-        }
-        unit = years > 0 ? [NSString stringWithFormat:@"第 %ld 周年", (long)years] : @"就是今天";
-    } else {
-        kicker = @"距离";
-        big    = [NSString stringWithFormat:@"%ld", (long)days];
-        unit   = [NSString stringWithFormat:@"还有 %ld 天", (long)days];
     }
 
     UILabel *kick = [[UILabel alloc] initWithFrame:CGRectMake(18, 80, cardW - 36, 16)];
@@ -1656,8 +1883,9 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
     [host addSubview:kick];
 
     UIColor *accent = tagColor;
-    if (days == 0 && !isExam) accent = [UIColor systemRedColor];
+    if (todayFlag) accent = [UIColor systemRedColor];
     else if (days < 0 && !isExam) accent = [UIColor systemPinkColor];
+    if (bgImg) accent = [UIColor whiteColor];
 
     UILabel *num = [[UILabel alloc] initWithFrame:CGRectMake(18, 96, cardW - 36, 66)];
     num.text = big;
@@ -1731,6 +1959,30 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
         afterDate = ey + 2.0;
     }
 
+    // ---- 0.9.384 导航地址 + 一键导航
+    NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
+    if (addr.length) {
+        CGFloat ny = afterDate + 5.0;
+        UIButton *nav = [UIButton buttonWithType:UIButtonTypeSystem];
+        nav.frame = CGRectMake(18, ny, 78, 28);
+        [nav setImage:[UIImage systemImageNamed:@"location.fill"] forState:UIControlStateNormal];
+        [nav setTitle:@" 导航" forState:UIControlStateNormal];
+        nav.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        nav.tintColor = [UIColor whiteColor];
+        nav.backgroundColor = [UIColor systemBlueColor];
+        nav.layer.cornerRadius = 14;
+        nav.layer.cornerCurve = kCACornerCurveContinuous;
+        [nav addTarget:self action:@selector(navTapped) forControlEvents:UIControlEventTouchUpInside];
+        [host addSubview:nav];
+        UILabel *addrLab = [[UILabel alloc] initWithFrame:CGRectMake(18 + 86, ny, cardW - 18 - 86 - 18, 28)];
+        addrLab.text = [NSString stringWithFormat:@"📍 %@", addr];
+        addrLab.font = [UIFont systemFontOfSize:11.5];
+        addrLab.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.65];
+        addrLab.lineBreakMode = NSLineBreakByTruncatingTail;
+        [host addSubview:addrLab];
+        afterDate = ny + 36.0;
+    }
+
     UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(18, afterDate, cardW - 36, 0.5)];
     sep.backgroundColor = ps.sep ?: [UIColor colorWithWhite:1.0 alpha:0.12];
     [host addSubview:sep];
@@ -1743,7 +1995,7 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
 
     if (note.length == 0) {
         UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(18, noteTop, cardW - 36, 24)];
-        empty.text = @"没有备注（左滑「修改」可以补上）";
+        empty.text = @"没有备注，可在设置里点「编辑」补充";
         empty.font = [UIFont systemFontOfSize:13];
         empty.textColor = ps.sub ?: [UIColor colorWithWhite:1.0 alpha:0.7];
         [host addSubview:empty];
@@ -1762,7 +2014,7 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
 
     // ---- 底部：类型提示
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(18, cardH - 40, cardW - 36, 14)];
-    foot.text = [NSString stringWithFormat:@"%@ · 左滑「修改」可编辑", type.length ? type : @"纪念日"];
+    foot.text = [NSString stringWithFormat:@"%@ · 可在设置中修改或删除", type.length ? type : @"纪念日"];
     foot.font = [UIFont systemFontOfSize:10.5];
     foot.textColor = ps.weak ?: [UIColor colorWithWhite:1.0 alpha:0.35];
     [host addSubview:foot];
@@ -1788,6 +2040,17 @@ static UIWindow          *gCACBXPanelWin  = nil;  // 面板窗口，供 detail �
 }
 
 /// 详情的 × / 遮罩只关详情本身：面板保持原样，可继续点其他条目。
+- (void)navTapped {
+    NSDictionary *h = [_item[@"h"] isKindOfClass:[NSDictionary class]] ? _item[@"h"] : @{};
+    NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
+    NSString *title = [h[@"name"] isKindOfClass:[NSString class]] ? h[@"name"] : @"";
+    if (addr.length == 0) return;
+    // 先收详情，避免高亮窗口挡住地图选择 ActionSheet
+    [self closeAnimated:NO];
+    UIViewController *p = (gCACBXPanelWin && !gCACBXPanelWin.hidden) ? gCACBXPanelWin.rootViewController : nil;
+    CACBXOpenMap(addr, title, p);
+}
+
 - (void)close { [self closeAnimated:YES]; }
 
 - (void)closeAnimated:(BOOL)animated {
@@ -1846,10 +2109,107 @@ static NSString *CACBXLunarShort(NSDate *date) {
     return @"三十";
 }
 
+static NSString *CACBXLunarDayText(NSInteger d) {
+    NSArray *digits = @[@"一",@"二",@"三",@"四",@"五",@"六",@"七",@"八",@"九",@"十"];
+    if (d < 1) return @"";
+    if (d == 10) return @"初十";
+    if (d < 11) return [NSString stringWithFormat:@"初%@", digits[d - 1]];
+    if (d < 20) return [NSString stringWithFormat:@"十%@", digits[d - 11]];
+    if (d == 20) return @"二十";
+    if (d < 30) return [NSString stringWithFormat:@"廿%@", digits[d - 21]];
+    return @"三十";
+}
+
+/// 完整农历：农历冬月初十（闰月会带「闰」）
+static NSString *CACBXLunarFull(NSDate *date) {
+    static NSArray *months = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        months = @[@"正月",@"二月",@"三月",@"四月",@"五月",@"六月",
+                   @"七月",@"八月",@"九月",@"十月",@"冬月",@"腊月"];
+    });
+    NSCalendar *cn = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierChinese];
+    NSDateComponents *c = [cn components:(NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date];
+    if (c.month < 1 || c.month > 12) return @"";
+    BOOL leap = NO;
+    if ([c respondsToSelector:@selector(isLeapMonth)]) leap = c.isLeapMonth;
+    return [NSString stringWithFormat:@"农历%@%@%@", leap ? @"闰" : @"", months[c.month - 1], CACBXLunarDayText(c.day)];
+}
+
+/// 干支年 + 生肖，如「丙午年 · 属马」
+static NSString *CACBXGanZhiYear(NSDate *date) {
+    NSCalendar *cn = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierChinese];
+    NSInteger y = [cn component:NSCalendarUnitYear fromDate:date];
+    if (y < 1 || y > 60) {
+        NSInteger g = [[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:date];
+        y = ((g - 1984) % 60 + 60) % 60 + 1;
+    }
+    NSArray *stems = @[@"甲",@"乙",@"丙",@"丁",@"戊",@"己",@"庚",@"辛",@"壬",@"癸"];
+    NSArray *branches = @[@"子",@"丑",@"寅",@"卯",@"辰",@"巳",@"午",@"未",@"申",@"酉",@"戌",@"亥"];
+    NSArray *zodiac = @[@"鼠",@"牛",@"虎",@"兔",@"龙",@"蛇",@"马",@"羊",@"猴",@"鸡",@"狗",@"猪"];
+    NSInteger idx = (y - 1) % 60;
+    return [NSString stringWithFormat:@"%@%@年 · 属%@", stems[idx % 10], branches[idx % 12], zodiac[idx % 12]];
+}
+
+/// 二十四节气（21 世纪通用近似公式，个别年份可能差一天）
+static NSString *CACBXSolarTerm(NSDate *date) {
+    static NSArray *names = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = @[@"小寒",@"大寒",@"立春",@"雨水",@"惊蛰",@"春分",@"清明",@"谷雨",
+                  @"立夏",@"小满",@"芒种",@"夏至",@"小暑",@"大暑",@"立秋",@"处暑",
+                  @"白露",@"秋分",@"寒露",@"霜降",@"立冬",@"小雪",@"大雪",@"冬至"];
+    });
+    static const double Cs[24] = { 5.4055, 20.12, 3.87, 18.73, 5.63, 20.646, 4.81, 20.1,
+                                   5.52, 21.04, 5.678, 21.37, 7.108, 22.83, 7.5, 23.13,
+                                   7.646, 23.042, 8.318, 23.438, 7.438, 22.36, 7.18, 21.94 };
+    NSDateComponents *dc = [[NSCalendar currentCalendar]
+        components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:date];
+    NSInteger y2 = dc.year % 100;
+    for (int i = 0; i < 24; i++) {
+        NSInteger month = i / 2 + 1;
+        if (month != dc.month) continue;
+        NSInteger L = (i < 4) ? (NSInteger)floor((y2 - 1) / 4.0) : (NSInteger)floor(y2 / 4.0);
+        NSInteger day = (NSInteger)floor(y2 * 0.2422 + Cs[i]) - L;
+        if (day == dc.day) return names[i];
+    }
+    return nil;
+}
+
+/// 公历 / 农历常见节日
+static NSString *CACBXFestival(NSDate *date) {
+    NSDateComponents *dc = [[NSCalendar currentCalendar]
+        components:(NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:date];
+    NSString *gf = nil;
+    if (dc.month == 1 && dc.day == 1) gf = @"元旦";
+    else if (dc.month == 5 && dc.day == 1) gf = @"劳动节";
+    else if (dc.month == 10 && dc.day == 1) gf = @"国庆节";
+    NSCalendar *cn = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierChinese];
+    NSDateComponents *lc = [cn components:(NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:date];
+    NSString *lf = nil;
+    if (lc.month == 1 && lc.day == 1) lf = @"春节";
+    else if (lc.month == 1 && lc.day == 15) lf = @"元宵节";
+    else if (lc.month == 5 && lc.day == 5) lf = @"端午节";
+    else if (lc.month == 7 && lc.day == 7) lf = @"七夕节";
+    else if (lc.month == 8 && lc.day == 15) lf = @"中秋节";
+    else if (lc.month == 9 && lc.day == 9) lf = @"重阳节";
+    else if (lc.month == 12 && lc.day == 8) lf = @"腊八节";
+    if (lc.month == 12) {
+        NSRange r = [cn rangeOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitMonth forDate:date];
+        if (lc.day == (NSInteger)r.length) lf = @"除夕";
+    }
+    if (gf && lf) return [NSString stringWithFormat:@"%@ · %@", gf, lf];
+    return gf ?: lf;
+}
+
 @interface CACBXCalendarView : UIView
-@property (nonatomic, strong) NSDate *shownMonth;   // 当前显示的月份
+@property (nonatomic, strong) NSDate *shownMonth;
+@property (nonatomic, strong) NSDate *selectedDate;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIView *grid;
+@property (nonatomic, strong) UILabel *infoTitle;
+@property (nonatomic, strong) UILabel *infoSub;
+@property (nonatomic, strong) UILabel *infoSub2;
 + (void)present;
 + (void)dismiss;
 @end
@@ -1860,49 +2220,95 @@ static NSString *CACBXLunarShort(NSDate *date) {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = [UIColor clearColor];
         _shownMonth = [NSDate date];
+        _selectedDate = [NSDate date];
         [self buildShell];
         [self renderGrid];
+        [self updateInfo];
     }
     return self;
 }
 
 - (void)buildShell {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((w - 320) / 2, (h - 400) / 2, 320, 400)];
-    card.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.94];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((w - 320) / 2, (h - 452) / 2, 320, 452)];
+    card.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.96];
     card.layer.cornerRadius = 20;
     card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 0.5;
+    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.12].CGColor;
     card.clipsToBounds = YES;
     [self addSubview:card];
 
-    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 16, 220, 30)];
-    _titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, 196, 30)];
+    _titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
     _titleLabel.textColor = [UIColor whiteColor];
     [card addSubview:_titleLabel];
 
     UIButton *prev = [UIButton buttonWithType:UIButtonTypeSystem];
-    prev.frame = CGRectMake(238, 16, 30, 30);
+    prev.frame = CGRectMake(224, 14, 28, 30);
     [prev setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
     prev.tintColor = [UIColor whiteColor];
     [prev addTarget:self action:@selector(prevMonth) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:prev];
 
     UIButton *next = [UIButton buttonWithType:UIButtonTypeSystem];
-    next.frame = CGRectMake(272, 16, 30, 30);
+    next.frame = CGRectMake(252, 14, 28, 30);
     [next setImage:[UIImage systemImageNamed:@"chevron.right"] forState:UIControlStateNormal];
     next.tintColor = [UIColor whiteColor];
     [next addTarget:self action:@selector(nextMonth) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:next];
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    close.frame = CGRectMake(280, 358, 30, 30);
+    close.frame = CGRectMake(282, 14, 28, 30);
     [close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
     close.tintColor = [UIColor colorWithWhite:1.0 alpha:0.6];
     [close addTarget:self action:@selector(closeCal) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:close];
 
-    _grid = [[UIView alloc] initWithFrame:CGRectMake(12, 56, 296, 292)];
+    _grid = [[UIView alloc] initWithFrame:CGRectMake(12, 52, 296, 256)];
     [card addSubview:_grid];
+
+    UIView *info = [[UIView alloc] initWithFrame:CGRectMake(14, 314, 292, 100)];
+    info.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    info.layer.cornerRadius = 14;
+    info.layer.cornerCurve = kCACornerCurveContinuous;
+    [card addSubview:info];
+
+    _infoTitle = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, 268, 22)];
+    _infoTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _infoTitle.textColor = [UIColor whiteColor];
+    [info addSubview:_infoTitle];
+
+    _infoSub = [[UILabel alloc] initWithFrame:CGRectMake(12, 34, 268, 18)];
+    _infoSub.font = [UIFont systemFontOfSize:12.5];
+    _infoSub.textColor = [UIColor colorWithWhite:1.0 alpha:0.78];
+    _infoSub.adjustsFontSizeToFitWidth = YES;
+    _infoSub.minimumScaleFactor = 0.75;
+    [info addSubview:_infoSub];
+
+    _infoSub2 = [[UILabel alloc] initWithFrame:CGRectMake(12, 56, 172, 34)];
+    _infoSub2.numberOfLines = 2;
+    _infoSub2.font = [UIFont systemFontOfSize:11.5];
+    _infoSub2.textColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    [info addSubview:_infoSub2];
+
+    UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
+    more.frame = CGRectMake(192, 58, 88, 28);
+    [more setTitle:@"查看更多 ›" forState:UIControlStateNormal];
+    more.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    [more setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    more.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    more.layer.cornerRadius = 14;
+    more.layer.cornerCurve = kCACornerCurveContinuous;
+    [more addTarget:self action:@selector(moreTapped) forControlEvents:UIControlEventTouchUpInside];
+    [info addSubview:more];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 422, 288, 16)];
+    hint.text = @"点日期查看当日信息 · 左右箭头切换月份";
+    hint.font = [UIFont systemFontOfSize:10.5];
+    hint.textColor = [UIColor colorWithWhite:1.0 alpha:0.4];
+    hint.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:hint];
 }
 
 - (void)renderGrid {
@@ -1910,53 +2316,65 @@ static NSString *CACBXLunarShort(NSDate *date) {
     NSCalendar *cal = [NSCalendar currentCalendar];
     NSDateComponents *comp = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth) fromDate:_shownMonth];
     NSDate *first = [cal dateFromComponents:({ NSDateComponents *f = [NSDateComponents new]; f.year = comp.year; f.month = comp.month; f.day = 1; f; })];
-    NSInteger weekday = [cal component:NSCalendarUnitWeekday fromDate:first];   // 1=周日
+    NSInteger weekday = [cal component:NSCalendarUnitWeekday fromDate:first];
     NSRange days = [cal rangeOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitMonth forDate:first];
     NSInteger startIdx = weekday - 1;
 
     NSArray *weekNames = @[@"日",@"一",@"二",@"三",@"四",@"五",@"六"];
     CGFloat cw = 296.0 / 7.0;
     for (NSInteger i = 0; i < 7; i++) {
-        UILabel *wl = [[UILabel alloc] initWithFrame:CGRectMake(i*cw, 0, cw, 22)];
+        UILabel *wl = [[UILabel alloc] initWithFrame:CGRectMake(i*cw, 0, cw, 20)];
         wl.text = weekNames[i];
         wl.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-        wl.textColor = (i == 0 || i == 6) ? [UIColor systemRedColor] : [UIColor colorWithWhite:1.0 alpha:0.6];
+        wl.textColor = (i == 0 || i == 6) ? [UIColor systemRedColor] : [UIColor colorWithWhite:1.0 alpha:0.55];
         wl.textAlignment = NSTextAlignmentCenter;
         [_grid addSubview:wl];
     }
 
     NSDate *today = [NSDate date];
     NSDateComponents *tdc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:today];
-    NSDateComponents *mcomp = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth) fromDate:first];
+    NSDateComponents *sdc = _selectedDate
+        ? [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:_selectedDate] : nil;
     for (NSInteger d = 1; d <= (NSInteger)days.length; d++) {
         NSInteger idx = startIdx + d - 1;
         NSInteger row = idx / 7, col = idx % 7;
-        CGFloat x = col * cw, y = 28 + row * 44;
+        CGFloat x = col * cw, y = 24.0 + row * 38.0;
         NSDateComponents *dc = [NSDateComponents new];
-        dc.year = mcomp.year; dc.month = mcomp.month; dc.day = d;
+        dc.year = comp.year; dc.month = comp.month; dc.day = d;
         NSDate *date = [cal dateFromComponents:dc];
         BOOL isToday = (dc.year == tdc.year && dc.month == tdc.month && dc.day == tdc.day);
-        UIView *cell = [[UIView alloc] initWithFrame:CGRectMake(x + 2, y, cw - 4, 40)];
-        if (isToday) {
-            cell.backgroundColor = [UIColor systemRedColor];
-            cell.layer.cornerRadius = 8;
+        BOOL isSel = (sdc && dc.year == sdc.year && dc.month == sdc.month && dc.day == sdc.day);
+
+        UIButton *cell = [UIButton buttonWithType:UIButtonTypeCustom];
+        cell.frame = CGRectMake(x + 2, y, cw - 4, 35);
+        cell.tag = d;
+        cell.backgroundColor = isToday ? [UIColor systemRedColor]
+                            : (isSel ? [UIColor colorWithWhite:1.0 alpha:0.20] : [UIColor clearColor]);
+        cell.layer.cornerRadius = 8;
+        cell.layer.cornerCurve = kCACornerCurveContinuous;
+        if (isSel && !isToday) {
+            cell.layer.borderWidth = 1.0;
+            cell.layer.borderColor = [UIColor systemRedColor].CGColor;
         }
+        [cell addTarget:self action:@selector(dayTapped:) forControlEvents:UIControlEventTouchUpInside];
         [_grid addSubview:cell];
 
-        UILabel *dl = [[UILabel alloc] initWithFrame:CGRectMake(0, 3, cw - 4, 20)];
+        UILabel *dl = [[UILabel alloc] initWithFrame:CGRectMake(0, 3, cw - 4, 18)];
         dl.text = [NSString stringWithFormat:@"%ld", (long)d];
-        dl.font = [UIFont systemFontOfSize:15 weight:isToday ? UIFontWeightBold : UIFontWeightRegular];
+        dl.font = [UIFont systemFontOfSize:15 weight:(isToday || isSel) ? UIFontWeightBold : UIFontWeightRegular];
         dl.textColor = isToday ? [UIColor whiteColor]
                      : (col == 0 || col == 6) ? [UIColor systemRedColor] : [UIColor whiteColor];
         dl.textAlignment = NSTextAlignmentCenter;
+        dl.userInteractionEnabled = NO;
         [cell addSubview:dl];
 
-        UILabel *ll = [[UILabel alloc] initWithFrame:CGRectMake(0, 22, cw - 4, 15)];
+        UILabel *ll = [[UILabel alloc] initWithFrame:CGRectMake(0, 20, cw - 4, 13)];
         ll.text = CACBXLunarShort(date);
-        ll.font = [UIFont systemFontOfSize:9.5];
+        ll.font = [UIFont systemFontOfSize:9.0];
         ll.textColor = isToday ? [[UIColor whiteColor] colorWithAlphaComponent:0.9]
                      : [UIColor colorWithWhite:1.0 alpha:0.45];
         ll.textAlignment = NSTextAlignmentCenter;
+        ll.userInteractionEnabled = NO;
         [cell addSubview:ll];
     }
     NSDateFormatter *f = [[NSDateFormatter alloc] init];
@@ -1965,18 +2383,165 @@ static NSString *CACBXLunarShort(NSDate *date) {
     _titleLabel.text = [f stringFromDate:first];
 }
 
-- (void)prevMonth {
+- (void)dayTapped:(UIButton *)b {
+    NSInteger d = b.tag;
+    if (d <= 0) return;
     NSCalendar *cal = [NSCalendar currentCalendar];
-    NSDateComponents *c = [NSDateComponents new]; c.month = -1;
-    _shownMonth = [cal dateByAddingComponents:c toDate:_shownMonth options:0];
+    NSDateComponents *mc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth) fromDate:_shownMonth];
+    NSDateComponents *dc = [NSDateComponents new];
+    dc.year = mc.year; dc.month = mc.month; dc.day = d;
+    NSDate *date = [cal dateFromComponents:dc];
+    if (!date) return;
+    _selectedDate = date;
     [self renderGrid];
+    [self updateInfo];
 }
-- (void)nextMonth {
+
+- (void)shiftMonth:(NSInteger)delta {
     NSCalendar *cal = [NSCalendar currentCalendar];
-    NSDateComponents *c = [NSDateComponents new]; c.month = 1;
-    _shownMonth = [cal dateByAddingComponents:c toDate:_shownMonth options:0];
+    NSDateComponents *mc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth) fromDate:_shownMonth];
+    NSInteger total = mc.year * 12 + (mc.month - 1) + delta;
+    NSDateComponents *nc = [NSDateComponents new];
+    nc.year = total / 12;
+    nc.month = total % 12 + 1;
+    nc.day = 1;
+    NSDate *first = [cal dateFromComponents:nc];
+    if (!first) return;
+    _shownMonth = first;
+    NSDate *today = [NSDate date];
+    NSDateComponents *tc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth) fromDate:today];
+    _selectedDate = (tc.year == nc.year && tc.month == nc.month) ? today : first;
     [self renderGrid];
+    [self updateInfo];
 }
+- (void)prevMonth { [self shiftMonth:-1]; }
+- (void)nextMonth { [self shiftMonth:1]; }
+
+- (void)updateInfo {
+    NSDate *d = _selectedDate ?: [NSDate date];
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    f.dateFormat = @"M月d日 EEEE";
+    NSDateFormatter *yf = [[NSDateFormatter alloc] init];
+    yf.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    yf.dateFormat = @"yyyy年";
+    _infoTitle.text = [NSString stringWithFormat:@"%@%@", [yf stringFromDate:d], [f stringFromDate:d]];
+
+    NSString *lunar = CACBXLunarFull(d);
+    NSString *gz = CACBXGanZhiYear(d);
+    _infoSub.text = [NSString stringWithFormat:@"%@ · %@", lunar, gz];
+
+    NSMutableArray *bits = [NSMutableArray array];
+    NSString *fest = CACBXFestival(d);
+    if (fest.length) [bits addObject:fest];
+    NSString *term = CACBXSolarTerm(d);
+    if (term.length) [bits addObject:[NSString stringWithFormat:@"节气·%@", term]];
+    NSTimeInterval delta = [d timeIntervalSinceNow];
+    if (delta > 0) [bits addObject:[NSString stringWithFormat:@"%ld 天后", (long)llround(delta / 86400.0)]];
+    else if (delta < 0) [bits addObject:[NSString stringWithFormat:@"%ld 天前", (long)-llround(delta / 86400.0)]];
+    else [bits addObject:@"今天"];
+    _infoSub2.text = [bits componentsJoinedByString:@" · "];
+}
+
+/// 查看更多：当日完整信息面板
+- (void)moreTapped {
+    UIView *root = self.superview ?: self;
+    UIView *old = [root viewWithTag:7788];
+    if (old) { [old removeFromSuperview]; return; }
+
+    NSDate *d = _selectedDate ?: [NSDate date];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *dc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay|NSCalendarUnitWeekday) fromDate:d];
+    NSArray *weekNames = @[@"周日",@"周一",@"周二",@"周三",@"周四",@"周五",@"周六"];
+    NSInteger wd = (dc.weekday >= 1 && dc.weekday <= 7) ? dc.weekday - 1 : 0;
+    NSInteger dayOfYear = [cal ordinalityOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitYear forDate:d];
+    NSDateComponents *yc = [cal components:NSCalendarUnitYear fromDate:d];
+    NSDateComponents *j1 = [NSDateComponents new]; j1.year = yc.year; j1.month = 1; j1.day = 1;
+    NSDate *jan1 = [cal dateFromComponents:j1];
+    NSInteger jan1Wd = [cal component:NSCalendarUnitWeekday fromDate:jan1];
+    NSInteger weekOfYear = (dayOfYear + jan1Wd - 2) / 7 + 1;
+    NSRange monthDays = [cal rangeOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitMonth forDate:d];
+
+    NSString *lunar = CACBXLunarFull(d);
+    NSString *gz = CACBXGanZhiYear(d);
+    NSString *term = CACBXSolarTerm(d);
+    NSString *fest = CACBXFestival(d);
+    NSTimeInterval delta = [d timeIntervalSinceNow];
+    NSString *dist = delta > 0 ? [NSString stringWithFormat:@"%ld 天后", (long)llround(delta / 86400.0)]
+                    : delta < 0 ? [NSString stringWithFormat:@"%ld 天前", (long)-llround(delta / 86400.0)]
+                    : @"今天";
+
+    NSArray *rows = @[
+        @[ @"公历", [NSString stringWithFormat:@"%ld年%ld月%ld日 %@", (long)dc.year, (long)dc.month, (long)dc.day, weekNames[wd]] ],
+        @[ @"农历", lunar.length ? lunar : @"—" ],
+        @[ @"干支", gz ],
+        @[ @"节气", term.length ? term : @"—" ],
+        @[ @"节日", fest.length ? fest : @"—" ],
+        @[ @"距今天", dist ],
+        @[ @"年内", [NSString stringWithFormat:@"第 %ld 天 · 第 %ld 周", (long)dayOfYear, (long)weekOfYear] ],
+        @[ @"本月", [NSString stringWithFormat:@"共 %ld 天", (long)monthDays.length] ],
+    ];
+
+    CGFloat boxW = 300.0, boxH = 82.0 + rows.count * 30.0 + 56.0;
+    UIView *ov = [[UIView alloc] initWithFrame:root.bounds];
+    ov.tag = 7788;
+    ov.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    ov.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:ov];
+
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((ov.bounds.size.width - boxW) / 2,
+                                                          (ov.bounds.size.height - boxH) / 2, boxW, boxH)];
+    box.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
+    box.layer.cornerRadius = 20;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    box.layer.borderWidth = 0.5;
+    box.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.14].CGColor;
+    [ov addSubview:box];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(18, 16, boxW - 36, 24)];
+    t.text = @"万年历 · 当日详情";
+    t.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    t.textColor = [UIColor whiteColor];
+    [box addSubview:t];
+
+    CGFloat yy = 52.0;
+    for (NSArray *r in rows) {
+        UILabel *k = [[UILabel alloc] initWithFrame:CGRectMake(18, yy, 58, 22)];
+        k.text = r[0];
+        k.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+        k.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+        [box addSubview:k];
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(80, yy, boxW - 98, 22)];
+        v.text = r[1];
+        v.font = [UIFont systemFontOfSize:13.5];
+        v.textColor = [UIColor whiteColor];
+        v.adjustsFontSizeToFitWidth = YES;
+        v.minimumScaleFactor = 0.8;
+        [box addSubview:v];
+        yy += 30.0;
+    }
+
+    UIButton *done = [UIButton buttonWithType:UIButtonTypeSystem];
+    done.frame = CGRectMake(18, boxH - 50, boxW - 36, 36);
+    [done setTitle:@"知道了" forState:UIControlStateNormal];
+    done.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [done setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    done.backgroundColor = [UIColor systemRedColor];
+    done.layer.cornerRadius = 12;
+    done.layer.cornerCurve = kCACornerCurveContinuous;
+    [done addTarget:self action:@selector(closeMore:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:done];
+
+    ov.alpha = 0.0;
+    [UIView animateWithDuration:0.16 animations:^{ ov.alpha = 1.0; }];
+}
+
+- (void)closeMore:(UIButton *)b {
+    UIView *ov = b.superview.superview;
+    [UIView animateWithDuration:0.14 animations:^{ ov.alpha = 0.0; }
+                     completion:^(BOOL f) { (void)f; [ov removeFromSuperview]; }];
+}
+
 - (void)closeCal { [CACBXCalendarView dismiss]; }
 
 + (void)present {
@@ -2263,12 +2828,23 @@ static BOOL               gCACBXPanelOwnWin = NO;
         ribView.frame = CGRectMake(62, 14, rib.size.width, rib.size.height);
         [row addSubview:ribView];
 
+        BOOL rowAlarm = CACBXAlarmOn(h);
+        CGFloat nameRightPad = 78.0 + (rowAlarm ? 24.0 : 0.0);
         UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(62 + rib.size.width + 6.0, 12,
-                                                                  cardW - (62 + rib.size.width + 6.0) - 78, 18)];
+                                                                  cardW - (62 + rib.size.width + 6.0) - nameRightPad, 18)];
         name.text = h[@"name"];
         name.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
         name.textColor = today ? [UIColor systemRedColor] : (ps.text ?: [UIColor whiteColor]);
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
         [row addSubview:name];
+        if (rowAlarm) {
+            UIImageView *bellIV = [[UIImageView alloc]
+                initWithImage:[UIImage systemImageNamed:@"bell.fill"]];
+            bellIV.frame = CGRectMake(cardW - nameRightPad + 2.0, 14, 16, 16);
+            bellIV.contentMode = UIViewContentModeScaleAspectFit;
+            bellIV.tintColor = [UIColor systemYellowColor];
+            [row addSubview:bellIV];
+        }
 
         // 日期 + 类型
         NSDate *dt = item[@"date"];

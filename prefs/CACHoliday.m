@@ -151,6 +151,141 @@ static UIColor *CACHSThemeSwatch(NSInteger i) {
     }
 }
 
+#pragma mark - 0.9.384 卡片背景预设（渐变图片，不依赖外部素材）
+
+static NSArray<NSString *> *CACHSBGNames(void) {
+    return @[ @"默认色", @"晚霞", @"海湾", @"森林", @"樱粉", @"星河", @"日落", @"极光", @"奶油" ];
+}
+
+static NSArray<NSArray<NSString *> *> *CACHSBGHexes(void) {
+    return @[ @[],
+              @[ @"FF6B6B", @"FF9E7A", @"FFC371" ],
+              @[ @"2E3192", @"1BFFFF", @"4FACFE" ],
+              @[ @"0F2027", @"2C5364", @"34A853" ],
+              @[ @"FF5F8F", @"FF99AC", @"FFC2D1" ],
+              @[ @"1A1B4B", @"5B2E91", @"C33764" ],
+              @[ @"FF512F", @"DD2476", @"FF8A00" ],
+              @[ @"00C9A7", @"4B6CB7", @"182848" ],
+              @[ @"F6D365", @"FDA085", @"F8B195" ] ];
+}
+
+static UIImage *CACHSBGImage(NSInteger idx) {
+    NSArray *hex = (idx >= 1 && idx < (NSInteger)CACHSBGHexes().count) ? CACHSBGHexes()[idx] : nil;
+    if (!hex.count) return nil;
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; });
+    NSString *key = [NSString stringWithFormat:@"hsbg-%ld", (long)idx];
+    UIImage *cached = [cache objectForKey:key];
+    if (cached) return cached;
+
+    CGSize sz = CGSizeMake(480, 260);
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = 2.0;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:sz format:fmt];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        NSArray *colors = @[ CACHSColorFromHex(hex[0]), CACHSColorFromHex(hex[1]),
+                             CACHSColorFromHex(hex.count > 2 ? hex[2] : hex[1]) ];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *cf = @[ (__bridge id)[colors[0] CGColor],
+                         (__bridge id)[colors[1] CGColor],
+                         (__bridge id)[colors[2] CGColor] ];
+        CGGradientRef grad = CGGradientCreateWithColors(space, (__bridge CFArrayRef)cf, NULL);
+        CGContextDrawLinearGradient(c, grad, CGPointMake(0, 0), CGPointMake(sz.width, sz.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(space);
+        // 柔和光斑，让纯渐变更有「图片」质感
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.16].CGColor);
+        CGContextFillEllipseInRect(c, CGRectMake(sz.width * 0.56, -40, 220, 220));
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:1.0 alpha:0.09].CGColor);
+        CGContextFillEllipseInRect(c, CGRectMake(-50, sz.height * 0.50, 190, 190));
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0.0 alpha:0.12].CGColor);
+        CGContextFillEllipseInRect(c, CGRectMake(sz.width * 0.35, sz.height * 0.55, 160, 160));
+        // 底部轻微压暗，保证白字可读
+        CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0.0 alpha:0.18].CGColor);
+        CGContextFillRect(c, CGRectMake(0, sz.height * 0.62, sz.width, sz.height * 0.38));
+    }];
+    if (img) [cache setObject:img forKey:key];
+    return img;
+}
+
+/// 详情 / 预览用：把卡片底色或预设背景图应用到容器
+static void CACHSApplyCardBG(UIView *container, NSDictionary *h, UIColor *fallback) {
+    NSInteger preset = [h[@"bgPreset"] integerValue];
+    UIImage *img = preset > 0 ? CACHSBGImage(preset) : nil;
+    if (img) {
+        container.backgroundColor = [UIColor colorWithWhite:0.10 alpha:1.0];
+        UIImageView *iv = [container viewWithTag:8931];
+        if (!iv) {
+            iv = [[UIImageView alloc] initWithFrame:container.bounds];
+            iv.tag = 8931;
+            iv.contentMode = UIViewContentModeScaleAspectFill;
+            iv.clipsToBounds = YES;
+            iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [container insertSubview:iv atIndex:0];
+        }
+        iv.image = img;
+        iv.hidden = NO;
+    } else {
+        UIImageView *iv = [container viewWithTag:8931];
+        iv.hidden = YES;
+        container.backgroundColor = fallback ?: [UIColor colorWithWhite:0.16 alpha:1.0];
+    }
+}
+
+#pragma mark - 0.9.384 地图导航（高德 / 百度 / 苹果地图 / 其他）
+
+static void CACHSOpenMap(NSString *address, NSString *title, UIViewController *host) {
+    NSString *addr = [address stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (addr.length == 0) return;
+    NSString *q = [addr stringByAddingPercentEncodingWithAllowedCharacters:
+                   [NSCharacterSet URLQueryAllowedCharacterSet]] ?: addr;
+    NSString *dest = title.length ? [title stringByAppendingFormat:@" %@", addr] : addr;
+    NSString *dq = [dest stringByAddingPercentEncodingWithAllowedCharacters:
+                    [NSCharacterSet URLQueryAllowedCharacterSet]] ?: q;
+
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择导航地图"
+                                                                   message:addr
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *rows = @[
+        @[ @"高德地图", [NSString stringWithFormat:@"iosamap://path?sourceApplication=Assit&dname=%@&dev=0&t=0", dq], @"com.autonavi.amap" ],
+        @[ @"百度地图", [NSString stringWithFormat:@"baidumap://map/geocoder?address=%@&src=ios.assit", q], @"com.baidu.BaiduMap" ],
+        @[ @"苹果地图", [NSString stringWithFormat:@"http://maps.apple.com/?q=%@", q], @"com.apple.Maps" ],
+        @[ @"其他地图（复制地址）", @"", @"" ],
+    ];
+    for (NSArray *row in rows) {
+        [sheet addAction:[UIAlertAction actionWithTitle:row[0] style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction *act) {
+            (void)act;
+            NSString *urlStr = row[1];
+            if (urlStr.length == 0) {
+                UIPasteboard.generalPasteboard.string = addr;
+                return;
+            }
+            NSURL *u = [NSURL URLWithString:urlStr];
+            if (!u) return;
+            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
+                if (ok) return;
+                UIPasteboard.generalPasteboard.string = addr;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIAlertController *a = [UIAlertController
+                        alertControllerWithTitle:@"未安装对应地图"
+                                         message:[NSString stringWithFormat:@"已复制地址：%@", addr]
+                                  preferredStyle:UIAlertControllerStyleAlert];
+                    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                    [host presentViewController:a animated:YES completion:nil];
+                });
+            }];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = host.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(host.view.bounds),
+                                                                 CGRectGetMidY(host.view.bounds), 1, 1);
+    [host presentViewController:sheet animated:YES completion:nil];
+}
+
 #pragma mark - 数据
 
 static NSMutableArray *CACHSLoad(void) {
@@ -302,9 +437,39 @@ static CGSize CACHSRibbonSize(NSString *text) {
 @property (nonatomic, copy) void (^onChange)(void);
 @end
 
+/// 0.9.384：自定义「常用」（在管理页「常用」里新增的类型/模板）
+static NSArray<NSDictionary *> *CACHSCommonCustom(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (id it in CACHSReadArray(@"CACHSCommon")) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        NSString *name = [it[@"name"] isKindOfClass:[NSString class]] ? it[@"name"] : nil;
+        if (name.length == 0) continue;
+        NSInteger idx = 1;
+        id tv = it[@"type"];
+        if ([tv isKindOfClass:[NSNumber class]]) {
+            idx = [tv integerValue];
+        } else {
+            NSString *type = [tv isKindOfClass:[NSString class]] ? tv : kCACHSTypeMemo;
+            for (NSInteger i = 0; i < 4; i++) if ([type isEqualToString:kCACHSTypes[i]]) { idx = i; break; }
+        }
+        if (idx < 0 || idx >= 4) idx = 1;
+        NSString *type = kCACHSTypes[idx];
+        NSString *tag = [it[@"tag"] isKindOfClass:[NSString class]] && [it[@"tag"] length]
+                      ? it[@"tag"] : type;
+        [out addObject:@{ @"name": name, @"tag": tag, @"type": @(idx), @"custom": @YES }];
+    }
+    return out;
+}
+
+static void CACHSaveCommonCustom(NSArray *items) {
+    CACHSWriteArray(items ?: @[], @"CACHSCommon");
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFStringRef)kCACHoliNotify, NULL, NULL, true);
+}
+
 /// 0.9.380：参考「纪念日」App 的「期待，从今天开始！」常用模板
 static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
-    return @[
+    NSArray *builtin = @[
         @{ @"name": @"我的生日",   @"tag": @"生日",   @"type": @0 },
         @{ @"name": @"妈妈生日",   @"tag": @"生日",   @"type": @0 },
         @{ @"name": @"爸爸生日",   @"tag": @"生日",   @"type": @0 },
@@ -321,6 +486,9 @@ static NSArray<NSDictionary *> *CACHSQuickTemplates(void) {
         @{ @"name": @"高考",       @"tag": @"考试",   @"type": @2 },
         @{ @"name": @"开学",       @"tag": @"纪念日", @"type": @1 },
     ];
+    NSArray *custom = CACHSCommonCustom();
+    if (custom.count == 0) return builtin;
+    return [custom arrayByAddingObjectsFromArray:builtin];
 }
 
 static NSString *CACHSTypeIcon(NSInteger idx);
@@ -626,6 +794,10 @@ static NSString *CACHSTemplateSymbol(NSDictionary *tpl) {
     UILabel *_previewDate;
     UILabel *_previewDays;
     UIButton *_bottomSave;
+    // 0.9.384：预设背景图片 + 导航地址
+    NSMutableArray<UIButton *> *_bgButtons;
+    NSInteger _selectedBG;
+    UITextField *_addressField;
 }
 
 static CGFloat CACHSColorLuminance(UIColor *color) {
@@ -1032,6 +1204,84 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     [_opacitySlider addTarget:self action:@selector(opacityChanged) forControlEvents:UIControlEventValueChanged];
     [stack addArrangedSubview:_opacitySlider];
 
+    // ---- 0.9.384：预设背景图片（可叠加在主题色上）
+    [stack addArrangedSubview:[self sectionHeader:@"顶部背景" subtitle:@"选一张好看的预设背景图，或保留默认主题色"]];
+    UIScrollView *bgScroll = [[UIScrollView alloc] init];
+    bgScroll.showsHorizontalScrollIndicator = NO;
+    bgScroll.contentInset = UIEdgeInsetsMake(4, 2, 6, 2);
+    [bgScroll.heightAnchor constraintEqualToConstant:86].active = YES;
+    [stack addArrangedSubview:bgScroll];
+    UIStackView *bgStack = [[UIStackView alloc] init];
+    bgStack.axis = UILayoutConstraintAxisHorizontal;
+    bgStack.spacing = 10;
+    bgStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [bgScroll addSubview:bgStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [bgStack.leadingAnchor constraintEqualToAnchor:bgScroll.contentLayoutGuide.leadingAnchor],
+        [bgStack.trailingAnchor constraintEqualToAnchor:bgScroll.contentLayoutGuide.trailingAnchor],
+        [bgStack.topAnchor constraintEqualToAnchor:bgScroll.contentLayoutGuide.topAnchor],
+        [bgStack.bottomAnchor constraintEqualToAnchor:bgScroll.contentLayoutGuide.bottomAnchor],
+        [bgStack.heightAnchor constraintEqualToAnchor:bgScroll.frameLayoutGuide.heightAnchor],
+    ]];
+    _bgButtons = [NSMutableArray array];
+    _selectedBG = cur && cur[@"bgPreset"] ? [cur[@"bgPreset"] integerValue] : 0;
+    if (_selectedBG < 0 || _selectedBG >= (NSInteger)CACHSBGNames().count) _selectedBG = 0;
+    for (NSInteger i = 0; i < (NSInteger)CACHSBGNames().count; i++) {
+        UIView *wrap = [[UIView alloc] init];
+        [wrap.widthAnchor constraintEqualToConstant:62].active = YES;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.tag = i;
+        b.layer.cornerRadius = 12.0;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        b.clipsToBounds = YES;
+        b.translatesAutoresizingMaskIntoConstraints = NO;
+        UIImage *bgImg = CACHSBGImage(i);
+        if (bgImg) {
+            [b setBackgroundImage:bgImg forState:UIControlStateNormal];
+        } else {
+            b.backgroundColor = CACHSThemeSwatch(_selectedTheme);
+        }
+        b.layer.borderWidth = 1.0;
+        b.layer.borderColor = [UIColor separatorColor].CGColor;
+        [b addTarget:self action:@selector(bgTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [wrap addSubview:b];
+        UILabel *l = [[UILabel alloc] init];
+        l.text = CACHSBGNames()[i];
+        l.font = [UIFont systemFontOfSize:9.5];
+        l.textColor = [UIColor secondaryLabelColor];
+        l.textAlignment = NSTextAlignmentCenter;
+        l.translatesAutoresizingMaskIntoConstraints = NO;
+        [wrap addSubview:l];
+        UILabel *check = [[UILabel alloc] init];
+        check.tag = 1001;
+        check.text = @"✓";
+        check.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+        check.textColor = [UIColor whiteColor];
+        check.textAlignment = NSTextAlignmentCenter;
+        check.translatesAutoresizingMaskIntoConstraints = NO;
+        check.hidden = YES;
+        [b addSubview:check];
+        [NSLayoutConstraint activateConstraints:@[
+            [b.topAnchor constraintEqualToAnchor:wrap.topAnchor constant:2],
+            [b.centerXAnchor constraintEqualToAnchor:wrap.centerXAnchor],
+            [b.widthAnchor constraintEqualToConstant:58],
+            [b.heightAnchor constraintEqualToConstant:50],
+            [l.topAnchor constraintEqualToAnchor:b.bottomAnchor constant:2],
+            [l.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor],
+            [l.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor],
+            [check.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [check.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+        ]];
+        [bgStack addArrangedSubview:wrap];
+        [_bgButtons addObject:b];
+    }
+
+    // ---- 0.9.384：导航地址（详情页显示「导航」按钮）
+    [stack addArrangedSubview:[self sectionHeader:@"导航地址" subtitle:@"填写地点后，详情页会出现「导航」按钮，可自选高德 / 百度 / 苹果地图"]];
+    _addressField = [self field:(cur[@"address"] ?: @"") placeholder:@"输入地址，例如：南京市玄武区中山陵"];
+    _addressField.delegate = self;
+    [stack addArrangedSubview:_addressField];
+
     // ---- 备注
     [stack addArrangedSubview:[self sectionHeader:@"备注与重复" subtitle:@"补充细节，决定这个日子是否每年出现"]];
     [stack addArrangedSubview:[self label:@"备注（详情里完整显示）"]];
@@ -1095,6 +1345,7 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
     [self opacityChanged];
     [self refreshThemeSelection];
     [self refreshTypePills];
+    [self refreshBGSelection];
     [self updatePreview];
 }
 
@@ -1334,13 +1585,37 @@ static UIColor *CACHSPreviewTextColor(UIColor *background) {
 - (void)nameChanged { [self updatePreview]; }
 - (void)dateChanged { [self updatePreview]; }
 
+- (void)bgTapped:(UIButton *)b {
+    _selectedBG = b.tag;
+    [self refreshBGSelection];
+    [self updatePreview];
+}
+
+- (void)refreshBGSelection {
+    for (UIButton *b in _bgButtons) {
+        BOOL on = (b.tag == _selectedBG);
+        b.layer.borderWidth = on ? 3.0 : 1.0;
+        b.layer.borderColor = (on ? [UIColor systemIndigoColor] : [UIColor separatorColor]).CGColor;
+        b.transform = on ? CGAffineTransformMakeScale(1.05, 1.05) : CGAffineTransformIdentity;
+        UILabel *check = (UILabel *)[b viewWithTag:1001];
+        check.hidden = !on;
+        if (b.tag == 0) b.backgroundColor = CACHSThemeSwatch(_selectedTheme);
+    }
+}
+
 - (void)updatePreview {
     if (!_previewCard || !_typeSeg) return;
     NSInteger typeIdx = _typeSeg.selectedSegmentIndex;
     BOOL exam = (typeIdx == 2);
     UIColor *bg = CACHSThemeSwatch(_selectedTheme);
-    UIColor *text = CACHSPreviewTextColor(bg);
-    _previewCard.backgroundColor = bg;
+    UIImage *presetImg = _selectedBG > 0 ? CACHSBGImage(_selectedBG) : nil;
+    if (presetImg) {
+        CACHSApplyCardBG(_previewCard, @{ @"bgPreset": @(_selectedBG) }, bg);
+    } else {
+        CACHSApplyCardBG(_previewCard, @{}, bg);
+        _previewCard.backgroundColor = bg;
+    }
+    UIColor *text = presetImg ? [UIColor whiteColor] : CACHSPreviewTextColor(bg);
     _previewName.textColor = text;
     _previewDate.textColor = [text colorWithAlphaComponent:0.78];
     _previewDays.textColor = text;
@@ -1763,6 +2038,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         UILabel *check = (UILabel *)[b viewWithTag:1000];
         check.hidden = !on;
     }
+    if (_bgButtons.count) [self refreshBGSelection];
     [self updatePreview];
 }
 
@@ -1981,8 +2257,7 @@ static NSString *CACHSMeridiemString(NSDate *d) {
 
 - (void)save {
     NSString *name = [_nameField.text stringByTrimmingCharactersInSet:
-                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (name.length == 0) {
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];    if (name.length == 0) {
         UIAlertController *a = [UIAlertController alertControllerWithTitle:@"名称不能为空"
                                                                    message:nil
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -2020,7 +2295,8 @@ static NSString *CACHSMeridiemString(NSDate *d) {
         if (_times.count == 0) [_times addObject:hhmm];
     }
     d[@"remind"] = @(_remindSwitch.isOn);
-    d[@"alarm"]  = @(_alarmSwitch.isOn);
+    // 只有真正开启「到点提醒」且开启闹钟时才记录 alarm，避免详情卡片误显示闹钟图标
+    d[@"alarm"]  = @(_remindSwitch.isOn && _alarmSwitch.isOn);
     if (_times.count == 0) [_times addObject:[self timeStringFromDate:_timePicker.date]];
     if (!saveExam) {
         // 普通类型：第一个闹钟跟随「提醒时间」选择器
@@ -2030,6 +2306,10 @@ static NSString *CACHSMeridiemString(NSDate *d) {
     d[@"times"]  = [_times copy];
     d[@"theme"]  = @(_selectedTheme);
     d[@"opacity"] = @(_opacitySlider.value);
+    d[@"bgPreset"] = @(_selectedBG);
+    NSString *addr = [_addressField.text stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (addr.length) d[@"address"] = addr;
 
     if (saveExam) {
         NSDate *endD = _endPicker.date;
@@ -2234,6 +2514,556 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
 
 @end
 
+#pragma mark - 0.9.384 纪念日详情页（只读）与常用管理
+
+static BOOL CACHSAlarmEffective(NSDictionary *h) {
+    return [h[@"remind"] boolValue] && [h[@"alarm"] boolValue];
+}
+
+/// 统一倒计时文案：返回大数字/提示语/小胶囊文案（考试按开始/结束区间算）
+static void CACHSCountdown(NSDictionary *h, NSString **outKicker, NSString **outBig,
+                           NSString **outUnit, BOOL *outToday) {
+    NSDate *d = [CACHSDayFmt() dateFromString:h[@"date"] ?: @""];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSString *kicker = @"距离还有", *big = @"—", *unit = @"";
+    BOOL todayFlag = NO;
+
+    NSString *type = [h[@"type"] isKindOfClass:[NSString class]] ? h[@"type"] : @"";
+    NSString *re = [h[@"rangeEnd"] isKindOfClass:[NSString class]] ? h[@"rangeEnd"] : nil;
+    NSDate *end = re.length ? [CACHSDayFmt() dateFromString:re] : nil;
+
+    if (d && [type isEqualToString:kCACHSTypeExam] && end) {
+        NSDate *s0 = [cal startOfDayForDate:d];
+        NSDate *e0 = [cal startOfDayForDate:end];
+        NSInteger total = (NSInteger)llround([e0 timeIntervalSinceDate:s0] / 86400.0) + 1;
+        if (total < 1) total = 1;
+        if ([today compare:s0] == NSOrderedAscending) {
+            NSInteger rem = (NSInteger)llround([s0 timeIntervalSinceDate:today] / 86400.0);
+            kicker = @"距离开始还有";
+            big = [NSString stringWithFormat:@"%ld", (long)MAX(0, rem)];
+            unit = [NSString stringWithFormat:@"还有 %ld 天 · 共 %ld 天", (long)MAX(0, rem), (long)total];
+        } else if ([today compare:e0] == NSOrderedDescending) {
+            NSInteger past = (NSInteger)llround([today timeIntervalSinceDate:e0] / 86400.0);
+            kicker = @"已经结束";
+            big = [NSString stringWithFormat:@"%ld", (long)past];
+            unit = [NSString stringWithFormat:@"已结束 %ld 天", (long)past];
+        } else {
+            NSInteger rem = (NSInteger)llround([e0 timeIntervalSinceDate:today] / 86400.0);
+            todayFlag = YES;
+            if (rem <= 0) {
+                kicker = @"今天";
+                big = @"最后一天";
+                unit = [NSString stringWithFormat:@"考试进行中 · 共 %ld 天", (long)total];
+            } else {
+                kicker = @"距离结束还有";
+                big = [NSString stringWithFormat:@"%ld", (long)rem];
+                unit = [NSString stringWithFormat:@"考试进行中 · 还剩 %ld 天 · 共 %ld 天", (long)rem, (long)total];
+            }
+        }
+    } else if (d) {
+        NSInteger days = CACHSDays(h);
+        if (days == NSIntegerMax) {
+            kicker = @"日期"; big = @"—"; unit = @"日期无效";
+        } else if (days > 0) {
+            // 精确到时间：若填了时间/日期时间，额外算小时
+            NSDate *target = [cal startOfDayForDate:d];
+            NSString *dt = [h[@"dateTime"] isKindOfClass:[NSString class]] ? h[@"dateTime"] : nil;
+            NSString *tm = [h[@"time"] isKindOfClass:[NSString class]] ? h[@"time"] : nil;
+            if ([h[@"yearly"] boolValue]) {
+                NSDateComponents *c = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:d];
+                c.year = [cal component:NSCalendarUnitYear fromDate:today];
+                NSDate *cand = [cal dateFromComponents:c];
+                if ([cand compare:today] == NSOrderedAscending) { c.year += 1; cand = [cal dateFromComponents:c]; }
+                target = [cal startOfDayForDate:cand];
+            }
+            NSDateFormatter *hf = [[NSDateFormatter alloc] init];
+            hf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            hf.dateFormat = @"HH:mm";
+            NSDate *timed = nil;
+            if (dt.length >= 16) {
+                timed = [CACHSFullFmt() dateFromString:dt];
+                if (timed && [h[@"yearly"] boolValue]) {
+                    NSDateComponents *c = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay|NSCalendarUnitHour|NSCalendarUnitMinute) fromDate:timed];
+                    c.year = [cal component:NSCalendarUnitYear fromDate:target];
+                    timed = [cal dateFromComponents:c];
+                    if ([timed compare:[NSDate date]] == NSOrderedAscending) { c.year += 1; timed = [cal dateFromComponents:c]; }
+                }
+            } else if (tm.length) {
+                NSDate *t = [hf dateFromString:tm];
+                if (t) {
+                    NSDateComponents *tc = [cal components:(NSCalendarUnitHour|NSCalendarUnitMinute) fromDate:t];
+                    NSDateComponents *dc = [cal components:(NSCalendarUnitYear|NSCalendarUnitMonth|NSCalendarUnitDay) fromDate:target];
+                    dc.hour = tc.hour; dc.minute = tc.minute;
+                    timed = [cal dateFromComponents:dc];
+                }
+            }
+            NSTimeInterval iv = timed ? [timed timeIntervalSinceNow] : [target timeIntervalSinceNow];
+            if (iv > 0) {
+                NSInteger dd = (NSInteger)(iv / 86400.0);
+                NSInteger hh = (NSInteger)((iv - dd * 86400.0) / 3600.0);
+                if (dd <= 0 && hh <= 0) { dd = 1; hh = 0; }
+                kicker = @"距离还有";
+                big = [NSString stringWithFormat:@"%ld", (long)MAX(0, dd)];
+                unit = hh > 0 ? [NSString stringWithFormat:@"还有 %ld 天 %ld 小时", (long)MAX(0, dd), (long)hh]
+                              : [NSString stringWithFormat:@"还有 %ld 天", (long)MAX(0, dd)];
+            } else {
+                kicker = @"距离还有"; big = [NSString stringWithFormat:@"%ld", (long)days];
+                unit = [NSString stringWithFormat:@"还有 %ld 天", (long)days];
+            }
+        } else if (days == 0) {
+            todayFlag = YES;
+            kicker = @"就是";
+            big = @"今天";
+            NSInteger years = [[NSCalendar currentCalendar] components:NSCalendarUnitYear
+                                                              fromDate:d toDate:[NSDate date] options:0].year;
+            unit = years > 0 ? [NSString stringWithFormat:@"第 %ld 周年", (long)years] : @"就是今天";
+        } else {
+            kicker = @"已经过去";
+            big = [NSString stringWithFormat:@"%ld", (long)-days];
+            unit = [NSString stringWithFormat:@"已过去 %ld 天", (long)-days];
+        }
+    }
+    if (outKicker) *outKicker = kicker;
+    if (outBig) *outBig = big;
+    if (outUnit) *outUnit = unit;
+    if (outToday) *outToday = todayFlag;
+}
+
+@interface CACHolidayDetailController : UIViewController
+@property (nonatomic) NSInteger index;
+@property (nonatomic, copy) void (^onDone)(void);
+@end
+
+@implementation CACHolidayDetailController {
+    UIScrollView *_scroll;
+    NSDictionary *_h;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.title = @"纪念日详情";
+    UIBarButtonItem *edit =
+        [[UIBarButtonItem alloc] initWithTitle:@"编辑"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(editTapped)];
+    self.navigationItem.rightBarButtonItem = edit;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reload];
+}
+
+- (void)editTapped {
+    CACHolidayForm *f = [[CACHolidayForm alloc] init];
+    f.index = self.index;
+    __weak typeof(self) ws = self;
+    f.onDone = ^{
+        if (ws.onDone) ws.onDone();
+        dispatch_async(dispatch_get_main_queue(), ^{ [ws reload]; });
+    };
+    [self.navigationController pushViewController:f animated:YES];
+}
+
+- (UILabel *)detailLabel:(NSString *)text font:(UIFont *)font color:(UIColor *)color {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = font;
+    l.textColor = color;
+    l.numberOfLines = 0;
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    return l;
+}
+
+- (UIView *)cardView {
+    UIView *v = [[UIView alloc] init];
+    v.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    v.layer.cornerRadius = 18.0;
+    v.layer.cornerCurve = kCACornerCurveContinuous;
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    return v;
+}
+
+- (void)reload {
+    NSMutableArray *list = CACHSLoad();
+    if (self.index < 0 || self.index >= (NSInteger)list.count) return;
+    NSDictionary *h = list[self.index];
+    _h = h;
+
+    [_scroll removeFromSuperview];
+    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+    sv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    sv.alwaysBounceVertical = YES;
+    [self.view addSubview:sv];
+    _scroll = sv;
+
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 14;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [sv addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.leadingAnchor constant:18],
+        [stack.trailingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.trailingAnchor constant:-18],
+        [stack.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:16],
+        [stack.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-36],
+        [stack.widthAnchor constraintEqualToAnchor:sv.frameLayoutGuide.widthAnchor constant:-36],
+    ]];
+
+    // ---- 顶部大卡片（与胶囊详情同款气质）
+    NSString *type = [h[@"type"] isKindOfClass:[NSString class]] ? h[@"type"] : kCACHSTypeMemo;
+    NSString *tag = CACHSTagOf(h);
+    UIColor *tagColor = CACHSColorForTag(tag);
+    NSInteger themeIdx = h[@"theme"] ? [h[@"theme"] integerValue] : 0;
+    if (themeIdx < 0 || themeIdx > 7) themeIdx = 0;
+    UIColor *bg = CACHSThemeSwatch(themeIdx);
+    BOOL preset = [h[@"bgPreset"] integerValue] > 0;
+
+    UIView *hero = [[UIView alloc] init];
+    hero.layer.cornerRadius = 24.0;
+    hero.layer.cornerCurve = kCACornerCurveContinuous;
+    hero.clipsToBounds = YES;
+    CACHSApplyCardBG(hero, h, bg);
+    [hero.heightAnchor constraintGreaterThanOrEqualToConstant:228].active = YES;
+    [stack addArrangedSubview:hero];
+    UIColor *text = preset ? [UIColor whiteColor] : CACHSPreviewTextColor(bg);
+    UIColor *subText = [text colorWithAlphaComponent:0.72];
+
+    UIStackView *heroStack = [[UIStackView alloc] init];
+    heroStack.axis = UILayoutConstraintAxisVertical;
+    heroStack.spacing = 8;
+    heroStack.alignment = UIStackViewAlignmentLeading;
+    heroStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [hero addSubview:heroStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [heroStack.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:18],
+        [heroStack.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-18],
+        [heroStack.topAnchor constraintEqualToAnchor:hero.topAnchor constant:16],
+        [heroStack.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-16],
+    ]];
+
+    // 标签 + 类型 + 闹钟
+    UIStackView *topRow = [[UIStackView alloc] init];
+    topRow.axis = UILayoutConstraintAxisHorizontal;
+    topRow.spacing = 8;
+    topRow.alignment = UIStackViewAlignmentCenter;
+    UILabel *tagLab = [self detailLabel:tag font:[UIFont systemFontOfSize:11 weight:UIFontWeightBold]
+                                  color:CACHSColorLuminance(tagColor) > 0.62 ? [UIColor blackColor] : [UIColor whiteColor]];
+    tagLab.backgroundColor = tagColor;
+    tagLab.layer.cornerRadius = 10;
+    tagLab.layer.cornerCurve = kCACornerCurveContinuous;
+    tagLab.clipsToBounds = YES;
+    tagLab.textAlignment = NSTextAlignmentCenter;
+    [tagLab.widthAnchor constraintGreaterThanOrEqualToConstant:46].active = YES;
+    [tagLab.heightAnchor constraintEqualToConstant:22].active = YES;
+    [topRow addArrangedSubview:tagLab];
+    UILabel *typeLab = [self detailLabel:type font:[UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium] color:subText];
+    [topRow addArrangedSubview:typeLab];
+    if (CACHSAlarmEffective(h)) {
+        UIView *spacer = [[UIView alloc] init];
+        [topRow addArrangedSubview:spacer];
+        UILabel *bell = [self detailLabel:@"🔔 闹钟提醒" font:[UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold]
+                                    color:[UIColor systemYellowColor]];
+        bell.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.28];
+        bell.layer.cornerRadius = 11;
+        bell.layer.cornerCurve = kCACornerCurveContinuous;
+        bell.clipsToBounds = YES;
+        bell.textAlignment = NSTextAlignmentCenter;
+        [bell.heightAnchor constraintEqualToConstant:22].active = YES;
+        [bell.widthAnchor constraintGreaterThanOrEqualToConstant:86].active = YES;
+        [topRow addArrangedSubview:bell];
+    }
+    [heroStack addArrangedSubview:topRow];
+    [topRow.widthAnchor constraintEqualToAnchor:heroStack.widthAnchor].active = YES;
+
+    UILabel *nameLab = [self detailLabel:(h[@"name"] ?: @"—")
+                                    font:[UIFont systemFontOfSize:24 weight:UIFontWeightBold] color:text];
+    [heroStack addArrangedSubview:nameLab];
+
+    NSString *kicker = nil, *big = nil, *unit = nil; BOOL isToday = NO;
+    CACHSCountdown(h, &kicker, &big, &unit, &isToday);
+    UIColor *accent = isToday ? [UIColor systemRedColor] : tagColor;
+    if (preset) accent = [UIColor whiteColor];
+
+    UIStackView *countRow = [[UIStackView alloc] init];
+    countRow.axis = UILayoutConstraintAxisHorizontal;
+    countRow.alignment = UIStackViewAlignmentLastBaseline;
+    countRow.spacing = 8;
+    UILabel *bigLabel = [self detailLabel:[NSString stringWithFormat:@"%@ %@", kicker, big]
+                                     font:[UIFont systemFontOfSize:34 weight:UIFontWeightHeavy] color:accent];
+    bigLabel.numberOfLines = 1;
+    bigLabel.adjustsFontSizeToFitWidth = YES;
+    bigLabel.minimumScaleFactor = 0.55;
+    [countRow addArrangedSubview:bigLabel];
+    [heroStack addArrangedSubview:countRow];
+    [countRow.widthAnchor constraintEqualToAnchor:heroStack.widthAnchor].active = YES;
+
+    UILabel *unitLab = [self detailLabel:unit font:[UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold] color:text];
+    unitLab.backgroundColor = [accent colorWithAlphaComponent:0.18];
+    unitLab.layer.cornerRadius = 12;
+    unitLab.layer.cornerCurve = kCACornerCurveContinuous;
+    unitLab.clipsToBounds = YES;
+    unitLab.textAlignment = NSTextAlignmentCenter;
+    unitLab.text = [NSString stringWithFormat:@"  %@  ", unit];
+    [heroStack addArrangedSubview:unitLab];
+
+    // 日期 / 时间
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+    NSDate *dd = [CACHSDayFmt() dateFromString:h[@"date"] ?: @""];
+    df.dateFormat = @"yyyy年M月d日 EEEE";
+    NSString *dateLine = dd ? [df stringFromDate:dd] : @"未设置日期";
+    if ([h[@"yearly"] boolValue] && ![type isEqualToString:kCACHSTypeExam]) dateLine = [dateLine stringByAppendingString:@" · 每年"];
+    if ([type isEqualToString:kCACHSTypeExam]) {
+        NSDate *ed2 = [h[@"rangeEnd"] isKindOfClass:[NSString class]] ? [CACHSDayFmt() dateFromString:h[@"rangeEnd"]] : nil;
+        if (ed2) {
+            NSDateFormatter *mf = [[NSDateFormatter alloc] init];
+            mf.dateFormat = @"M月d日";
+            mf.locale = [NSLocale localeWithLocaleIdentifier:@"zh_CN"];
+            dateLine = [NSString stringWithFormat:@"%@ — %@", dateLine, [mf stringFromDate:ed2]];
+        }
+    }
+    NSString *tm = [h[@"time"] isKindOfClass:[NSString class]] ? h[@"time"] : nil;
+    if (tm.length) dateLine = [dateLine stringByAppendingFormat:@" %@", tm];
+    UILabel *dateLab = [self detailLabel:dateLine font:[UIFont systemFontOfSize:12.5] color:subText];
+    [heroStack addArrangedSubview:dateLab];
+
+    // 地址 + 导航
+    NSString *addr = [h[@"address"] isKindOfClass:[NSString class]] ? h[@"address"] : nil;
+    if (addr.length) {
+        UIButton *navBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [navBtn setTitle:@"  导航" forState:UIControlStateNormal];
+        [navBtn setImage:[UIImage systemImageNamed:@"location.fill"] forState:UIControlStateNormal];
+        navBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        navBtn.tintColor = [UIColor whiteColor];
+        navBtn.backgroundColor = [UIColor systemBlueColor];
+        navBtn.layer.cornerRadius = 14;
+        navBtn.layer.cornerCurve = kCACornerCurveContinuous;
+        navBtn.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+        [navBtn.heightAnchor constraintEqualToConstant:30].active = YES;
+        [navBtn addTarget:self action:@selector(navTapped) forControlEvents:UIControlEventTouchUpInside];
+        [heroStack addArrangedSubview:navBtn];
+        UILabel *addrLab = [self detailLabel:[NSString stringWithFormat:@"📍 %@", addr]
+                                        font:[UIFont systemFontOfSize:11.5] color:subText];
+        [heroStack addArrangedSubview:addrLab];
+    }
+
+    // ---- 信息卡
+    UIView *info = [self cardView];
+    [stack addArrangedSubview:info];
+    UIStackView *infoStack = [[UIStackView alloc] init];
+    infoStack.axis = UILayoutConstraintAxisVertical;
+    infoStack.spacing = 10;
+    infoStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [info addSubview:infoStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [infoStack.leadingAnchor constraintEqualToAnchor:info.leadingAnchor constant:16],
+        [infoStack.trailingAnchor constraintEqualToAnchor:info.trailingAnchor constant:-16],
+        [infoStack.topAnchor constraintEqualToAnchor:info.topAnchor constant:14],
+        [infoStack.bottomAnchor constraintEqualToAnchor:info.bottomAnchor constant:-14],
+    ]];
+
+    NSMutableArray *rows = [NSMutableArray array];
+    [rows addObject:@[ @"类型", type]];
+    [rows addObject:@[ @"标签", tag]];
+    [rows addObject:@[ @"提醒", [h[@"remind"] boolValue] ? @"已开启" : @"未开启"]];
+    if (CACHSAlarmEffective(h)) {
+        NSArray *ts = [h[@"times"] isKindOfClass:[NSArray class]] ? h[@"times"] : nil;
+        [rows addObject:@[ @"闹钟", ts.count ? [NSString stringWithFormat:@"持续响铃 · %@", [ts componentsJoinedByString:@" / "]]
+                                              : @"持续响铃" ]];
+    } else if ([h[@"remind"] boolValue]) {
+        NSArray *ts = [h[@"times"] isKindOfClass:[NSArray class]] ? h[@"times"] : nil;
+        if (ts.count) [rows addObject:@[ @"提醒时间", [ts componentsJoinedByString:@" / "]]];
+    }
+    NSArray *exams = [h[@"exams"] isKindOfClass:[NSArray class]] ? h[@"exams"] : nil;
+    if (exams.count) {
+        NSMutableArray *es = [NSMutableArray array];
+        for (NSDictionary *e in exams) {
+            NSString *en = [e[@"name"] isKindOfClass:[NSString class]] && [e[@"name"] length] ? e[@"name"] : @"";
+            NSString *at = [e[@"at"] isKindOfClass:[NSString class]] ? e[@"at"] : @"";
+            [es addObject:en.length ? [NSString stringWithFormat:@"%@ %@", en, at] : at];
+        }
+        if (es.count) [rows addObject:@[ @"考试场次", [es componentsJoinedByString:@"\n"]]];
+    }
+    if (addr.length) [rows addObject:@[ @"导航地址", addr]];
+
+    for (NSArray *row in rows) {
+        UIStackView *r = [[UIStackView alloc] init];
+        r.axis = UILayoutConstraintAxisHorizontal;
+        r.alignment = UIStackViewAlignmentTop;
+        r.spacing = 10;
+        UILabel *k = [self detailLabel:row[0] font:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]
+                                 color:[UIColor secondaryLabelColor]];
+        [k.widthAnchor constraintEqualToConstant:74].active = YES;
+        UILabel *v = [self detailLabel:row[1] font:[UIFont systemFontOfSize:14] color:[UIColor labelColor]];
+        [r addArrangedSubview:k];
+        [r addArrangedSubview:v];
+        [infoStack addArrangedSubview:r];
+    }
+
+    // ---- 备注
+    NSString *note = [h[@"note"] isKindOfClass:[NSString class]] ? h[@"note"] : @"";
+    UIView *noteCard = [self cardView];
+    [stack addArrangedSubview:noteCard];
+    UILabel *noteTitle = [self detailLabel:@"备注" font:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]
+                                     color:[UIColor secondaryLabelColor]];
+    UILabel *noteBody = [self detailLabel:(note.length ? note : @"没有备注，点右上角「编辑」可以补充")
+                                     font:[UIFont systemFontOfSize:14.5]
+                                    color:note.length ? [UIColor labelColor] : [UIColor tertiaryLabelColor]];
+    [noteCard addSubview:noteTitle];
+    [noteCard addSubview:noteBody];
+    [NSLayoutConstraint activateConstraints:@[
+        [noteTitle.leadingAnchor constraintEqualToAnchor:noteCard.leadingAnchor constant:16],
+        [noteTitle.trailingAnchor constraintEqualToAnchor:noteCard.trailingAnchor constant:-16],
+        [noteTitle.topAnchor constraintEqualToAnchor:noteCard.topAnchor constant:14],
+        [noteBody.leadingAnchor constraintEqualToAnchor:noteCard.leadingAnchor constant:16],
+        [noteBody.trailingAnchor constraintEqualToAnchor:noteCard.trailingAnchor constant:-16],
+        [noteBody.topAnchor constraintEqualToAnchor:noteTitle.bottomAnchor constant:8],
+        [noteBody.bottomAnchor constraintEqualToAnchor:noteCard.bottomAnchor constant:-16],
+    ]];
+}
+
+- (void)navTapped {
+    NSString *addr = [_h[@"address"] isKindOfClass:[NSString class]] ? _h[@"address"] : nil;
+    NSString *title = [_h[@"name"] isKindOfClass:[NSString class]] ? _h[@"name"] : @"";
+    CACHSOpenMap(addr, title, self);
+}
+
+@end
+
+// 0.9.384：管理页「常用」——新增 / 管理自定义常用类型
+@interface CACHSCommonManager : UITableViewController
+@end
+
+@implementation CACHSCommonManager {
+    NSArray *_custom;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"常用";
+    self.tableView.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                                                      target:self
+                                                      action:@selector(addCommon)];
+    [self reloadCommon];
+}
+
+- (void)reloadCommon {
+    _custom = CACHSCommonCustom();
+    [self.tableView reloadData];
+}
+
+- (void)addCommon {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"新增常用类型"
+                                                               message:@"输入名称后，再选择它的类型"
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"例如：体检、还房贷、家长会";
+    }];
+    // 先给「取消」，再放四种类型，点哪个就按哪个类型保存
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    NSArray *types = @[ @"生日", @"纪念日", @"考试", @"其他" ];
+    __weak typeof(self) ws = self;
+    for (NSInteger i = 0; i < types.count; i++) {
+        NSString *type = types[i];
+        NSInteger typeIdx = (NSInteger)i;
+        [a addAction:[UIAlertAction actionWithTitle:type style:UIAlertActionStyleDefault
+                                           handler:^(UIAlertAction *act) {
+            (void)act;
+            NSString *nm = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:
+                            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (!nm.length) return;
+            NSMutableArray *arr = [NSMutableArray arrayWithArray:CACHSReadArray(@"CACHSCommon")];
+            for (NSDictionary *d in arr) {
+                if ([d isKindOfClass:[NSDictionary class]] && [d[@"name"] isEqualToString:nm]) return;
+            }
+            NSString *tag = [type isEqualToString:@"纪念日"] ? @"纪念日" : type;
+            [arr addObject:@{ @"name": nm, @"type": @(typeIdx), @"typeName": type, @"tag": tag }];
+            CACHSaveCommonCustom(arr);
+            [ws reloadCommon];
+            // 刷新表单里的模板列表（如果表单还活着）
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"CACHSTemplatesChanged" object:nil];
+        }]];
+    }
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return MAX(1, (NSInteger)_custom.count);
+    return (NSInteger)CACHSQuickTemplates().count - (NSInteger)_custom.count;
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"我的常用" : @"内置常用";
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)section {
+    return section == 0 ? @"点右上角 ＋ 新增常用类型；左滑可删除。新增后会在「添加纪念日 → 常用」里出现。" : nil;
+}
+
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
+    return 54.0;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    if (ip.section == 0) {
+        if (_custom.count == 0) {
+            c.selectionStyle = UITableViewCellSelectionStyleNone;
+            c.textLabel.text = @"还没有自定义常用";
+            c.textLabel.textColor = [UIColor secondaryLabelColor];
+            c.detailTextLabel.text = @"点右上角 ＋ 新增一个常用类型";
+            c.detailTextLabel.textColor = [UIColor tertiaryLabelColor];
+            return c;
+        }
+        NSDictionary *d = _custom[ip.row];
+        c.textLabel.text = d[@"name"];
+        c.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+        NSString *tn = [d[@"typeName"] isKindOfClass:[NSString class]] ? d[@"typeName"] : @"纪念日";
+        c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · 点「添加纪念日 → 常用」直接套用", tn];
+        c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+        return c;
+    }
+    NSArray *all = CACHSQuickTemplates();
+    NSUInteger start = _custom.count;
+    NSUInteger idx = start + (NSUInteger)ip.row;
+    if (idx >= all.count) return c;
+    NSDictionary *d = all[idx];
+    c.textLabel.text = d[@"name"];
+    c.textLabel.textColor = [UIColor secondaryLabelColor];
+    c.detailTextLabel.text = d[@"tag"];
+    c.detailTextLabel.textColor = [UIColor tertiaryLabelColor];
+    c.selectionStyle = UITableViewCellSelectionStyleNone;
+    return c;
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
+trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section != 0 || _custom.count == 0) return nil;
+    UIContextualAction *del =
+        [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"删除"
+                                              handler:^(UIContextualAction *act, UIView *v, void (^done)(BOOL)) {
+        (void)act; (void)v;
+        NSMutableArray *arr = [NSMutableArray arrayWithArray:CACHSReadArray(@"CACHSCommon")];
+        NSDictionary *target = self->_custom[ip.row];
+        [arr removeObject:target];
+        if ([arr indexOfObject:target] != NSNotFound) [arr removeObject:target];
+        CACHSaveCommonCustom(arr);
+        [self reloadCommon];
+        done(YES);
+    }];
+    return [UISwipeActionsConfiguration configurationWithActions:@[del]];
+}
+
+@end
+
 #pragma mark - 管理列表
 
 @interface CACHSHolidayCell : UITableViewCell
@@ -2302,7 +3132,12 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
                                          style:UIBarButtonItemStylePlain
                                         target:self
                                         action:@selector(openTags)];
-    self.navigationItem.rightBarButtonItems = @[add, tags];
+    UIBarButtonItem *common =
+        [[UIBarButtonItem alloc] initWithTitle:@"常用"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(openCommon)];
+    self.navigationItem.rightBarButtonItems = @[add, tags, common];
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                                                       target:self
@@ -2322,6 +3157,11 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
 
 - (void)openTags {
     CACHTagManager *m = [[CACHTagManager alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    [self.navigationController pushViewController:m animated:YES];
+}
+
+- (void)openCommon {
+    CACHSCommonManager *m = [[CACHSCommonManager alloc] initWithStyle:UITableViewStyleInsetGrouped];
     [self.navigationController pushViewController:m animated:YES];
 }
 
@@ -2356,7 +3196,7 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
 
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)section {
     if (section == 1) return @"弹窗主题、背景、稍后提醒时长与备注显示设置已收纳到这里。";
-    return _items.count ? @"左滑可「修改」或「删除」。改动即时生效，气泡下次打开就能看到。" : nil;
+    return _items.count ? @"点击条目查看详情，详情页右上角「编辑」可修改；左滑仍可快速修改或删除。" : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -2421,7 +3261,12 @@ trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
         return;
     }
     if (_items.count == 0) return;
-    [self editRow:ip.row];
+    // 0.9.384：点条目先看详情，不再直接进编辑；编辑按钮在详情页右上角，左滑仍保留修改/删除
+    CACHolidayDetailController *d = [[CACHolidayDetailController alloc] init];
+    d.index = ip.row;
+    __weak typeof(self) weakSelf = self;
+    d.onDone = ^{ [weakSelf reload]; };
+    [self.navigationController pushViewController:d animated:YES];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
