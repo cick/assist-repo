@@ -185,6 +185,50 @@
 			<key>label</key>
 			<string>快捷时间胶囊</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>纪念日</string>
+			<key>footerText</key>
+			<string>纪念日 / 考试独立模块，开关与卡片都在这里。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>CACSwitchCell</string>
+			<key>defaults</key>
+			<string>com.zhuifeng.dateinfo</string>
+			<key>key</key>
+			<string>CACHolidayCustomEnabled</string>
+			<key>default</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.zhuifeng.dateinfo/Changed</string>
+			<key>label</key>
+			<string>纪念日开关</string>
+			<key>subtitle</key>
+			<string>显示气泡与弹窗里的纪念日 / 考试卡片</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>cellClass</key>
+			<string>CACIconCell</string>
+			<key>cacIcon</key>
+			<string>calendar</string>
+			<key>cacTint</key>
+			<string>red</string>
+			<key>height</key>
+			<integer>96</integer>
+			<key>detail</key>
+			<string>CACHolidayListController</string>
+			<key>isController</key>
+			<true/>
+			<key>label</key>
+			<string>纪念日卡片</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>状态栏和图标</string>
