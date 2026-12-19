@@ -177,10 +177,11 @@ static NSString *CACBXOilProvince(void) {
 #pragma mark - 0.9.379 新开关
 /// 充电信息总开关；0.9.380 起只在正在充电时显示，曲线改为充电动画
 static BOOL CACBXChargeOn(void)   { return CACBXBoolPref(@"CACChargeInfoEnabled", YES); }
-/// 0.9.385：充电动画样式 0=闪电跳动 1=电池充能 2=流光穿梭 3=能量波纹 4=星光闪烁 5=彩虹脉冲
+/// 0.9.388：充电动画样式 0..9
+/// 0闪电跳动 1电池充能 2流光穿梭 3能量波纹 4星光闪烁 5彩虹脉冲 6能量漩涡 7心跳脉冲 8均衡律动 9星轨环绕
 static NSInteger CACBXChargeAnimStyle(void) {
     NSInteger s = (NSInteger)CACBXFloatPref(@"CACChargeAnimStyle", 0.0);
-    return (s >= 0 && s <= 5) ? s : 0;
+    return (s >= 0 && s <= 9) ? s : 0;
 }
 /// 个性名称：开关 + 文本，开启后在时间行上方展示
 static BOOL CACBXNicknameOn(void){ return CACBXBoolPref(@"CACNicknameEnabled", NO); }
@@ -191,16 +192,23 @@ static NSString *CACBXNickname(void) {
 /// 万年历：点击时间弹出月历，开关控制是否接管点击
 static BOOL CACBXCalendarOn(void){ return CACBXBoolPref(@"CACCalendarEnabled", YES); }
 
-#pragma mark - 0.9.379 充电采样器（IOPMPowerSource，每秒一次，近90秒功率环形缓冲）
+/// 0.9.388：充电采样 + 预计充满（IOPMPowerSource，每秒一次）
 #define kCACBXChargeSamples 90
+#define kCACBXChargeHist    180
 static double   gCACBXChargeWatts[kCACBXChargeSamples];
 static NSInteger gCACBXChargeCount = 0;      // 已采样总数
-static double   gCACBXChargeNowWatts = 0.0;
+static double   gCACBXChargeNowWatts = 0.0;  // 充电功率（优先适配器标称）
+static double   gCACBXChargeBattWatts = 0.0; // 真正进入电池的功率（V*I）
 static double   gCACBXChargeNowAmps  = 0.0;
 static BOOL     gCACBXChargePlugged  = NO;
 static BOOL     gCACBXChargeIsCharging = NO;
 static NSInteger gCACBXChargeCapacity = -1;  // 当前电量百分比
-static double   gCACBXChargeFullWatts = 0.0; // 充满所需参考（用最近采样峰值估算）
+static double   gCACBXChargeFullWatts = 0.0; // 适配器峰值功率参考
+static double   gCACBXChargeFullWh = 0.0;    // 由电池容量与电压算出的满电能量 Wh
+static NSTimeInterval gCACBXChargeHistT[kCACBXChargeHist];
+static NSInteger gCACBXChargeHistCap[kCACBXChargeHist];
+static NSInteger gCACBXChargeHistCount = 0;
+static BOOL     gCACBXChargeSession = NO;
 
 /// 读一次电池状态，更新全局采样值；返回本次功率(W)
 static double CACBXSampleChargeOnce(void) {
@@ -217,14 +225,17 @@ static double CACBXSampleChargeOnce(void) {
     BOOL external = [d[@"ExternalConnected"] boolValue];
     BOOL charging = [d[@"IsCharging"] boolValue];
     NSInteger cap = [d[@"CurrentCapacity"] integerValue];
-    long long voltage = [d[@"Voltage"] longLongValue];
-    long long amp = [d[@"InstantAmperage"] longLongValue];
+    long long voltage = [d[@"Voltage"] longLongValue];      // mV
+    long long amp = [d[@"InstantAmperage"] longLongValue];  // mA（有符号）
     if (amp == 0) amp = [d[@"Amperage"] longLongValue];
+
+    double volts = (double)voltage / 1000.0;
+    if (volts < 2.0 || volts > 5.5) volts = 3.85;
 
     gCACBXChargePlugged    = external;
     gCACBXChargeIsCharging = external && charging;
-    gCACBXChargeCapacity   = cap;
-    gCACBXChargeNowAmps    = fabs((double)amp) / 1000.0;   // A
+    gCACBXChargeCapacity   = (cap >= 0 && cap <= 100) ? cap : -1;
+    gCACBXChargeNowAmps    = fabs((double)amp) / 1000.0;    // A
 
     NSDictionary *adapter = [d[@"AdapterDetails"] isKindOfClass:[NSDictionary class]]
                           ? d[@"AdapterDetails"] : nil;
@@ -234,40 +245,128 @@ static double CACBXSampleChargeOnce(void) {
         double c = [adapter[@"Current"] doubleValue];
         if (v > 0 && c > 0) watts = (v / 1000.0) * (c / 1000.0);
     }
-    if (watts <= 0) watts = fabs(((double)voltage / 1000.0) * ((double)amp / 1000.0));
-    gCACBXChargeNowWatts = (external && charging) ? watts : 0.0;
+    // 真正进入电池的功率：电压 × 电流（比适配器标称瓦数更贴近实际充电速度）
+    double battW = 0.0;
+    if (external && charging && amp != 0) battW = fabs(volts * ((double)amp / 1000.0));
+    if (battW <= 0.05 && watts > 0) battW = watts * 0.88;   // 无电流读数时按 88% 效率折算
+    gCACBXChargeBattWatts = (external && charging) ? battW : 0.0;
+    gCACBXChargeNowWatts  = (external && charging) ? (watts > 0 ? watts : battW) : 0.0;
 
-    // 环形缓冲（只在充电时记，未充电记 0）
+    // 满电能量：NominalChargeCapacity / AppleRawMaxCapacity / DesignCapacity（mAh）× 当前电压
+    long long mah = [d[@"NominalChargeCapacity"] longLongValue];
+    if (mah <= 100 || mah > 80000) mah = [d[@"AppleRawMaxCapacity"] longLongValue];
+    if (mah <= 100 || mah > 80000) mah = [d[@"DesignCapacity"] longLongValue];
+    if (mah > 100 && mah <= 80000) gCACBXChargeFullWh = ((double)mah / 1000.0) * volts;
+
+    // 功率环形缓冲
     NSInteger idx = gCACBXChargeCount % kCACBXChargeSamples;
     gCACBXChargeWatts[idx] = gCACBXChargeNowWatts;
     gCACBXChargeCount++;
-    // 峰值功率（用于剩余时间估算）
     if (gCACBXChargeNowWatts > gCACBXChargeFullWatts) gCACBXChargeFullWatts = gCACBXChargeNowWatts;
+
+    // 电量历史：充电会话内按秒记录，用于「实测充电速度」估算（能自动体现 80% 后的涓流减速）
+    if (gCACBXChargeIsCharging && gCACBXChargeCapacity >= 0 && gCACBXChargeCapacity < 100) {
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (!gCACBXChargeSession) {
+            gCACBXChargeSession = YES;
+            gCACBXChargeHistCount = 0;
+        }
+        if (gCACBXChargeHistCount > 0) {
+            NSInteger lastIdx = (gCACBXChargeHistCount - 1) % kCACBXChargeHist;
+            // 拔插重来 / 电量突降 → 重新开一段历史
+            if (gCACBXChargeCapacity < gCACBXChargeHistCap[lastIdx] - 2) {
+                gCACBXChargeHistCount = 0;
+            }
+        }
+        NSInteger hi = gCACBXChargeHistCount % kCACBXChargeHist;
+        gCACBXChargeHistT[hi] = now;
+        gCACBXChargeHistCap[hi] = gCACBXChargeCapacity;
+        gCACBXChargeHistCount++;
+    } else if (!gCACBXChargeIsCharging || gCACBXChargeCapacity >= 100) {
+        gCACBXChargeSession = NO;
+        gCACBXChargeHistCount = 0;
+    }
     return watts;
 }
 
-/// 充满剩余时间文本：按最近有效功率 + 电量估算，给「X 小时 Y 分 / 预计X小时」
+/// 用最近 5 分钟电量变化做线性回归，得到真实充电速度（%/小时）；样本不足返回 -1
+static double CACBXChargeMeasuredRatePerHour(void) {
+    NSInteger total = MIN(gCACBXChargeHistCount, (NSInteger)kCACBXChargeHist);
+    if (total < 3) return -1.0;
+    NSInteger newestIdx = (gCACBXChargeHistCount - 1) % kCACBXChargeHist;
+    NSTimeInterval newestT = gCACBXChargeHistT[newestIdx];
+    double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+    double n = 0.0;
+    NSTimeInterval firstT = 0.0, lastT = 0.0;
+    NSInteger firstCap = 0, lastCap = 0;
+    BOOL has = NO;
+    for (NSInteger i = 0; i < total; i++) {
+        NSInteger idx = (gCACBXChargeHistCount - total + i) % kCACBXChargeHist;
+        NSTimeInterval t = gCACBXChargeHistT[idx];
+        if (newestT - t > 300.0) continue;          // 只看最近 5 分钟
+        double dt = t - newestT;                    // ≤ 0
+        double cv = (double)gCACBXChargeHistCap[idx];
+        if (!has) { firstT = t; firstCap = (NSInteger)cv; has = YES; }
+        lastT = t; lastCap = (NSInteger)cv;
+        sx += dt; sy += cv; sxx += dt * dt; sxy += dt * cv;
+        n += 1.0;
+    }
+    if (n < 3.0) return -1.0;
+    if (lastT - firstT < 25.0) return -1.0;         // 至少 25 秒才够算速度
+    if (lastCap <= firstCap) return -1.0;           // 电量还没涨，先交给能量法
+    double den = n * sxx - sx * sx;
+    if (den <= 1e-9) return -1.0;
+    double slopePerSec = (n * sxy - sx * sy) / den; // %/秒
+    if (slopePerSec <= 0.0) return -1.0;
+    double ratePerHour = slopePerSec * 3600.0;
+    if (ratePerHour < 1.0 || ratePerHour > 250.0) return -1.0;
+    return ratePerHour;
+}
+
+static NSString *CACBXFormatRemainHours(double hours) {
+    if (hours <= 0.02) return @"即将充满";
+    if (hours > 12.0) return @"10 小时以上";
+    NSInteger mins = (NSInteger)llround(hours * 60.0);
+    if (mins < 1) mins = 1;
+    if (mins < 60) return [NSString stringWithFormat:@"%ld 分钟", (long)mins];
+    return [NSString stringWithFormat:@"%ld 小时 %02ld 分", (long)(mins / 60), (long)(mins % 60)];
+}
+
+/// 预计充满剩余时间：优先用最近实测充电速度（%/小时）推算，
+/// 样本不足时退回「满电 Wh × 剩余百分比 ÷ 实际进电池功率」，并按 80% 涓流做衰减修正。
 static NSString *CACBXChargeRemainText(void) {
     if (!gCACBXChargePlugged) return nil;
-    if (!gCACBXChargeIsCharging || gCACBXChargeCapacity >= 100) return @"已充满";
-    // 取最近若干个有效功率样本的平均
-    double sum = 0.0; NSInteger n = 0;
-    NSInteger total = MIN(gCACBXChargeCount, (NSInteger)kCACBXChargeSamples);
-    for (NSInteger i = 0; i < total; i++) {
-        double w = gCACBXChargeWatts[i];
-        if (w > 0.2) { sum += w; n++; }
+    if (gCACBXChargeCapacity >= 100) return @"已充满";
+    if (!gCACBXChargeIsCharging) return @"暂停充电";
+    if (gCACBXChargeCapacity < 0) return @"计算中";
+
+    double cap = (double)gCACBXChargeCapacity;
+    // 1) 实测充电速度
+    double rate = CACBXChargeMeasuredRatePerHour();
+    if (rate > 0.5) {
+        double hours = (100.0 - cap) / rate;
+        return CACBXFormatRemainHours(hours);
     }
-    double w = (n > 0) ? (sum / n) : gCACBXChargeNowWatts;
-    if (w < 0.2) return @"5 小时以上";   // 功率太低（如 0.4W），兜底
-    // 电池可用容量经验值：iPhone 约 3000~5000mAh，按 3.8V 算 Wh
-    double capWh = 12.0;   // 保守估计满电 12Wh；剩余 (100-cap)%
-    double needWh = capWh * (100.0 - (double)gCACBXChargeCapacity) / 100.0;
+    // 2) 能量估算法
+    double w = gCACBXChargeBattWatts;
+    if (w < 0.2) {
+        double sum = 0.0; NSInteger n = 0;
+        NSInteger total = MIN(gCACBXChargeCount, (NSInteger)kCACBXChargeSamples);
+        for (NSInteger i = 0; i < total; i++) {
+            double v = gCACBXChargeWatts[i];
+            if (v > 0.2) { sum += v; n++; }
+        }
+        w = (n > 0) ? (sum / n) : gCACBXChargeNowWatts;
+    }
+    if (w < 0.2) return @"计算中";
+    double fullWh = (gCACBXChargeFullWh > 3.0 && gCACBXChargeFullWh < 30.0) ? gCACBXChargeFullWh : 13.0;
+    double needWh = fullWh * (100.0 - cap) / 100.0;
     double hours = needWh / w;
-    if (hours > 8.0) return @"5 小时以上";
-    NSInteger h = (NSInteger)hours;
-    NSInteger m = (NSInteger)((hours - h) * 60.0);
-    if (h <= 0 && m < 1) return @"即将充满";
-    return [NSString stringWithFormat:@"%ld小时%ld分", (long)h, (long)m];
+    // 80% 以后进入恒压阶段，速度明显放缓
+    if (cap >= 90.0) hours *= 1.65;
+    else if (cap >= 80.0) hours *= 1.28;
+    else if (cap >= 70.0) hours *= 1.10;
+    return CACBXFormatRemainHours(hours);
 }
 
 /// 0.9.380：三款预设充电动画，取代原来的绿色功率曲线。
@@ -534,50 +633,245 @@ static UIView *CACBXChargeBoltView(CGFloat size, UIColor *color) {
         return;
     }
 
-    // style == 5：彩虹脉冲 —— 彩虹渐变条 + 高光扫过
-    CAGradientLayer *rainbow = [CAGradientLayer layer];
-    rainbow.frame = CGRectMake(2, (H - 10) / 2.0, 54, 10);
-    rainbow.cornerRadius = 5.0;
-    rainbow.startPoint = CGPointMake(0, 0.5);
-    rainbow.endPoint = CGPointMake(1, 0.5);
-    rainbow.colors = colored
-        ? @[(id)[UIColor systemRedColor].CGColor, (id)[UIColor systemOrangeColor].CGColor,
-            (id)[UIColor systemYellowColor].CGColor, (id)[UIColor systemGreenColor].CGColor,
-            (id)[UIColor systemTealColor].CGColor, (id)[UIColor systemBlueColor].CGColor,
-            (id)[UIColor systemPurpleColor].CGColor]
-        : @[(id)[UIColor secondaryLabelColor].CGColor, (id)[UIColor tertiaryLabelColor].CGColor,
-            (id)[UIColor secondaryLabelColor].CGColor];
-    [self.layer addSublayer:rainbow];
-    CABasicAnimation *breathe = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    breathe.fromValue = @0.45f;
-    breathe.toValue = @1.0f;
-    breathe.duration = 0.95;
-    breathe.autoreverses = YES;
-    breathe.repeatCount = HUGE_VALF;
-    [rainbow addAnimation:breathe forKey:@"cacRainbowBreathe"];
+    if (_style == 5) {
+        // style == 5：彩虹脉冲 —— 彩虹渐变条 + 高光扫过
+        CAGradientLayer *rainbow = [CAGradientLayer layer];
+        rainbow.frame = CGRectMake(2, (H - 10) / 2.0, 54, 10);
+        rainbow.cornerRadius = 5.0;
+        rainbow.startPoint = CGPointMake(0, 0.5);
+        rainbow.endPoint = CGPointMake(1, 0.5);
+        rainbow.colors = colored
+            ? @[(id)[UIColor systemRedColor].CGColor, (id)[UIColor systemOrangeColor].CGColor,
+                (id)[UIColor systemYellowColor].CGColor, (id)[UIColor systemGreenColor].CGColor,
+                (id)[UIColor systemTealColor].CGColor, (id)[UIColor systemBlueColor].CGColor,
+                (id)[UIColor systemPurpleColor].CGColor]
+            : @[(id)[UIColor secondaryLabelColor].CGColor, (id)[UIColor tertiaryLabelColor].CGColor,
+                (id)[UIColor secondaryLabelColor].CGColor];
+        [self.layer addSublayer:rainbow];
+        CABasicAnimation *breathe = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        breathe.fromValue = @0.45f;
+        breathe.toValue = @1.0f;
+        breathe.duration = 0.95;
+        breathe.autoreverses = YES;
+        breathe.repeatCount = HUGE_VALF;
+        [rainbow addAnimation:breathe forKey:@"cacRainbowBreathe"];
 
-    UIView *shine = [[UIView alloc] initWithFrame:CGRectMake(0, (H - 10) / 2.0, 12, 10)];
-    shine.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
-    shine.layer.cornerRadius = 5.0;
-    [self addSubview:shine];
-    CAKeyframeAnimation *sweep = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
-    sweep.values = @[@2.0f, @56.0f, @56.0f, @2.0f];
-    sweep.keyTimes = @[@0.0f, @0.45f, @0.55f, @1.0f];
-    sweep.duration = 1.9;
-    sweep.repeatCount = HUGE_VALF;
-    sweep.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [shine.layer addAnimation:sweep forKey:@"cacRainbowSweep"];
+        UIView *shine = [[UIView alloc] initWithFrame:CGRectMake(0, (H - 10) / 2.0, 12, 10)];
+        shine.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
+        shine.layer.cornerRadius = 5.0;
+        [self addSubview:shine];
+        CAKeyframeAnimation *sweep = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
+        sweep.values = @[@2.0f, @56.0f, @56.0f, @2.0f];
+        sweep.keyTimes = @[@0.0f, @0.45f, @0.55f, @1.0f];
+        sweep.duration = 1.9;
+        sweep.repeatCount = HUGE_VALF;
+        sweep.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [shine.layer addAnimation:sweep forKey:@"cacRainbowSweep"];
 
-    UIView *bolt = CACBXChargeBoltView(17, warm);
-    bolt.frame = CGRectMake(60, (H - 17) / 2.0, 17, 17);
-    [self addSubview:bolt];
-    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    pulse.fromValue = @0.85f;
-    pulse.toValue = @1.15f;
-    pulse.duration = 0.62;
-    pulse.autoreverses = YES;
-    pulse.repeatCount = HUGE_VALF;
-    [bolt.layer addAnimation:pulse forKey:@"cacRainbowBolt"];
+        UIView *bolt = CACBXChargeBoltView(17, warm);
+        bolt.frame = CGRectMake(60, (H - 17) / 2.0, 17, 17);
+        [self addSubview:bolt];
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.fromValue = @0.85f;
+        pulse.toValue = @1.15f;
+        pulse.duration = 0.62;
+        pulse.autoreverses = YES;
+        pulse.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:pulse forKey:@"cacRainbowBolt"];
+        return;
+    }
+
+    if (_style == 6) {
+        // style == 6：能量漩涡 —— 两圈反向旋转的圆弧 + 中心闪电
+        CGFloat cx = 22.0, cy = H / 2.0;
+        UIColor *c1 = colored ? [UIColor systemIndigoColor] : [UIColor secondaryLabelColor];
+        UIColor *c2 = colored ? [UIColor systemTealColor] : [UIColor tertiaryLabelColor];
+        for (NSInteger i = 0; i < 2; i++) {
+            CGFloat r = (i == 0) ? 12.0 : 7.5;
+            CAShapeLayer *arc = [CAShapeLayer layer];
+            arc.frame = CGRectMake(cx - r, cy - r, r * 2.0, r * 2.0);
+            UIBezierPath *bp = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(1.5, 1.5, r * 2.0 - 3.0, r * 2.0 - 3.0)];
+            arc.path = bp.CGPath;
+            arc.fillColor = [UIColor clearColor].CGColor;
+            arc.strokeColor = ((i == 0) ? c1 : c2).CGColor;
+            arc.lineWidth = 2.0;
+            arc.lineCap = kCALineCapRound;
+            arc.strokeStart = 0.0;
+            arc.strokeEnd = 0.62;
+            [self.layer addSublayer:arc];
+            CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            spin.fromValue = @(0.0);
+            spin.toValue = @((i == 0) ? (M_PI * 2.0) : (-M_PI * 2.0));
+            spin.duration = (i == 0) ? 1.5 : 0.95;
+            spin.repeatCount = HUGE_VALF;
+            [arc addAnimation:spin forKey:@"cacVortexSpin"];
+        }
+        UIView *bolt = CACBXChargeBoltView(15, warm);
+        bolt.frame = CGRectMake(cx - 7.5, cy - 7.5, 15, 15);
+        [self addSubview:bolt];
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        pulse.fromValue = @0.55f; pulse.toValue = @1.0f;
+        pulse.duration = 0.55; pulse.autoreverses = YES; pulse.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:pulse forKey:@"cacVortexBolt"];
+
+        UIView *bolt2 = CACBXChargeBoltView(14, main);
+        bolt2.frame = CGRectMake(53, cy - 7.0, 14, 14);
+        [self addSubview:bolt2];
+        CABasicAnimation *pulse2 = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse2.fromValue = @0.82f; pulse2.toValue = @1.18f;
+        pulse2.duration = 0.72; pulse2.autoreverses = YES; pulse2.repeatCount = HUGE_VALF;
+        [bolt2.layer addAnimation:pulse2 forKey:@"cacVortexBolt2"];
+        return;
+    }
+
+    if (_style == 7) {
+        // style == 7：心跳脉冲 —— 心电波形逐段画出 + 右侧闪电
+        CGFloat cy = H / 2.0;
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(3.0, cy)];
+        [p addLineToPoint:CGPointMake(15.0, cy)];
+        [p addLineToPoint:CGPointMake(20.0, cy - 6.0)];
+        [p addLineToPoint:CGPointMake(25.0, cy + 7.0)];
+        [p addLineToPoint:CGPointMake(30.0, cy - 9.0)];
+        [p addLineToPoint:CGPointMake(35.0, cy + 3.5)];
+        [p addLineToPoint:CGPointMake(40.0, cy)];
+        [p addLineToPoint:CGPointMake(56.0, cy)];
+        CAShapeLayer *ecg = [CAShapeLayer layer];
+        ecg.frame = self.bounds;
+        ecg.path = p.CGPath;
+        ecg.fillColor = [UIColor clearColor].CGColor;
+        ecg.strokeColor = main.CGColor;
+        ecg.lineWidth = 1.8;
+        ecg.lineCap = kCALineCapRound;
+        ecg.lineJoin = kCALineJoinRound;
+        [self.layer addSublayer:ecg];
+
+        CABasicAnimation *draw = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+        draw.fromValue = @0.0f;
+        draw.toValue = @1.0f;
+        draw.duration = 1.35;
+        draw.repeatCount = HUGE_VALF;
+        draw.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [ecg addAnimation:draw forKey:@"cacEcgDraw"];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @0.25f; fade.toValue = @1.0f;
+        fade.duration = 0.68; fade.autoreverses = YES; fade.repeatCount = HUGE_VALF;
+        [ecg addAnimation:fade forKey:@"cacEcgFade"];
+
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(56.5, cy - 2.5, 5, 5)];
+        dot.backgroundColor = main;
+        dot.layer.cornerRadius = 2.5;
+        [self addSubview:dot];
+        CABasicAnimation *blink = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        blink.fromValue = @0.2f; blink.toValue = @1.0f;
+        blink.duration = 0.6; blink.autoreverses = YES; blink.repeatCount = HUGE_VALF;
+        [dot.layer addAnimation:blink forKey:@"cacEcgDot"];
+
+        UIView *bolt = CACBXChargeBoltView(15, warm);
+        bolt.frame = CGRectMake(61, cy - 7.5, 15, 15);
+        [self addSubview:bolt];
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.fromValue = @0.85f; pulse.toValue = @1.15f;
+        pulse.duration = 0.5; pulse.autoreverses = YES; pulse.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:pulse forKey:@"cacEcgBolt"];
+        return;
+    }
+
+    if (_style == 8) {
+        // style == 8：均衡律动 —— 三根电量柱错落起伏
+        UIView *shell = [[UIView alloc] initWithFrame:CGRectMake(4, (H - 14) / 2.0, 42, 14)];
+        shell.layer.borderWidth = 1.1;
+        shell.layer.borderColor = [main colorWithAlphaComponent:0.55].CGColor;
+        shell.layer.cornerRadius = 7.0;
+        shell.backgroundColor = [main colorWithAlphaComponent:0.06];
+        [self addSubview:shell];
+
+        NSArray *cols = colored ? @[[UIColor systemGreenColor], [UIColor systemTealColor], [UIColor systemBlueColor]]
+                                : @[[UIColor secondaryLabelColor]];
+        for (NSInteger i = 0; i < 3; i++) {
+            UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(8 + i * 10.0, 3.0, 6.0, 8.0)];
+            bar.backgroundColor = cols[i % cols.count];
+            bar.layer.cornerRadius = 3.0;
+            bar.layer.anchorPoint = CGPointMake(0.5, 1.0);
+            bar.center = CGPointMake(8 + i * 10.0 + 3.0, 11.0);
+            [shell addSubview:bar];
+
+            CABasicAnimation *bounce = [CABasicAnimation animationWithKeyPath:@"transform.scale.y"];
+            bounce.fromValue = @0.22f;
+            bounce.toValue = @1.0f;
+            bounce.duration = 0.62;
+            bounce.autoreverses = YES;
+            bounce.repeatCount = HUGE_VALF;
+            bounce.beginTime = CACurrentMediaTime() + i * 0.16;
+            bounce.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [bar.layer addAnimation:bounce forKey:@"cacEqBounce"];
+
+            CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            glow.fromValue = @0.45f; glow.toValue = @1.0f;
+            glow.duration = 0.62; glow.autoreverses = YES; glow.repeatCount = HUGE_VALF;
+            glow.beginTime = CACurrentMediaTime() + i * 0.16;
+            [bar.layer addAnimation:glow forKey:@"cacEqGlow"];
+        }
+        UIView *bolt = CACBXChargeBoltView(17, warm);
+        bolt.frame = CGRectMake(50, (H - 17) / 2.0, 17, 17);
+        [self addSubview:bolt];
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        pulse.fromValue = @0.4f; pulse.toValue = @1.0f;
+        pulse.duration = 0.8; pulse.autoreverses = YES; pulse.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:pulse forKey:@"cacEqBolt"];
+        return;
+    }
+
+    if (_style == 9) {
+        // style == 9：星轨环绕 —— 两颗卫星沿不同轨道绕中心闪电旋转
+        CGFloat cx = 21.0, cy = H / 2.0;
+        for (NSInteger i = 0; i < 2; i++) {
+            CGFloat orbitR = (i == 0) ? 13.0 : 8.0;
+            UIView *orbit = [[UIView alloc] initWithFrame:CGRectMake(cx - orbitR, cy - orbitR, orbitR * 2.0, orbitR * 2.0)];
+            orbit.backgroundColor = [UIColor clearColor];
+            [self addSubview:orbit];
+
+            CAShapeLayer *track = [CAShapeLayer layer];
+            track.frame = CGRectMake(0, 0, orbitR * 2.0, orbitR * 2.0);
+            track.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(0.8, 0.8, orbitR * 2.0 - 1.6, orbitR * 2.0 - 1.6)].CGPath;
+            track.fillColor = [UIColor clearColor].CGColor;
+            track.strokeColor = [main colorWithAlphaComponent:(i == 0 ? 0.35 : 0.55)].CGColor;
+            track.lineWidth = 0.9;
+            [orbit.layer addSublayer:track];
+
+            UIView *sat = [[UIView alloc] initWithFrame:CGRectMake(orbitR - 2.5, -1.5, 5, 5)];
+            sat.backgroundColor = colored ? ((i == 0) ? [UIColor systemYellowColor] : [UIColor systemPinkColor]) : main;
+            sat.layer.cornerRadius = 2.5;
+            sat.layer.shadowColor = sat.backgroundColor.CGColor;
+            sat.layer.shadowOpacity = 0.9;
+            sat.layer.shadowRadius = 2.5;
+            sat.layer.shadowOffset = CGSizeZero;
+            [orbit addSubview:sat];
+
+            CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+            spin.fromValue = @(0.0);
+            spin.toValue = @((i == 0) ? (M_PI * 2.0) : (-M_PI * 2.0));
+            spin.duration = (i == 0) ? 1.9 : 1.15;
+            spin.repeatCount = HUGE_VALF;
+            [orbit.layer addAnimation:spin forKey:@"cacOrbitSpin"];
+        }
+        UIView *bolt = CACBXChargeBoltView(15, warm);
+        bolt.frame = CGRectMake(cx - 7.5, cy - 7.5, 15, 15);
+        [self addSubview:bolt];
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.fromValue = @0.85f; pulse.toValue = @1.15f;
+        pulse.duration = 0.66; pulse.autoreverses = YES; pulse.repeatCount = HUGE_VALF;
+        [bolt.layer addAnimation:pulse forKey:@"cacOrbitBolt"];
+
+        UIView *bolt2 = CACBXChargeBoltView(16, main);
+        bolt2.frame = CGRectMake(52, cy - 8.0, 16, 16);
+        [self addSubview:bolt2];
+        CABasicAnimation *blink = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        blink.fromValue = @0.4f; blink.toValue = @1.0f;
+        blink.duration = 0.85; blink.autoreverses = YES; blink.repeatCount = HUGE_VALF;
+        [bolt2.layer addAnimation:blink forKey:@"cacOrbitBolt2"];
+        return;
+    }
 }
 @end
 
@@ -2984,14 +3278,53 @@ static NSString *CACBXFestival(NSDate *date) {
 
 - (void)closeCal { [CACBXCalendarView dismiss]; }
 
-#pragma mark - 0.9.385 网页版完整万年历（内置 WKWebView）
+#pragma mark - 0.9.388 网页版完整万年历（内置 WKWebView，网址可在设置修改）
+
+static NSString *const kCACBXDefaultCalendarURL = @"https://mobile.51wnl-cq.com/huangli_tab_h5/";
+
+/// 解析设置里的「万年历网址」：
+///  - 留空 → 默认 https://mobile.51wnl-cq.com/huangli_tab_h5/
+///  - 支持 {date} / {yyyy} / {MM} / {dd} 占位符与 %@（替换为所选日期）
+///  - 旧版 bmcx 万年历域名仍按 yyyy-MM-dd__wannianrili 路径拼接
+static NSString *CACBXCalendarWebURLForDate(NSDate *d) {
+    NSDate *date = d ?: [NSDate date];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date];
+    NSString *dateStr = [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)dc.year, (long)dc.month, (long)dc.day];
+
+    NSString *u = CACBXStrPref(@"CACCalendarWebURL");
+    if ([u isKindOfClass:[NSString class]]) {
+        u = [u stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    } else {
+        u = nil;
+    }
+    if (u.length == 0) u = kCACBXDefaultCalendarURL;
+    if (![u hasPrefix:@"http://"] && ![u hasPrefix:@"https://"]) {
+        u = [@"https://" stringByAppendingString:u];
+    }
+
+    if ([u rangeOfString:@"{date}"].location != NSNotFound) {
+        return [u stringByReplacingOccurrencesOfString:@"{date}" withString:dateStr];
+    }
+    if ([u rangeOfString:@"{yyyy}"].location != NSNotFound ||
+        [u rangeOfString:@"{MM}"].location != NSNotFound ||
+        [u rangeOfString:@"{dd}"].location != NSNotFound) {
+        u = [u stringByReplacingOccurrencesOfString:@"{yyyy}" withString:[NSString stringWithFormat:@"%04ld", (long)dc.year]];
+        u = [u stringByReplacingOccurrencesOfString:@"{MM}" withString:[NSString stringWithFormat:@"%02ld", (long)dc.month]];
+        u = [u stringByReplacingOccurrencesOfString:@"{dd}" withString:[NSString stringWithFormat:@"%02ld", (long)dc.day]];
+        return u;
+    }
+    if ([u rangeOfString:@"%@"].location != NSNotFound) {
+        return [u stringByReplacingOccurrencesOfString:@"%@" withString:dateStr];
+    }
+    if ([u rangeOfString:@"wannianrili.bmcx.com"].location != NSNotFound) {
+        return [NSString stringWithFormat:@"https://wannianrili.bmcx.com/%@__wannianrili/", dateStr];
+    }
+    return u;
+}
 
 - (NSString *)webCalendarURLString {
-    NSDate *d = _selectedDate ?: [NSDate date];
-    NSCalendar *cal = [NSCalendar currentCalendar];
-    NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:d];
-    return [NSString stringWithFormat:@"https://wannianrili.bmcx.com/%04ld-%02ld-%02ld__wannianrili/",
-            (long)dc.year, (long)dc.month, (long)dc.day];
+    return CACBXCalendarWebURLForDate(_selectedDate ?: [NSDate date]);
 }
 
 - (void)openWebCalendar {
@@ -3051,6 +3384,7 @@ static NSString *CACBXFestival(NSDate *date) {
     WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
     cfg.defaultWebpagePreferences.allowsContentJavaScript = YES;
     WKWebView *wv = [[WKWebView alloc] initWithFrame:CGRectMake(0, barH, W, H - barH) configuration:cfg];
+    wv.customUserAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1";
     wv.tag = 7801;
     wv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     wv.navigationDelegate = self;
@@ -5017,14 +5351,14 @@ static void CACBXClockTapHook(id self, SEL _cmd, id recognizer) {
         if (sLastTap > 0 && now - sLastTap <= 0.45) {
             sLastTap = 0;
             CACBXLog(@"双击触发：放行");
-            ((void (*)(id, SEL, id))gCACBXOrigClockTap)(self, _cmd, recognizer);
+            if (gCACBXOrigClockTap) ((void (*)(id, SEL, id))gCACBXOrigClockTap)(self, _cmd, recognizer);
             return;
         }
         sLastTap = now;
         CACBXLog(@"双击模式：已记第一次点击，等待第二次");
         return;
     }
-    ((void (*)(id, SEL, id))gCACBXOrigClockTap)(self, _cmd, recognizer);
+    if (gCACBXOrigClockTap) ((void (*)(id, SEL, id))gCACBXOrigClockTap)(self, _cmd, recognizer);
 }
 
 static void CACBXLayoutSubviews(id self, SEL _cmd) {
@@ -5150,9 +5484,34 @@ static void CACBXTryInstall(void) {
         gCACBXOrigPlace = method_setImplementation(mPlace, (IMP)CACBXPlaceHook);
     }
     Class tapCls = NSClassFromString(@"DIClockTapTarget");
+    if (!tapCls) {
+        // 0.9.388：类名兜底 —— 在运行时里找带 handleTap: 的 DI* 点击目标类
+        int count = objc_getClassList(NULL, 0);
+        if (count > 0) {
+            Class *all = (Class *)malloc(sizeof(Class) * (size_t)count);
+            if (all) {
+                count = objc_getClassList(all, count);
+                for (int i = 0; i < count; i++) {
+                    Class cc = all[i];
+                    const char *nm = class_getName(cc);
+                    if (!nm) continue;
+                    if (strncmp(nm, "DI", 2) != 0) continue;
+                    if (class_getInstanceMethod(cc, NSSelectorFromString(@"handleTap:")) &&
+                        strstr(nm, "Tap") != NULL) {
+                        tapCls = cc;
+                        CACBXLog(@"触发方式：兜底找到点击类 %s", nm);
+                        break;
+                    }
+                }
+                free(all);
+            }
+        }
+    }
     Method mTap = tapCls ? class_getInstanceMethod(tapCls, NSSelectorFromString(@"handleTap:")) : NULL;
     if (mTap && method_getImplementation(mTap) != (IMP)CACBXClockTapHook) {
         gCACBXOrigClockTap = method_setImplementation(mTap, (IMP)CACBXClockTapHook);
+    } else if (!mTap) {
+        CACBXLog(@"警告：未找到 DIClockTapTarget，双击触发不可用");
     }
 
     // activeSize / activeCardHeight 一律不 hook（会与 preferredSize 互相递归）。
