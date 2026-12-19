@@ -4182,6 +4182,17 @@ static PSSpecifier *CACDIIntroText(id target, NSString *label, NSString *key,
     return sp;
 }
 
+/// 0.9.388：带默认值的文本输入 cell（万年历网址等）
+static PSSpecifier *CACDIIntroTextDef(id target, NSString *label, NSString *key,
+                                      NSString *def, NSString *placeholder, NSString *footer) {
+    PSSpecifier *sp = CACDIIntroText(target, label, key, placeholder, footer);
+    if (def.length) {
+        [sp setProperty:def forKey:@"default"];
+        [sp setProperty:def forKey:@"placeholder"];
+    }
+    return sp;
+}
+
 /// 0.9.385：自带单选列表（充电动画 / 触发方式等），读写 com.zhuifeng.dateinfo
 @interface CACDIPickController : UITableViewController
 @property (nonatomic, copy) NSString *prefKey;
@@ -4370,6 +4381,32 @@ static Class CACDateInfoHostClass(void) {
         class_addMethod(c, @selector(plistName),
                         imp_implementationWithBlock(^NSString *(id _self) { return @"Root"; }), "@@:");
 
+        // ★ 0.9.388：PSButtonCell 的 action 在 Preferences 里经常不派发（「充电动画」「上岛触发方式」
+        //   点了没反应），在 didSelectRow 里直接兜底：带 cacTitles 的条目一律打开自建单选列表。
+        Method dm = class_getInstanceMethod(base, @selector(tableView:didSelectRowAtIndexPath:));
+        IMP origDid = dm ? method_getImplementation(dm) : NULL;
+        class_addMethod(c, @selector(tableView:didSelectRowAtIndexPath:),
+            imp_implementationWithBlock(^(id _self, UITableView *tv, NSIndexPath *ip) {
+                @try { [[_self view] endEditing:YES]; } @catch (NSException *e) {}
+                PSSpecifier *sp = nil;
+                @try { sp = [_self specifierAtIndexPath:ip]; } @catch (NSException *e) { sp = nil; }
+                if ([sp isKindOfClass:[PSSpecifier class]]) {
+                    id titles = [sp propertyForKey:@"cacTitles"];
+                    NSString *act = nil;
+                    @try { act = [sp propertyForKey:@"action"]; } @catch (NSException *e) { act = nil; }
+                    BOOL isChoice = ([titles isKindOfClass:[NSArray class]] && [(NSArray *)titles count] > 0) ||
+                                    ([act isKindOfClass:[NSString class]] && [act isEqualToString:@"pickOption"]);
+                    if (isChoice) {
+                        @try { [tv deselectRowAtIndexPath:ip animated:YES]; } @catch (NSException *e) {}
+                        [[CACDIPrefTarget shared] pickOption:sp];
+                        return;
+                    }
+                }
+                if (origDid) {
+                    ((void (*)(id, SEL, UITableView *, NSIndexPath *))origDid)(_self, @selector(tableView:didSelectRowAtIndexPath:), tv, ip);
+                }
+            }), "v@:@@");
+
         // specifiers 必须包一层：base 的实现负责读 Root.plist，我们在结果里插自己的条目。
         Method sm = class_getInstanceMethod(base, @selector(specifiers));
         IMP origSpecs = sm ? method_getImplementation(sm) : NULL;
@@ -4427,9 +4464,9 @@ static Class CACDateInfoHostClass(void) {
                         [PSSpecifier groupSpecifierWithName:@"上岛显示"],
                         CACDIIntroSwitch(tgt, @"胶囊气泡上岛（居中）", @"CACBubbleIslandEnabled", NO,
                                          @"开启后气泡居中显示在灵动岛下方，箭头指向岛中心。"),
-                        CACDIIntroChoice(tgt, @"触发方式", @"CACBubbleTapMode",
+                        CACDIIntroChoice(tgt, @"上岛触发方式", @"CACBubbleTapMode",
                                          @[@"单击显示", @"双击显示"], @[@0, @1],
-                                         @"选择气泡是单击显示还是双击显示。"),
+                                         @"点这里选择气泡的触发方式：单击显示 / 双击显示。"),
                         // 0.9.379 个性名称：开关 + 输入，显示在时间卡片顶部
                         [PSSpecifier groupSpecifierWithName:@"个性名称"],
                         CACDIIntroSwitch(tgt, @"显示个性名称", @"CACNicknameEnabled", NO,
@@ -4441,13 +4478,18 @@ static Class CACDateInfoHostClass(void) {
                         CACDIIntroSwitch(tgt, @"显示充电信息", @"CACChargeInfoEnabled", YES,
                                          @"仅在正在充电时显示：充电中（功率/电流）、预计充满时间与充电动画。"),
                         CACDIIntroChoice(tgt, @"充电动画", @"CACChargeAnimStyle",
-                                         @[@"闪电跳动", @"电池充能", @"流光穿梭", @"能量波纹", @"星光闪烁", @"彩虹脉冲"],
-                                         @[@0, @1, @2, @3, @4, @5],
-                                         @"点这里可以选择 6 种充电动画效果。"),
+                                         @[@"闪电跳动", @"电池充能", @"流光穿梭", @"能量波纹", @"星光闪烁",
+                                           @"彩虹脉冲", @"能量漩涡", @"心跳脉冲", @"均衡律动", @"星轨环绕"],
+                                         @[@0, @1, @2, @3, @4, @5, @6, @7, @8, @9],
+                                         @"点这里可以选择 10 种充电动画效果。"),
                         // 0.9.379 万年历：点时间弹完整万年历
                         [PSSpecifier groupSpecifierWithName:@"万年历"],
                         CACDIIntroSwitch(tgt, @"点击时间弹万年历", @"CACCalendarEnabled", YES,
                                          @"开启后点击时间卡片上的日期或时间，弹出完整版万年历（公历/农历/黄历宜忌）。"),
+                        CACDIIntroTextDef(tgt, @"万年历网址", @"CACCalendarWebURL",
+                                          @"https://mobile.51wnl-cq.com/huangli_tab_h5/",
+                                          @"https://mobile.51wnl-cq.com/huangli_tab_h5/",
+                                          @"点击时间弹出的万年历将打开此网址；默认 https://mobile.51wnl-cq.com/huangli_tab_h5/ ，可修改为其他万年历网址（支持 {date} 占位，替换为所选日期 yyyy-MM-dd）。留空恢复默认。"),
                     ];
                     if (ins == NSNotFound) ins = clean.count;
                     [clean insertObjects:groupItems
